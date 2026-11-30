@@ -25,7 +25,7 @@ import {
 } from "@cirrobio/api-client";
 import { ApiError, DataService, FileService, type DownloadableFile, type ProjectFileAccessContext } from "@cirrobio/sdk";
 
-export const GALLERY_SDK_VERSION = 1;
+export const GALLERY_SDK_VERSION = 2;
 
 // What the adapter needs from the gallery client library: its raw call.
 export interface GalleryCaller {
@@ -71,18 +71,28 @@ export function createGalleryFetch(gallery: GalleryCaller): FetchAPI {
   };
 }
 
-// Raises ApiError for error responses, as the SDK's own (unexported) error middleware does.
+// Raises ApiError for error responses, as the SDK's own (unexported) error middleware does. When
+// the gallery refused rather than Cirro, its code is the error's first entry: "denied" when the
+// user said no, which an app should not report as a missing permission (isUserRefusal).
 class ApiErrorMiddleware implements Middleware {
   async post({ response }: ResponseContext): Promise<Response> {
     if (response.ok) return response;
     let message = "Unknown Error";
+    let errors: string[] = [];
     try {
-      message = (await response.clone().json()).message ?? message;
+      const body = await response.clone().json();
+      message = body.message ?? message;
+      if (typeof body.code === "string") errors = [body.code];
     } catch {
       // The body was not JSON; the status still says what failed.
     }
-    throw new ApiError(message, [], response.status);
+    throw new ApiError(message, errors, response.status);
   }
+}
+
+// Whether an error is the user saying no to one of the gallery's prompts.
+export function isUserRefusal(e: unknown): boolean {
+  return e instanceof ApiError && e.errors?.[0] === "denied";
 }
 
 // A DataService whose every API goes through the gallery. The released SDK takes no fetchApi, so
@@ -120,15 +130,28 @@ export class GalleryDataService extends DataService {
   override get workspaces() { return new WorkspacesApi(this.galleryConfig); }
 }
 
-// Turns a dataset file's storage address into its address in the app's sandbox, which the gallery
-// serves (with ranges) from the dataset the app may read: <base>__cirro/data/<project>/<dataset>/<path>.
+const encodePath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+const DATASET_KEY = /^s3:\/\/[^/]+\/datasets\/([^/]+)\/(.+)$/;
+const PROJECT_KEY = /^s3:\/\/([^/]+)\/(.+)$/;
+
+// Turns a file's storage address into its address in the app's sandbox, which the gallery serves
+// with ranges:
+//   a dataset's file   <base>__cirro/data/<project>/<dataset>/<path>, read like the dataset;
+//   a project's file   <base>__cirro/project/<project>/<bucket>/<key>, such as a reference.
+// A project-wide context (projectDownload) still reaches a dataset's file by its address.
 export function sandboxFileUrl(base: string, context: ProjectFileAccessContext, url: string): string {
+  const project = encodeURIComponent(context.project.id);
   const dataset = context.dataset;
-  if (!dataset?.s3) throw new Error("Only files inside a dataset can be read in the gallery.");
-  const root = `${dataset.s3.replace(/\/+$/, "")}/`;
-  if (!url.startsWith(root)) throw new Error(`${url} is not inside the dataset ${dataset.id}.`);
-  const path = url.slice(root.length).split("/").map(encodeURIComponent).join("/");
-  return `${base}__cirro/data/${encodeURIComponent(context.project.id)}/${encodeURIComponent(dataset.id)}/${path}`;
+  if (dataset?.s3) {
+    const root = `${dataset.s3.replace(/\/+$/, "")}/`;
+    if (!url.startsWith(root)) throw new Error(`${url} is not inside the dataset ${dataset.id}.`);
+    return `${base}__cirro/data/${project}/${encodeURIComponent(dataset.id)}/${encodePath(url.slice(root.length))}`;
+  }
+  const inDataset = DATASET_KEY.exec(url);
+  if (inDataset) return `${base}__cirro/data/${project}/${encodeURIComponent(inDataset[1])}/${encodePath(inDataset[2])}`;
+  const inProject = PROJECT_KEY.exec(url);
+  if (!inProject) throw new Error(`Not a storage address: ${url}`);
+  return `${base}__cirro/project/${project}/${encodeURIComponent(inProject[1])}/${encodePath(inProject[2])}`;
 }
 
 // Reads files from the app's sandbox address instead of signing storage addresses. Credentials

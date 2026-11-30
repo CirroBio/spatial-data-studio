@@ -23,6 +23,7 @@ export interface Context {
     };
     tenant: {
         name: string;
+        url: string;
     };
     sandbox: {
         base: string;
