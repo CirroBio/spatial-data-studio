@@ -181,6 +181,18 @@ plots and the rest of the `app_state` in the object are not reloaded (raw import
 not a checkpoint reload), but a compute history recorded by this app is carried
 into the new session so the provenance of the data stays visible in History.
 
+Two optional parameters suit a store written by an instrument or another program.
+**selection** names the element groups to read (images, labels, points, shapes,
+tables): leaving out points skips unpacking them, which can be most of an export's
+size, and nothing draws them. **table** names the table to open on, for a store
+holding several; otherwise it is the first by name. A store from elsewhere is also
+brought into the shape the viewer reads. Cell coordinates stored as a data frame of
+`X`/`Y` columns in `obsm['spatial']` become an array. A table spanning several regions
+(a plate's wells, a slide's fields of view) whose coordinates are relative to each
+region gets the stitched world coordinates as `obsm['spatial_<system>']`, so the
+regions are laid out side by side instead of drawn on one origin; this happens only
+when the coordinates fit their regions as local ones and not as world ones.
+
 **Citation:** SpatialData (Marconato et al., Nat Methods 22, 58-62 (2025));
 `.zarr.zip` / `.zarr.tar.gz` archive extraction and saved-version reading original to
 this repository.

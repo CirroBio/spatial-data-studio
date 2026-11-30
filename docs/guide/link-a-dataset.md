@@ -104,10 +104,13 @@ The file is a [SpatialData](https://spatialdata.scverse.org/)
 The repository's [workflow](../../nextflow/README.md) does the work for you:
 
 1. It finds the datasets in a folder of instrument output: Xenium, Visium, Visium HD,
-   MERSCOPE, CosMx, Curio, Steinbock or MCMICRO.
-2. It reads each one with spatialdata-io.
+   MERSCOPE, CosMx, Curio, Steinbock or MCMICRO. It also takes SpatialData stores that
+   another program wrote, such as an instrument's own `.zarr.zip` export.
+2. It reads each one with spatialdata-io. A SpatialData store is read without its
+   points, which the app doesn't draw, and is put in the shape the app reads (see the
+   workflow's README).
 3. It runs that data type's analysis: quality filtering, clustering, a UMAP and cellular
-   neighborhoods.
+   neighborhoods. A SpatialData store is published without analysis.
 4. It writes each dataset as a `.sdata.zarr.zip`.
 
 ```bash

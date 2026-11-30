@@ -36,7 +36,7 @@
       "properties": {
         "data_types": {
           "type": "string",
-          "description": "Comma-separated data-type ids to look for. Default is every type in the catalog: xenium, visium_hd, visium, merscope, cosmx, curio, steinbock, mcmicro."
+          "description": "Comma-separated data-type ids to look for. Default is every type in the catalog: xenium, visium_hd, visium, merscope, cosmx, curio, steinbock, mcmicro, spatialdata."
         },
         "recurse": {
           "type": "boolean",
@@ -52,6 +52,10 @@
           "type": "boolean",
           "default": false,
           "description": "Fail the run if any dataset produces no checkpoint. Off, a dataset that cannot be read is published as its log and reported as failed while the others carry on, and the run fails only if no dataset produced one."
+        },
+        "table": {
+          "type": "string",
+          "description": "The table each checkpoint opens on, for a store holding several: the viewer and the analysis use one table at a time, and otherwise take the store's first. A dataset without a table of this name fails to read. (SpatialData store)"
         }
       }
     },

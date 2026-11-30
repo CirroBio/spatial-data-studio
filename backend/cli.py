@@ -107,8 +107,12 @@ def _read_entries(registry):
 
 
 def _resolve_reader(registry, parser):
-    """Map --parser to a (namespace, function) reader, or raise SystemExit listing
-    the valid choices. Sentinels are handled by the caller before this is reached."""
+    """Map --parser to a (namespace, function, primary path param) reader, or raise
+    SystemExit listing the valid choices. Sentinels are handled by the caller before
+    this is reached. The path param is the reader's own name for its input — `path`
+    for the reflected readers, `store` for the SpatialData-zarr importer."""
+    from app.registry.reader_paths import primary_path_param
+
     readers = _read_entries(registry)
     if "." in parser:
         matches = [k for k in readers if k == parser]
@@ -116,7 +120,7 @@ def _resolve_reader(registry, parser):
         matches = [k for k in readers if k.split(".", 1)[1] == parser]
     if len(matches) == 1:
         fn = registry.get(matches[0])
-        return fn.namespace, fn.function
+        return fn.namespace, fn.function, primary_path_param(p.name for p in fn.params) or "path"
     choices = ", ".join(readers + list(ZARR_PARSERS))
     raise SystemExit(f"unknown or ambiguous --parser {parser!r}; choose one of: {choices}")
 
@@ -189,8 +193,8 @@ def _open_session(manager, args, reader):
             log, _ = sess.get_log(load_id)
             raise SystemExit(f"load of {resolved_input} failed:\n{log}")
         return sess
-    namespace, function = reader
-    params = {"path": resolved_input}
+    namespace, function, path_param = reader
+    params = {path_param: resolved_input}
     if args.reader_params:
         params.update(json.loads(args.reader_params))
     sess = manager.create_from_read({"namespace": namespace, "function": function, "params": params})

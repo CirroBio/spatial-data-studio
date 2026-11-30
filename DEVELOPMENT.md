@@ -948,7 +948,14 @@ is the first suspect.
   requested display settings intact. A second pass over `xenium.zarr` (whose `obsm` holds
   only `spatial`) runs an embedding recipe and asserts the checkpoint comes back with the
   embedding canvas the read could not have built, and no duplicate spatial one; it prints
-  a `[skip]` line when that fixture is absent.
+  a `[skip]` line when that fixture is absent. A third pass needs no fixture: it writes a
+  SpatialData `.zarr.zip` shaped like an instrument export (two wells placed in a shared
+  `global` system, region-local coordinates stored as an `X`/`Y` data frame, a points
+  element, several tables with the cell table not first, the store one folder down in
+  the archive) and reads it as the workflow's `spatialdata` type does, asserting the
+  points are left out, the session and the sidecar open on the chosen table, and the
+  wells are stitched into `obsm['spatial_global']` (and that world coordinates already
+  in `obsm['spatial']` are not stitched again).
 - `cd backend && PYTHONPATH=. python test_compression.py` — dataset-free unit test
   for `SelectiveGZipMiddleware`: which content types compress, round-trip/passthrough
   correctness, and the regression guard that gzip runs off the event loop (a
@@ -962,7 +969,8 @@ is the first suspect.
   `data_types.json` against its schema, checks every recipe it names exists, verifies each
   common parameter's `applies_to` really is the set of types whose recipes declare it,
   checks each type's display default colours by a parameter that applies to it,
-  checks the params agree across `nextflow.config` and `nextflow_schema.json`, checks every
+  checks the params agree across `nextflow.config` and `nextflow_schema.json`, checks each
+  `reader_params_from` entry names a real param, checks every
   `companion_files` rule matches a file the fixture lays down (a rule whose suffix has a
   typo never fires and reports nothing, which reads as "no problem found"), and runs
   discovery over a synthetic tree of every catalogued type, asserting both the

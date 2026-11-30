@@ -95,6 +95,133 @@ def check_embedding_display(cli) -> int:
     return 0
 
 
+# Where each well of the synthetic store below sits in its shared 'global' system.
+WELL_OFFSETS = {"w1": (0.0, 0.0), "w2": (1000.0, 500.0)}
+WELL_SHAPE = (100, 120)   # (y, x) of each well's label image
+
+
+def write_foreign_store(tmp: str) -> str:
+    """A SpatialData `.zarr.zip` shaped the way instrument exports are and this app's own
+    checkpoints are not: one labels region per well placed in a shared 'global' system,
+    a table annotating both with well-local coordinates stored as an `X`/`Y` data frame,
+    a points element, several tables with the cell table not first (and one with no rows
+    or region at all), and the store one folder down inside the archive. Returns the
+    archive's path."""
+    import zipfile
+
+    import anndata as ad
+    import numpy as np
+    import pandas as pd
+    import spatialdata as sd
+    from spatialdata.models import Labels2DModel, PointsModel, TableModel
+    from spatialdata.transformations import Translation
+
+    rng = np.random.default_rng(0)
+    labels, rows = {}, []
+    for well, (dx, dy) in WELL_OFFSETS.items():
+        to_global = {"global": Translation([dx, dy], axes=("x", "y"))}
+        labels[f"{well}-labels-Cell"] = Labels2DModel.parse(
+            np.zeros(WELL_SHAPE, dtype=np.uint32), dims=("y", "x"), transformations=to_global)
+        for i in range(10):
+            rows.append({"region_key": f"{well}-labels-Cell", "cell_id": len(rows) + 1,
+                         "X": float(rng.uniform(5, WELL_SHAPE[1] - 5)),
+                         "Y": float(rng.uniform(5, WELL_SHAPE[0] - 5))})
+    obs = pd.DataFrame(rows)
+    obs.index = obs.index.astype(str)
+    cells = ad.AnnData(X=rng.poisson(3, (len(obs), 5)).astype(np.float32),
+                       obs=obs[["region_key", "cell_id"]].assign(
+                           region_key=lambda o: o["region_key"].astype("category")))
+    cells.obsm["spatial"] = obs[["X", "Y"]]
+    region = list(labels)
+    tables = {
+        "a-guides": TableModel.parse(cells[:, :2].copy(), region=region,
+                                     region_key="region_key", instance_key="cell_id"),
+        "cells": TableModel.parse(cells, region=region, region_key="region_key",
+                                  instance_key="cell_id"),
+        "metadata": TableModel.parse(ad.AnnData()),
+    }
+    points = {"w1-points": PointsModel.parse(
+        pd.DataFrame({"x": rng.uniform(0, 120, 50), "y": rng.uniform(0, 100, 50)}),
+        transformations={"global": Translation([0.0, 0.0], axes=("x", "y"))})}
+    store = os.path.join(tmp, "src", "run.zarr")
+    sd.SpatialData(labels=labels, points=points, tables=tables).write(store)
+
+    archive = os.path.join(tmp, "data", "run.zarr.zip")
+    os.makedirs(os.path.dirname(archive))
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_STORED) as zf:
+        for dirpath, _dirs, files in os.walk(store):
+            for name in files:
+                full = os.path.join(dirpath, name)
+                zf.write(full, os.path.join("run.zarr", os.path.relpath(full, store)))
+    return archive
+
+
+def check_foreign_store(cli) -> int:
+    """The SpatialData-store path the workflow's `spatialdata` type takes: the importer
+    with the catalog's reader params. Dataset-free, so it always runs. The store is
+    written under test-data/ because the data root the reader is held to is fixed by the
+    first run in the process, which is the Visium one's parent when main() runs."""
+    import zipfile
+
+    import numpy as np
+
+    data_root = os.path.dirname(DATA)
+    os.makedirs(data_root, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=data_root) as tmp:
+        archive = write_foreign_store(tmp)
+        out_dir = os.path.join(tmp, "out")
+        reader_params = {"selection": ["images", "labels", "shapes", "tables"], "table": "cells"}
+        rc = cli.main(["--parser", "io.read_zarr", "--input", archive, "--name", "store_result",
+                       "--reader-params", json.dumps(reader_params), "--output", out_dir])
+        assert rc == 0, f"cli returned {rc}"
+        out_zip = written_checkpoint(out_dir, "store_result")
+
+        from app.persistence.store import _selected_members, load_spatialdata
+
+        names = ["run.zarr/", "run.zarr/zarr.json", "run.zarr/points/p/zarr.json",
+                 "run.zarr/tables/t/zarr.json"]
+        assert _selected_members(names, ("tables",)) == ["run.zarr/", "run.zarr/zarr.json",
+                                                         "run.zarr/tables/t/zarr.json"]
+        assert _selected_members(["zarr.json", "points/p/zarr.json"],
+                                 ("labels", "tables")) == ["zarr.json"]
+        print("[ok] archive members of a left-out element group are not extracted, at the "
+              "root or one folder down")
+
+        sdata, app_state, _newer, _extract, _hash = load_spatialdata(out_zip)
+        assert not sdata.points, f"points were not dropped: {list(sdata.points)}"
+        assert list(sdata.tables)[0] == "cells", list(sdata.tables)
+        table = sdata.tables["cells"]
+        assert isinstance(table.obsm["spatial"], np.ndarray), type(table.obsm["spatial"])
+        print(f"[ok] points left out, opened on 'cells' (tables: {list(sdata.tables)}), "
+              f"obsm['spatial'] an array")
+
+        local = np.asarray(table.obsm["spatial"])
+        wells = table.obs["region_key"].astype(str).str.split("-").str[0].to_numpy()
+        offsets = np.array([WELL_OFFSETS[w] for w in wells])
+        np.testing.assert_allclose(table.obsm["spatial_global"], local + offsets)
+        canvas = next(d for d in app_state["displays"] if d["type"] == "spatial_canvas")
+        assert canvas["encoding"]["coords"] == "obsm:spatial_global", canvas["encoding"]
+        print("[ok] region-local coordinates stitched into obsm['spatial_global'], "
+              "and the canvas draws those")
+
+        # A writer that already put world coordinates in obsm['spatial'] is left alone.
+        from app.sessions.transform import stitch_world_coordinates
+        table.obsm["spatial"] = np.asarray(table.obsm.pop("spatial_global"))
+        assert stitch_world_coordinates(sdata, table) is None
+        assert "spatial_global" not in table.obsm
+        print("[ok] coordinates already in world space are not stitched again")
+
+        with zipfile.ZipFile(out_zip) as zf:
+            assert "zarr.json" in zf.namelist(), "checkpoint is not at the archive root"
+            sidecar = json.loads(zf.read("viewer/zarr.json"))["attributes"]
+        # What the browser viewer opens on: the sidecar's first table and its world key.
+        assert sidecar["table_keys"][0] == "cells", sidecar["table_keys"]
+        assert sidecar["world_key"]["cells"] == "spatial_global", sidecar["world_key"]
+        print("[ok] checkpoint written with the store at the archive root; its sidecar opens "
+              "the viewer on 'cells' drawn from obsm['spatial_global']")
+    return 0
+
+
 def written_checkpoint(out_dir: str, base: str) -> str:
     """The checkpoint cli.py wrote under `base`. Its name embeds a hash of its own
     contents, so the exact filename is only known once the bytes are."""
@@ -185,6 +312,7 @@ def main() -> int:
                   f"({len(log)} chars): {log.splitlines()[-1][:80]}")
 
     check_embedding_display(cli)
+    check_foreign_store(cli)
 
     print("\nCLI E2E CHECKS PASSED")
     return 0
