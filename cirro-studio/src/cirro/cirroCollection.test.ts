@@ -117,3 +117,88 @@ describe('CirroCollection, a project the user can only read', () => {
     expect(c.access).toBe('write');
   });
 });
+
+describe('CirroCollection, inside the gallery', () => {
+  const PARENT = 'parent-1';
+  const parent = {
+    id: PARENT, name: 'Lung', description: '', processId: 'custom_dataset', status: 'COMPLETED', createdAt: new Date('2026-11-01'), createdBy: 'jdoe',
+    tags: [{ value: 'folder://Lung study' }, { value: 'unrelated' }], sourceDatasetIds: [],
+  };
+  const version: NewVersion = {
+    name: 'Lung · clusters', description: 'Leiden clusters.',
+    files: [{ name: 'overlay/zarr.json', bytes: new TextEncoder().encode('{}') }, { name: 'version.json', bytes: new TextEncoder().encode('{}') }],
+    sourceIds: [PARENT], note: { what: 'Clustered the cells.', parameters: { resolution: 1 } },
+  };
+
+  function inGallery(createDataset: () => Promise<unknown>, statuses: string[] = ['COMPLETED']) {
+    const calls = {
+      createDataset: vi.fn(createDataset),
+      getDataset: vi.fn(async () => ({ status: statuses.shift() ?? 'COMPLETED' })),
+      uploadDataset: vi.fn(),
+      createDiscussion: vi.fn(),
+    };
+    const c = new CirroCollection({
+      ...session,
+      tenant: { id: 'tenant-dev', url: null },
+      username: 'jdoe',
+      displayName: 'jdoe',
+      data: {
+        ...session.data,
+        datasets: { getDatasets: async () => ({ data: [parent], nextToken: '' }), getDataset: calls.getDataset, uploadDataset: calls.uploadDataset },
+        feed: { createDiscussion: calls.createDiscussion },
+      },
+      gallery: { createDataset: calls.createDataset, openWorkspace: vi.fn() },
+    } as unknown as CirroSession, PROJECT, 'Project', 'write');
+    return { c, calls };
+  }
+
+  it('saves a version with the gallery\'s createDataset, and waits for Cirro to finish it', async () => {
+    vi.useFakeTimers();
+    try {
+      const { c, calls } = inGallery(async () => ({ id: 'new-1' }), ['PENDING', 'COMPLETED']);
+      const saving = c.saveVersion(version);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await saving).toEqual({ datasetId: 'new-1', notice: null });
+      expect(calls.createDataset).toHaveBeenCalledTimes(1);
+      const [request] = calls.createDataset.mock.calls[0] as unknown as [Record<string, unknown>];
+      expect(request).toMatchObject({
+        projectId: PROJECT,
+        name: 'Lung · clusters',
+        type: 'custom_dataset',
+        // The app's tag, and the parent's folder, as plain text tags.
+        tags: ['spatial-data-studio', 'folder://Lung study'],
+        files: [{ path: 'overlay/zarr.json', data: version.files[0].bytes }, { path: 'version.json', data: version.files[1].bytes }],
+      });
+      // The gallery refuses notes: the provenance is in the description.
+      expect(request.description).toMatch(/^Leiden clusters\.\n\nClustered the cells\.\n/);
+      expect(request.description).toMatch(/- Lung \(parent-1\)/);
+      expect(calls.createDiscussion).not.toHaveBeenCalled();
+      expect(calls.uploadDataset).not.toHaveBeenCalled();
+      expect(calls.getDataset).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('saves in this browser when Cirro refuses the new dataset', async () => {
+    const { c } = inGallery(async () => {
+      throw Object.assign(new Error('Not allowed to CREATE_DATASET'), { code: 'no-permission' });
+    });
+    expect((await c.saveVersion(version)).notice).toMatch(/saved in this browser/);
+    expect(c.access).toBe('read');
+  });
+
+  it('passes on the user\'s no', async () => {
+    const { c } = inGallery(async () => {
+      throw Object.assign(new Error('You didn\'t allow it.'), { code: 'denied' });
+    });
+    await expect(c.saveVersion(version)).rejects.toThrow('You didn\'t allow it.');
+    expect(c.access).toBe('write');
+  });
+
+  it('leaves out links into Cirro\'s web app, whose address it doesn\'t know', async () => {
+    const { c } = inGallery(async () => ({ id: 'new-1' }));
+    expect(c.datasetUrl(PARENT)).toBeNull();
+    expect((await c.pipelines(null, 'images'))[0].url).toBeNull();
+  });
+});

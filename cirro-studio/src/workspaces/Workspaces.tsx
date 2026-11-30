@@ -248,7 +248,7 @@ export default function Workspaces({ session }: { session: CirroSession }) {
                   {others.map((w) => (
                     <li key={w.id}>
                       <span>{w.name}</span> <span className="muted">{statusText(w)} · {w.createdBy}</span>{' '}
-                      <a href={`${session.tenant.url}/project/${projectId}/workspace/${w.id}`} target="_blank" rel="noreferrer">In Cirro ↗</a>
+                      {session.tenant.url && <a href={`${session.tenant.url}/project/${projectId}/workspace/${w.id}`} target="_blank" rel="noreferrer">In Cirro ↗</a>}
                     </li>
                   ))}
                 </ul>

@@ -70,7 +70,8 @@ dataset's Folder tags file it on the map, and its `credit.<field>: <value>` tags
 publisher, license, what was changed) are shown as its credit, as a Creative Commons
 license asks. A publication that doesn't answer is listed in Settings as not reachable,
 with the shim's error ("Not published: v2/project.json" before it exists). The About links go to `about/` beside
-the app, which only the assembled site has (`.github/workflows/docs.yml`).
+the app, which only the assembled site has (`.github/workflows/docs.yml`); the gallery
+build links to the deployed site's.
 `npx vite --port <other>` runs it elsewhere for public data alone; sign-in only returns to
 5171.
 
@@ -78,6 +79,7 @@ the app, which only the assembled site has (`.github/workflows/docs.yml`).
 npm run test:studio                     # vitest
 npx tsc --noEmit -p cirro-studio        # typecheck
 npm run build:studio                    # cirro-studio/dist
+npm run build:studio:gallery            # cirro-studio/dist-gallery, for the Cirro App Gallery
 ```
 
 One test (`src/stack/python.test.ts`) writes a two-version stack with the browser code
@@ -90,8 +92,9 @@ as in CI.
 ## Layout
 
 ```
-src/main.tsx        boot: a store opened by its address on its own; otherwise refuse to run
-                    framed, load tenants.json, sign in, start the app
+src/main.tsx        boot: the gallery build starts from the gallery; otherwise a store opened
+                    by its address on its own, or refuse to run framed, load tenants.json,
+                    sign in, start the app
 src/auth.ts         oidc-client-ts against the tenant's authorize page (openid scope,
                     PKCE, sessionStorage, client ID from the tenant by callback URL);
                     signInState.ts is what needs no library
@@ -105,7 +108,9 @@ src/cirro/          everything that talks to Cirro: the project as a Collection
                     upload data types, both matched by name), reading a dataset's record,
                     manifest and files from a project or a publication (datasetReader.ts),
                     the publication shim (cirro-publication.ts, a copy; see above),
-                    the catalog sheet (catalogSheet.ts),
+                    the Cirro App Gallery's adapter and client (cirro-gallery-sdk.ts,
+                    cirro-gallery.js and its types, copies) and the session made from
+                    them (gallerySession.ts), the catalog sheet (catalogSheet.ts),
                     provenance notes, error wording
 src/data/           the Collection interface both sources implement, discovery of stores,
                     runs and images from a file listing (discover.ts, which applies the
@@ -149,6 +154,8 @@ src/add/            the Add Data page: per stage, the `cirro upload` command for
                     stage's data, each linking to Cirro's launch form
 deploy/tenants.json the tenants the published site serves
 cirro-permissions.json  what the registration grants, and why
+cirro-app.json      the gallery build's manifest: its entry, protocol, Cirro API use and
+                    the one outside site it reads (public projects)
 ```
 
 The Python reader for versions, `backend/app/persistence/sds_layers.py`, lives in the
@@ -244,3 +251,41 @@ site's root, with `deploy/tenants.json` as its `tenants.json`;
 the docs are its About section, under `/about/`.
 Merging to `main` deploys it. No release tag is involved: the app doesn't ship in the
 Nextflow workflow's viewer bundle.
+
+## In the Cirro App Gallery
+
+The same app also runs as an app in the
+[Cirro App Gallery](https://github.com/CirroBio/Cirro-app-gallery), which runs a static
+build saved as a dataset in a sandboxed frame and makes every Cirro request for it.
+`npm run build:studio:gallery` (Vite's mode `gallery`) writes that build to
+`cirro-studio/dist-gallery/`, with `cirro-app.json` at its root: upload the folder's
+contents as a dataset tagged `cirro-app`, or run it from the gallery's builder page.
+`GALLERY_BUILD` (`src/app/appInfo.ts`) is the one switch; the standalone build has no
+gallery code in it, and the gallery build has no sign-in, tenant list or analytics.
+
+What changes inside the gallery:
+- **Starting.** `main.tsx` skips the frame guard and sign-in, and builds the session from
+  the gallery's context and data source (`src/cirro/gallerySession.ts`), opening on the
+  project the app was launched in. `openLinksInGallery()` sends links to other sites
+  through the gallery, since the sandbox opens no tabs.
+- **Requests.** `cirro-gallery-sdk.ts` gives a `DataService` whose calls go through the
+  gallery, and a `FileService` that turns a dataset file's storage address into its
+  address in the sandbox, with no signing request. The gallery asks the user before a
+  write (once per project) and before creating, starting or deleting a workspace.
+- **Saving a version.** The gallery's `createDataset` uploads the files, in place of
+  `uploadDataset`, credentials and `uploadFile`; the app then polls the dataset until
+  it is COMPLETED, as it does standalone. It reports no progress.
+- **Workspaces.** Opening one asks the gallery's `openWorkspace`, which connects itself.
+- **Left out.** The gallery refuses notes and `users.*`, so there are no provenance
+  notes (a version's provenance goes in its description), and every project counts as
+  writable until a save is refused. Its context names the tenant but not its web
+  address, so links into Cirro's web app (a dataset's page, pipeline launch forms) are
+  left out, and the upload command leaves `CIRRO_BASE_URL` to the user. There is no
+  logging out: the gallery owns the sign-in.
+- **Outside sites.** `cirro-app.json` lists only `https://published.cirrodata.io`, the
+  default public projects. A public project the user adds on another site is blocked by
+  the gallery's security policy.
+
+`src/cirro/cirro-gallery-sdk.ts`, `cirro-gallery.js` and `cirro-gallery-types/` are
+copies from the gallery's repository (`client/sdk/` and the built `client/dist/`); as with
+the publication shim, never edit the copies.

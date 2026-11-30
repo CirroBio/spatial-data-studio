@@ -10,7 +10,6 @@ import { useStudio } from '../app/studio';
 import { STAGE_ICONS, tint } from '../app/ui';
 import { describeError } from '../cirro/session';
 import type { PipelineLink, UploadStage, UploadType } from '../data/collection';
-import { hostOf } from '../tenants';
 import { CLI_PYTHON, uploadCommand } from './uploadCommand';
 
 interface Guide {
@@ -68,7 +67,7 @@ export default function AddData() {
           becomes a dataset in the project; reload the map once it has finished to see it there.
         </p>
       </header>
-      {GUIDES.map((g) => <StageGuide key={g.stage} guide={g} host={hostOf(session.tenant)} projectId={collection.id} />)}
+      {GUIDES.map((g) => <StageGuide key={g.stage} guide={g} host={session.tenant.url && new URL(session.tenant.url).host} projectId={collection.id} />)}
       <section className="add-stage" style={tint(figures.color)}>
         <h2><span className="add-icon">{STAGE_ICONS.figures}</span>{figures.label}</h2>
         <p className="muted">A figure is made here, not added: open a spatial dataset and keep a view with <strong>Save as a figure</strong>.</p>
@@ -77,7 +76,7 @@ export default function AddData() {
   );
 }
 
-function StageGuide({ guide, host, projectId }: { guide: Guide; host: string; projectId: string }) {
+function StageGuide({ guide, host, projectId }: { guide: Guide; host: string | null; projectId: string }) {
   const stage = stageOf(guide.stage);
   return (
     <section className="add-stage" style={tint(stage.color)}>
@@ -91,7 +90,7 @@ function StageGuide({ guide, host, projectId }: { guide: Guide; host: string; pr
   );
 }
 
-function UploadWay({ guide, host, projectId }: { guide: Guide; host: string; projectId: string }) {
+function UploadWay({ guide, host, projectId }: { guide: Guide; host: string | null; projectId: string }) {
   const { collection } = useStudio();
   const [types, setTypes] = useState<UploadType[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -152,6 +151,7 @@ function UploadWay({ guide, host, projectId }: { guide: Guide; host: string; pro
             {copied === 'refused' && <span className="muted">This browser won't copy for the page; the command is selected, so copy it from the keyboard.</span>}
           </div>
           <p className="muted add-note">
+            {!host && <>First set <code>CIRRO_BASE_URL</code> to your Cirro's address, as your browser shows it. </>}
             Run it in a terminal, with {CLI_PYTHON}. Cirro checks the files against the data type before it uploads
             anything, and the first upload asks you to log in to Cirro in your browser.
           </p>
@@ -178,12 +178,19 @@ function PipelineWay({ guide }: { guide: Guide }) {
       <p className="muted">{guide.make}</p>
       {problem && <p className="notice notice-warning">{problem}</p>}
       {links?.length === 0 && <p className="muted">No pipeline in this Cirro makes this kind of data.</p>}
-      {links?.map((l) => (
-        <a key={l.id} className="task-button" href={l.url} target="_blank" rel="noreferrer">
-          <span className="task-label">{l.name}</span>
-          <span className="task-about">{l.description || 'Opens Cirro\'s form to run it'} ↗</span>
-        </a>
-      ))}
+      {links?.map((l) => (l.url
+        ? (
+          <a key={l.id} className="task-button" href={l.url} target="_blank" rel="noreferrer">
+            <span className="task-label">{l.name}</span>
+            <span className="task-about">{l.description || 'Opens Cirro\'s form to run it'} ↗</span>
+          </a>
+        )
+        : (
+          <div key={l.id} className="task-button">
+            <span className="task-label">{l.name}</span>
+            <span className="task-about">{l.description || 'Run it from Cirro\'s web app.'}</span>
+          </div>
+        )))}
     </div>
   );
 }

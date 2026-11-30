@@ -1,10 +1,18 @@
 // The signed-in Cirro session, and plain words for what Cirro answers.
 import type { DataService, FileService } from '@cirrobio/sdk';
 import type { Collection, ProjectAccess } from '../data/collection';
-import type { Tenant } from '../tenants';
+import type { GalleryClient } from './cirro-gallery.js';
+
+// What the app asks of the Cirro App Gallery when it runs inside it: the gallery holds the
+// sign-in and the credentials, so it uploads a new dataset's files and connects to a
+// workspace itself.
+export type GalleryCalls = Pick<GalleryClient, 'createDataset' | 'openWorkspace'>;
 
 export interface CirroSession {
-  tenant: Tenant;
+  // `id` names the tenant in the URL and in this browser's keys. `url` is its web address,
+  // which items link into; inside the gallery it is unknown (the gallery's context names
+  // the tenant only), and those links are left out.
+  tenant: { id: string; url: string | null };
   data: DataService;
   // One per session: it caches file credentials until they expire.
   files: FileService;
@@ -15,13 +23,16 @@ export interface CirroSession {
   // tenantInfo.id from /info/system, used in sheet references.
   tenantId: string;
   sheetsEnabled: boolean;
-  signOut: () => Promise<void>;
+  // Null inside the gallery, which owns the sign-in.
+  signOut: (() => Promise<void>) | null;
   // The user's access to each project, from their role in it; a project missing from the
   // map (Cirro didn't say) counts as writable until a save is refused.
   projectAccess: () => Promise<Map<string, ProjectAccess>>;
   // A project as a collection. Made here, where the Cirro code is loaded, so a visitor
   // to the public projects never downloads it.
   openProject: (project: { id: string; name: string; access: ProjectAccess }) => Collection;
+  // Set when the app runs inside the Cirro App Gallery.
+  gallery: GalleryCalls | null;
 }
 
 // Cirro's Collaborator role is view-only: it can't add datasets, run pipelines or start

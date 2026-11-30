@@ -74,6 +74,7 @@ export type UploadStage = 'images' | 'runs' | 'spatial';
 // re-segment a run; encode: turn a run, or a segmentation, into a SpatialData store), or
 // the stage of the data it makes, which is how the Add Data page lists them.
 export type PipelinePurpose = 'segment' | 'encode' | UploadStage;
-export interface PipelineLink { id: string; name: string; description: string; url: string }
+// url is null where the app doesn't know Cirro's web address (inside the gallery).
+export interface PipelineLink { id: string; name: string; description: string; url: string | null }
 // requirements: what the data type says its files must include, when it says.
 export interface UploadType { id: string; name: string; requirements: string | null }

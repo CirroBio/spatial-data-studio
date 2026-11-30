@@ -8,8 +8,8 @@ import { REDIRECT_URI, forgetStoredUsers, isSignInReturn, signInError } from './
 import { PUBLIC_TENANT, chooseTenant, forgetTenant, homeUrl, loadTenants, showSignIn, startOf, takeSignInNow, type Tenant } from './tenants';
 import { FatalError, SignInPage, SignInStart } from './start/Start';
 import { App, OpenedStore } from './app/App';
-import { openedStore } from './app/route';
-import { APP_NAME } from './app/appInfo';
+import { navigate, openedStore } from './app/route';
+import { APP_NAME, GALLERY_BUILD } from './app/appInfo';
 import { accessOfRole, describeError, type CirroSession } from './cirro/session';
 import type { ProjectAccess } from './data/collection';
 import { forgetCirroDrafts } from './workbench/workbench';
@@ -17,7 +17,8 @@ import './styles/tokens.css';
 import './styles/app.css';
 import './styles/studio-ui.css';
 
-reportPageView(import.meta.env.VITE_GA_MEASUREMENT_ID);
+// The gallery build sends nothing to analytics, whatever the environment it was built in.
+if (!GALLERY_BUILD) reportPageView(import.meta.env.VITE_GA_MEASUREMENT_ID);
 
 const root = ReactDOM.createRoot(document.getElementById('root')!);
 
@@ -145,7 +146,22 @@ async function startTenant(tenant: Tenant) {
       return access;
     },
     openProject: (project) => new CirroCollection(session, project.id, project.name, project.access),
+    gallery: null,
   };
+  render(<App session={session} />);
+}
+
+// Inside the Cirro App Gallery, which holds the sign-in and answers every request: the app
+// opens straight on the project it was launched in.
+async function startInGallery() {
+  const [{ getGallery, openLinksInGallery }, { gallerySession }] = await Promise.all([
+    import('./cirro/cirro-gallery.js'), import('./cirro/gallerySession'),
+  ]);
+  const gallery = getGallery();
+  // The sandbox opens no tabs: a link to another site goes through the gallery, which asks.
+  openLinksInGallery(gallery);
+  const { session, launchProject } = await gallerySession(gallery);
+  if (!new URLSearchParams(window.location.search).has('project')) navigate({ tenant: session.tenant.id, project: launchProject }, { replace: true });
   render(<App session={session} />);
 }
 
@@ -155,8 +171,15 @@ async function startTenant(tenant: Tenant) {
 // of its own.
 const opened = openedStore();
 // GitHub Pages can't send a frame-ancestors header, so the app refuses to run inside
-// another site's frame (clickjacking) and offers its own tab instead.
-if (opened !== null) {
+// another site's frame (clickjacking) and offers its own tab instead. The gallery build is
+// made to run in a frame: the gallery's sandbox site, under prompts the gallery draws.
+if (GALLERY_BUILD) {
+  root.render(<main className="centered-page"><p className="muted">Connecting to Cirro…</p></main>);
+  startInGallery().catch((e: unknown) => {
+    console.error(e);
+    render(<FatalError title={`${APP_NAME} couldn't start`} message={describeError(e)} action={<button type="button" className="button button-primary" onClick={() => window.location.reload()}>Try again</button>} />);
+  });
+} else if (opened !== null) {
   render(<OpenedStore address={opened} />);
 } else if (window.top !== window.self) {
   root.render(

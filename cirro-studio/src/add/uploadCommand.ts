@@ -10,13 +10,14 @@ const PLAIN = /^[\w./:@%+=,~-]+$/;
 // One POSIX shell word, whatever the value holds.
 const word = (s: string) => (PLAIN.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
 
-/** Shell lines that upload `folder` to the project as a dataset of the data type. */
+/** Shell lines that upload `folder` to the project as a dataset of the data type. Without
+ * the Cirro's host (inside the gallery), CIRRO_BASE_URL is left for the user to set. */
 export function uploadCommand({ host, projectId, dataTypeId, name, folder }: {
-  host: string; projectId: string; dataTypeId: string; name: string; folder: string;
+  host: string | null; projectId: string; dataTypeId: string; name: string; folder: string;
 }): string {
   return [
     'pip install cirro',
-    `export CIRRO_BASE_URL=${host}`,
+    ...(host ? [`export CIRRO_BASE_URL=${host}`] : []),
     'cirro upload \\',
     `  --project ${projectId} \\`,
     `  --data-type ${word(dataTypeId)} \\`,
