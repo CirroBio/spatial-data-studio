@@ -14,6 +14,7 @@ import glob
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -228,6 +229,20 @@ def check_foreign_store(cli) -> int:
         assert sidecar["world_key"]["cells"] == "spatial_global", sidecar["world_key"]
         print("[ok] checkpoint written with the store at the archive root; its sidecar opens "
               "the viewer on 'cells' drawn from obsm['spatial_global']")
+
+        # The workflow's MultiQC step reads the same checkpoint, and has to pick the
+        # table the session opened on out of several ('a-guides' sorts first).
+        metrics_dir = os.path.join(tmp, "metrics")
+        os.makedirs(metrics_dir)
+        subprocess.run([sys.executable, os.path.join(_REPO_ROOT, "nextflow", "bin", "dataset_metrics.py"),
+                        "--sample", "store_result", "--data-type", "spatialdata", "--status", "ok",
+                        "--checkpoint", out_zip, "--source-dir", tmp, "--outdir", metrics_dir],
+                       check=True)
+        with open(os.path.join(metrics_dir, "store_result_analysis_mqc.json")) as f:
+            summary = json.load(f)["data"]["store_result"]
+        assert summary == {"cells": table.n_obs, "features": table.n_vars}, summary
+        print(f"[ok] the workflow's metrics step reads the 'cells' table of a multi-table "
+              f"checkpoint ({summary})")
     return 0
 
 

@@ -955,7 +955,9 @@ is the first suspect.
   the archive) and reads it as the workflow's `spatialdata` type does, asserting the
   points are left out, the session and the sidecar open on the chosen table, and the
   wells are stitched into `obsm['spatial_global']` (and that world coordinates already
-  in `obsm['spatial']` are not stitched again).
+  in `obsm['spatial']` are not stitched again). It then runs the workflow's
+  `nextflow/bin/dataset_metrics.py` on that checkpoint and asserts it summarises the
+  chosen table rather than whichever sorts first.
 - `cd backend && PYTHONPATH=. python test_compression.py` — dataset-free unit test
   for `SelectiveGZipMiddleware`: which content types compress, round-trip/passthrough
   correctness, and the regression guard that gzip runs off the event loop (a
