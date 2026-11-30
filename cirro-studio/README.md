@@ -266,22 +266,27 @@ gallery code in it, and the gallery build has no sign-in, tenant list or analyti
 What changes inside the gallery:
 - **Starting.** `main.tsx` skips the frame guard and sign-in, and builds the session from
   the gallery's context and data source (`src/cirro/gallerySession.ts`), opening on the
-  project the app was launched in. `openLinksInGallery()` sends links to other sites
-  through the gallery, since the sandbox opens no tabs.
+  project the app was launched in, with the tenant's web address from the context.
+  `openLinksInGallery()` sends links to other sites (Cirro's pages among them) through
+  the gallery's `openUrl`, since the sandbox opens no tabs.
 - **Requests.** `cirro-gallery-sdk.ts` gives a `DataService` whose calls go through the
   gallery, and a `FileService` that turns a dataset file's storage address into its
   address in the sandbox, with no signing request. The gallery asks the user before a
-  write (once per project) and before creating, starting or deleting a workspace.
+  write (once per project: a version, its note, the catalog sheet) and before creating,
+  starting or deleting a workspace. When the user says no, the error says so
+  (`isUserRefusal` in `session.ts`, the adapter's test read by shape) rather than
+  naming a missing permission.
 - **Saving a version.** The gallery's `createDataset` uploads the files, in place of
-  `uploadDataset`, credentials and `uploadFile`; the app then polls the dataset until
-  it is COMPLETED, as it does standalone. It reports no progress.
+  `uploadDataset`, credentials and `uploadFile`; the app then adds its provenance note
+  and polls the dataset until it is COMPLETED, as it does standalone. It reports no
+  progress.
+- **The catalog.** What opening a project finds is written to the catalog sheet only
+  after the first version saved there this visit, so opening a project never asks to
+  change it. Until then nothing is written, and the next visit finds it again.
 - **Workspaces.** Opening one asks the gallery's `openWorkspace`, which connects itself.
-- **Left out.** The gallery refuses notes and `users.*`, so there are no provenance
-  notes (a version's provenance goes in its description), and every project counts as
-  writable until a save is refused. Its context names the tenant but not its web
-  address, so links into Cirro's web app (a dataset's page, pipeline launch forms) are
-  left out, and the upload command leaves `CIRRO_BASE_URL` to the user. There is no
-  logging out: the gallery owns the sign-in.
+- **Left out.** The gallery refuses `users.*`, so every project counts as writable until
+  a save is refused, and the user is named by username only. There is no logging out:
+  the gallery owns the sign-in.
 - **Outside sites.** `cirro-app.json` lists only `https://published.cirrodata.io`, the
   default public projects. A public project the user adds on another site is blocked by
   the gallery's security policy.

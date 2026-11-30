@@ -1,6 +1,7 @@
 // The signed-in Cirro session, and plain words for what Cirro answers.
 import type { DataService, FileService } from '@cirrobio/sdk';
 import type { Collection, ProjectAccess } from '../data/collection';
+import type { Tenant } from '../tenants';
 import type { GalleryClient } from './cirro-gallery.js';
 
 // What the app asks of the Cirro App Gallery when it runs inside it: the gallery holds the
@@ -9,10 +10,7 @@ import type { GalleryClient } from './cirro-gallery.js';
 export type GalleryCalls = Pick<GalleryClient, 'createDataset' | 'openWorkspace'>;
 
 export interface CirroSession {
-  // `id` names the tenant in the URL and in this browser's keys. `url` is its web address,
-  // which items link into; inside the gallery it is unknown (the gallery's context names
-  // the tenant only), and those links are left out.
-  tenant: { id: string; url: string | null };
+  tenant: Tenant;
   data: DataService;
   // One per session: it caches file credentials until they expire.
   files: FileService;
@@ -44,6 +42,11 @@ export const accessOfRole = (role: string): ProjectAccess => (role === 'COLLABOR
 interface ApiError extends Error { errorCode: number; errors: string[] }
 export const isApiError = (e: unknown): e is ApiError => e instanceof Error && typeof (e as Partial<ApiError>).errorCode === 'number';
 
+/** The user said no to one of the Cirro App Gallery's prompts. The gallery's adapter puts its
+ * code first in the error's list (its isUserRefusal); read by shape here, as isApiError is,
+ * so that every page needn't load the adapter and the Cirro client with it. */
+export const isUserRefusal = (e: unknown) => isApiError(e) && e.errors?.[0] === 'denied';
+
 const RATE_LIMIT_WAITS_MS = [2000, 5000, 10000];
 const isRateLimited = (e: unknown) => isApiError(e) && e.errorCode === 429;
 
@@ -73,6 +76,7 @@ export const needsPermission = (perm: string) =>
 /** Plain words for a failure; a refusal names who can fix it. */
 export function describeError(e: unknown, action?: string): string {
   if (isApiError(e)) {
+    if (isUserRefusal(e)) return `You didn't let the app ${action ?? 'do this'}. To change that, use Allowed in the gallery's top bar.`;
     const perm = refusedPermission(e);
     if (perm) return needsPermission(perm);
     // File-credential refusals come back as 401 with "Not allowed to …"; a bare 401 is

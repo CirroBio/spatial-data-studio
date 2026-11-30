@@ -14,7 +14,7 @@ import { mapLimit } from '../lib/async';
 import { parseManifest } from '../stack/manifest';
 import { browserFallback, openCatalog, type CatalogCache } from './catalogSheet';
 import { DatasetReader, datasetRecord } from './datasetReader';
-import { addProvenanceNote, provenanceText, withAppTag, type Provenance } from './provenance';
+import { addProvenanceNote, withAppTag } from './provenance';
 import { refusedPermission, retryRateLimited, type CirroSession, type GalleryCalls } from './session';
 
 const FILES_PROCESS = 'custom_dataset';
@@ -75,6 +75,8 @@ export class CirroCollection implements Collection {
   // Scans found this visit, written to the catalog together.
   private unsaved: ScanRecord[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  // A version was saved to the project this visit, so the user has let the app change it.
+  private wroteToProject = false;
   private catalogWhere: CatalogCache['where'] | null = null;
   // Versions saved in this browser while the project was read-only to this user.
   private readonly inBrowser = new Set<string>();
@@ -179,8 +181,16 @@ export class CirroCollection implements Collection {
   }
 
   // Scans arrive one by one while the project opens; the catalog takes them in batches.
+  // Inside the gallery, writing the catalog sheet asks the user to let the app change the
+  // project, which opening it shouldn't: the findings wait for the first version saved
+  // here, which asks that once. Left unwritten, they are found again on the next visit.
   private queueSave(scan: ScanRecord): void {
     this.unsaved.push(scan);
+    if (this.cirro.gallery && !this.wroteToProject && this.catalogWhere?.kind === 'sheet') return;
+    this.scheduleCatalogSave();
+  }
+
+  private scheduleCatalogSave(): void {
     if (this.flushTimer) return;
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
@@ -256,20 +266,22 @@ export class CirroCollection implements Collection {
     const parentRecord = parent ? await this.resolveDataset(parent) : null;
     // A version files itself in its parent's Cirro folders, so they sit together there.
     const tags = withAppTag((parentRecord?.tags ?? []).filter((t) => t.value.startsWith(FOLDER_PREFIX)));
-    const provenance: Provenance = {
+    const datasetId = this.cirro.gallery
+      ? await this.uploadThroughGallery(this.cirro.gallery, version, tags, onProgress)
+      : await this.upload(version, tags, onProgress);
+    this.wroteToProject = true;
+    if (this.unsaved.length) this.scheduleCatalogSave();
+    const notice = await addProvenanceNote(this.cirro, this.id, { type: EntityType.Dataset, id: datasetId }, {
       what: version.note.what,
       inputs: parentRecord ? [{ name: parentRecord.name, id: parentRecord.id }] : [],
       parameters: version.note.parameters,
-    };
-    const { datasetId, notice } = this.cirro.gallery
-      ? await this.uploadThroughGallery(this.cirro.gallery, version, tags, provenance, onProgress)
-      : await this.upload(version, tags, provenance, onProgress);
+    });
     await this.untilCompleted(datasetId);
     this.refresh();
     return { datasetId, notice };
   }
 
-  private async upload(version: NewVersion, tags: Tag[], provenance: Provenance, onProgress?: (fraction: number) => void) {
+  private async upload(version: NewVersion, tags: Tag[], onProgress?: (fraction: number) => void): Promise<string> {
     const created = await this.cirro.data.datasets.uploadDataset({
       projectId: this.id,
       uploadDatasetRequest: {
@@ -292,23 +304,22 @@ export class CirroCollection implements Collection {
       done += f.bytes.length;
       onProgress?.(done / total);
     });
-    const notice = await addProvenanceNote(this.cirro, this.id, { type: EntityType.Dataset, id: created.id }, provenance);
-    return { datasetId: created.id, notice };
+    return created.id;
   }
 
   // The gallery uploads the files itself, after asking once per project, and reports no
-  // progress. It refuses notes, so the provenance goes in the dataset's description.
-  private async uploadThroughGallery(gallery: GalleryCalls, version: NewVersion, tags: Tag[], provenance: Provenance, onProgress?: (fraction: number) => void) {
+  // progress.
+  private async uploadThroughGallery(gallery: GalleryCalls, version: NewVersion, tags: Tag[], onProgress?: (fraction: number) => void): Promise<string> {
     const created = await gallery.createDataset({
       projectId: this.id,
       name: version.name,
-      description: [version.description, provenanceText(this.cirro, provenance)].filter(Boolean).join('\n\n'),
+      description: version.description,
       type: FILES_PROCESS,
       tags: tags.map((t) => t.value),
       files: version.files.map((f) => ({ path: f.name, data: f.bytes })),
     });
     onProgress?.(1);
-    return { datasetId: created.id, notice: null };
+    return created.id;
   }
 
   // Cirro marks an upload COMPLETED once it has seen every expected file; until then the
@@ -324,9 +335,8 @@ export class CirroCollection implements Collection {
     }
   }
 
-  datasetUrl(datasetId: string): string | null {
-    const { url } = this.cirro.tenant;
-    return url && `${url}/project/${this.projectOf(datasetId)}/dataset/${datasetId}`;
+  datasetUrl(datasetId: string): string {
+    return `${this.cirro.tenant.url}/project/${this.projectOf(datasetId)}/dataset/${datasetId}`;
   }
 
   // A process the project can use: offered to every project, or linked to this one.
@@ -336,13 +346,12 @@ export class CirroCollection implements Collection {
 
   async pipelines(datasetId: string | null, purpose: PipelinePurpose): Promise<PipelineLink[]> {
     const [processes, input] = await Promise.all([this.processMap(), datasetId ? this.reader.detail(this.projectOf(datasetId), datasetId) : null]);
-    const { url } = this.cirro.tenant;
-    const launch = url && (datasetId ? `${this.datasetUrl(datasetId)}/pipeline` : `${url}/project/${this.id}/pipeline`);
+    const launch = datasetId ? `${this.datasetUrl(datasetId)}/pipeline` : `${this.cirro.tenant.url}/project/${this.id}/pipeline`;
     return [...processes.values()]
       .filter((p) => this.usable(p) && p.executor !== 'INGEST' && (!input || p.parentProcessIds.includes(input.processId)))
       .filter((p) => PURPOSE[purpose].test(`${p.id} ${p.name}`) && !REFERENCE_BUILDER.test(p.name))
       .sort((a, b) => a.name.localeCompare(b.name))
-      .map((p) => ({ id: p.id, name: p.name, description: p.description, url: launch && `${launch}/${p.id}` }));
+      .map((p) => ({ id: p.id, name: p.name, description: p.description, url: `${launch}/${p.id}` }));
   }
 
   async uploadTypes(stage: UploadStage): Promise<UploadType[]> {

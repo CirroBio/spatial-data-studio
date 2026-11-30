@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Context } from './cirro-gallery.js';
+import { isUserRefusal as adapterSaysRefusal } from './cirro-gallery-sdk';
 import { DatasetReader } from './datasetReader';
 import { gallerySession, type GalleryHost } from './gallerySession';
+import { describeError, isUserRefusal } from './session';
 
 const SANDBOX = 'https://sandbox.example.org/run/s1/';
 const PROJECT = 'project-1';
@@ -11,7 +13,7 @@ const CONTEXT: Context = {
   project: { id: PROJECT, name: 'Pipeline Development' },
   app: { datasetId: 'app-1', projectId: PROJECT, name: 'Spatial Data Studio', folders: [], publishedAt: null, publishedBy: 'someone' },
   user: { loggedIn: true, name: 'jdoe' },
-  tenant: { name: 'dev' },
+  tenant: { name: 'dev', url: 'https://dev.cirro.bio' },
   sandbox: { base: SANDBOX },
   functions: [],
 };
@@ -35,6 +37,8 @@ function fakeGallery() {
       if (method !== 'api.request') throw new Error(`unexpected ${method}`);
       const { method: verb, path } = params as { method: string; path: string };
       requests.push({ method: verb, path });
+      if (path === `/projects/${PROJECT}/workspaces`) throw Object.assign(new Error('The user said no.'), { code: 'denied' });
+      if (path === `/projects/${PROJECT}/sheets`) return { status: 403, body: { message: 'Not allowed to VIEW_SHEET on project project-1' } } as T;
       if (!(path in ANSWERS)) return { status: 404, body: { message: 'Not found' } } as T;
       return { status: 200, body: ANSWERS[path] } as T;
     },
@@ -51,7 +55,7 @@ describe('gallerySession', () => {
     const { session, launchProject } = await gallerySession(gallery);
     expect(launchProject).toBe(PROJECT);
     expect(session).toMatchObject({
-      tenant: { id: 'tenant-dev', url: null },
+      tenant: { id: 'tenant-dev', name: 'Cirro Dev', url: 'https://dev.cirro.bio' },
       username: 'jdoe',
       displayName: 'jdoe',
       tenantName: 'Cirro Dev',
@@ -74,5 +78,22 @@ describe('gallerySession', () => {
     // The dataset's record, once; every file after it is worked out locally.
     await reader.fileUrl(PROJECT, DATASET, 'lung.zarr/obs/.zattrs');
     expect(requests.filter((r) => r.path.includes('/datasets/'))).toEqual([{ method: 'GET', path: `/projects/${PROJECT}/datasets/${DATASET}` }]);
+  });
+});
+
+describe('a refusal inside the gallery', () => {
+  const failure = (p: Promise<unknown>) => p.then(() => { throw new Error('expected a failure'); }, (e: unknown) => e);
+
+  it('is the user\'s no when they said no, and a missing permission when Cirro refused', async () => {
+    const { session } = await gallerySession(fakeGallery().gallery);
+    const no = await failure(session.data.workspaces.getWorkspaces({ projectId: PROJECT }));
+    expect(adapterSaysRefusal(no)).toBe(true);
+    expect(isUserRefusal(no)).toBe(true);
+    expect(describeError(no, 'list workspaces')).toMatch(/^You didn't let the app list workspaces\./);
+
+    const refused = await failure(session.data.sheets.getSheets({ projectId: PROJECT }));
+    expect(adapterSaysRefusal(refused)).toBe(false);
+    expect(isUserRefusal(refused)).toBe(false);
+    expect(describeError(refused)).toMatch(/needs the VIEW_SHEET permission/);
   });
 });

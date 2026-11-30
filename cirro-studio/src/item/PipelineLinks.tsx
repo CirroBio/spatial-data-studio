@@ -43,19 +43,12 @@ export function PipelineLinks({ datasetId, purpose, about }: { datasetId: string
       <p className="muted task-about">{about}</p>
       {problem && <p className="notice notice-warning">{problem}</p>}
       {links?.length === 0 && <p className="muted">No pipeline in this Cirro takes this kind of dataset for that.</p>}
-      {links?.map((l) => (l.url
-        ? (
-          <a key={l.id} className="task-button" href={l.url} target="_blank" rel="noreferrer">
-            <span className="task-label">{l.name}</span>
-            <span className="task-about">Opens Cirro's form to run it on this dataset ↗</span>
-          </a>
-        )
-        : (
-          <div key={l.id} className="task-button">
-            <span className="task-label">{l.name}</span>
-            <span className="task-about">Run it on this dataset from Cirro's web app.</span>
-          </div>
-        )))}
+      {links?.map((l) => (
+        <a key={l.id} className="task-button" href={l.url} target="_blank" rel="noreferrer">
+          <span className="task-label">{l.name}</span>
+          <span className="task-about">Opens Cirro's form to run it on this dataset ↗</span>
+        </a>
+      ))}
     </div>
   );
 }

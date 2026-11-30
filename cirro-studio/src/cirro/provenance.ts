@@ -30,13 +30,10 @@ export function provenanceText(cirro: Pick<CirroSession, 'displayName' | 'userna
 
 /** Null once the note is added, else what went wrong. The note follows the entity and
  * needs its own permission, so a failure is reported beside the result rather than as a
- * failed action, which a retry would then create a second time. Inside the gallery, which
- * refuses every notes route, no note is written and nothing is reported: a version made
- * there carries its provenance in its description instead. */
+ * failed action, which a retry would then create a second time. */
 export async function addProvenanceNote(
   cirro: CirroSession, projectId: string, entity: { type: EntityType; id: string }, p: Provenance,
 ): Promise<string | null> {
-  if (cirro.gallery) return null;
   try {
     const note = await cirro.data.feed.createDiscussion({
       discussionInput: { name: `Created by ${APP_NAME}`, description: `${APP_NAME} ${APP_VERSION}`, entity, type: DiscussionType.Notes, projectId },

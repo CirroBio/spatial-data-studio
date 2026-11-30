@@ -12,14 +12,15 @@ export type GalleryHost = Pick<GalleryClient, 'call' | 'context' | 'createDatase
 export async function gallerySession(gallery: GalleryHost): Promise<{ session: CirroSession; launchProject: string }> {
   const { dataService: data, fileService: files } = createGalleryDataSource(gallery);
   const [context, system] = await Promise.all([gallery.context(), data.system.info()]);
+  const tenantName = system.tenantInfo.name || context.tenant.name;
   const session: CirroSession = {
-    tenant: { id: system.tenantInfo.id, url: null },
+    tenant: { id: system.tenantInfo.id, name: tenantName, url: context.tenant.url },
     data,
     files,
     // The gallery names the user by username only.
     username: context.user.name,
     displayName: context.user.name,
-    tenantName: system.tenantInfo.name || context.tenant.name,
+    tenantName,
     tenantId: system.tenantInfo.id,
     sheetsEnabled: Boolean(system.tenantInfo.features?.sheetsEnabled),
     signOut: null,

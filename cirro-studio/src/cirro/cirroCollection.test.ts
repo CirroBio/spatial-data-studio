@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Executor, type Process } from '@cirrobio/api-client';
 import type { NewVersion } from '../data/collection';
+import type { DatasetRecord } from '../data/model';
 import { CirroCollection } from './cirroCollection';
 import type { CirroSession } from './session';
 
@@ -135,24 +136,24 @@ describe('CirroCollection, inside the gallery', () => {
       createDataset: vi.fn(createDataset),
       getDataset: vi.fn(async () => ({ status: statuses.shift() ?? 'COMPLETED' })),
       uploadDataset: vi.fn(),
-      createDiscussion: vi.fn(),
+      createDiscussion: vi.fn(async () => ({ id: 'note-1' })),
+      postMessage: vi.fn(async () => ({})),
     };
     const c = new CirroCollection({
       ...session,
-      tenant: { id: 'tenant-dev', url: null },
       username: 'jdoe',
       displayName: 'jdoe',
       data: {
         ...session.data,
         datasets: { getDatasets: async () => ({ data: [parent], nextToken: '' }), getDataset: calls.getDataset, uploadDataset: calls.uploadDataset },
-        feed: { createDiscussion: calls.createDiscussion },
+        feed: { createDiscussion: calls.createDiscussion, postMessage: calls.postMessage },
       },
       gallery: { createDataset: calls.createDataset, openWorkspace: vi.fn() },
     } as unknown as CirroSession, PROJECT, 'Project', 'write');
     return { c, calls };
   }
 
-  it('saves a version with the gallery\'s createDataset, and waits for Cirro to finish it', async () => {
+  it('saves a version with the gallery\'s createDataset, notes it, and waits for Cirro to finish it', async () => {
     vi.useFakeTimers();
     try {
       const { c, calls } = inGallery(async () => ({ id: 'new-1' }), ['PENDING', 'COMPLETED']);
@@ -160,19 +161,19 @@ describe('CirroCollection, inside the gallery', () => {
       await vi.advanceTimersByTimeAsync(2000);
       expect(await saving).toEqual({ datasetId: 'new-1', notice: null });
       expect(calls.createDataset).toHaveBeenCalledTimes(1);
-      const [request] = calls.createDataset.mock.calls[0] as unknown as [Record<string, unknown>];
-      expect(request).toMatchObject({
+      expect(calls.createDataset.mock.calls[0]).toEqual([{
         projectId: PROJECT,
         name: 'Lung · clusters',
+        description: 'Leiden clusters.',
         type: 'custom_dataset',
         // The app's tag, and the parent's folder, as plain text tags.
         tags: ['spatial-data-studio', 'folder://Lung study'],
         files: [{ path: 'overlay/zarr.json', data: version.files[0].bytes }, { path: 'version.json', data: version.files[1].bytes }],
-      });
-      // The gallery refuses notes: the provenance is in the description.
-      expect(request.description).toMatch(/^Leiden clusters\.\n\nClustered the cells\.\n/);
-      expect(request.description).toMatch(/- Lung \(parent-1\)/);
-      expect(calls.createDiscussion).not.toHaveBeenCalled();
+      }]);
+      expect(calls.createDiscussion).toHaveBeenCalledWith(expect.objectContaining({
+        discussionInput: expect.objectContaining({ entity: { type: 'DATASET', id: 'new-1' }, projectId: PROJECT }),
+      }));
+      expect(calls.postMessage.mock.calls[0]).toEqual([{ discussionId: 'note-1', messageInput: { message: expect.stringMatching(/- Lung \(parent-1\)/) } }]);
       expect(calls.uploadDataset).not.toHaveBeenCalled();
       expect(calls.getDataset).toHaveBeenCalledTimes(2);
     } finally {
@@ -196,9 +197,52 @@ describe('CirroCollection, inside the gallery', () => {
     expect(c.access).toBe('write');
   });
 
-  it('leaves out links into Cirro\'s web app, whose address it doesn\'t know', async () => {
+  it('links into Cirro\'s web app at the address the gallery gives', async () => {
     const { c } = inGallery(async () => ({ id: 'new-1' }));
-    expect(c.datasetUrl(PARENT)).toBeNull();
-    expect((await c.pipelines(null, 'images'))[0].url).toBeNull();
+    expect(c.datasetUrl(PARENT)).toBe(`https://dev.cirro.bio/project/${PROJECT}/dataset/${PARENT}`);
+  });
+});
+
+describe('CirroCollection, the catalog inside the gallery', () => {
+  const dataset: DatasetRecord = {
+    id: 'd1', name: 'Lung', description: '', processId: 'custom_dataset', processName: 'Files', status: 'COMPLETED',
+    createdAt: '2026-11-01T00:00:00.000Z', createdBy: 'jdoe', tags: [], folders: [], sourceIds: [], share: null,
+  };
+
+  function withSheet(gallery: boolean) {
+    const insertSheetData = vi.fn(async () => ({}));
+    const c = new CirroCollection({
+      ...session,
+      sheetsEnabled: true,
+      tenantId: 'tenant-dev',
+      data: {
+        ...session.data,
+        sheets: {
+          getSheets: async () => [{ id: 'sheet-1', namespaceName: 'spatial_data_studio', tableName: 'catalog', sheetType: 'TABLE' }],
+          querySheetData: async () => ({ columns: [], rows: [], totalRowCount: 0 }),
+          insertSheetData,
+        },
+        datasets: { getDatasetManifest: async () => ({ domain: '', files: [{ path: 'data/lung.zarr.zip', size: 10 }], totalFiles: 1 }) },
+      },
+      gallery: gallery ? { createDataset: vi.fn(), openWorkspace: vi.fn() } : null,
+    } as unknown as CirroSession, PROJECT, 'Project', 'write');
+    return { c, insertSheetData };
+  }
+
+  it('doesn\'t write what opening a project found until the user saves into it', async () => {
+    vi.useFakeTimers();
+    try {
+      const inside = withSheet(true);
+      await inside.c.scan(dataset);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(inside.insertSheetData).not.toHaveBeenCalled();
+
+      const standalone = withSheet(false);
+      await standalone.c.scan(dataset);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(standalone.insertSheetData).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -31,12 +31,10 @@ The web app can also be saved in a project as an app of the Cirro App Gallery, w
 runs it inside the gallery's page. There you are already logged in through the gallery,
 and the app opens on the project you opened it from. The gallery asks you first, in its
 own words, before the app saves into a project (once per project) and before it creates,
-starts, deletes or opens an Analysis Workspace. A few things are left out there:
-- links to a dataset's page and to a pipeline's form in Cirro, and **Log out**;
-- the notes Cirro keeps on a saved version: the version's description says how it was
-  made instead;
-- the upload command on [Add data](#add-data) doesn't name your Cirro's address, so set
-  it yourself, as the page says.
+starts, deletes or opens an Analysis Workspace, and the first time a link opens another
+site, Cirro's own pages included. Opening a project doesn't ask anything: the app records what
+it found there only once you have saved a version into it. There is no **Log out**: you
+log out of the gallery.
 
 ## Projects you can only read
 
