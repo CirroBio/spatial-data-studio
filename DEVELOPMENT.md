@@ -950,8 +950,8 @@ is the first suspect.
   embedding canvas the read could not have built, and no duplicate spatial one; it prints
   a `[skip]` line when that fixture is absent. A third pass needs no fixture: it writes a
   SpatialData `.zarr.zip` shaped like an instrument export (two wells placed in a shared
-  `global` system, region-local coordinates stored as an `X`/`Y` data frame, a points
-  element, several tables with the cell table not first, the store one folder down in
+  `global` system, region-local coordinates stored as an `X`/`Y` data frame, a text
+  data frame in another `obsm` entry, a points element, several tables with the cell table not first, the store one folder down in
   the archive) and reads it as the workflow's `spatialdata` type does, asserting the
   points are left out, the session and the sidecar open on the chosen table, and the
   wells are stitched into `obsm['spatial_global']` (and that world coordinates already

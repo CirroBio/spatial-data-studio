@@ -132,6 +132,9 @@ def write_foreign_store(tmp: str) -> str:
                        obs=obs[["region_key", "cell_id"]].assign(
                            region_key=lambda o: o["region_key"].astype("category")))
     cells.obsm["spatial"] = obs[["X", "Y"]]
+    # Other obsm entries can be data frames of text, such as each cell's assigned guide.
+    cells.obsm["target_assignment"] = pd.DataFrame(
+        {"guide": [f"CTNNB1_{i % 3}" for i in range(len(obs))], "n_reads": 1}, index=obs.index)
     region = list(labels)
     tables = {
         "a-guides": TableModel.parse(cells[:, :2].copy(), region=region,
@@ -203,6 +206,12 @@ def check_foreign_store(cli) -> int:
         assert canvas["encoding"]["coords"] == "obsm:spatial_global", canvas["encoding"]
         print("[ok] region-local coordinates stitched into obsm['spatial_global'], "
               "and the canvas draws those")
+
+        from app.transport.arrow import describe_fields
+        offered = [f["name"] for f in describe_fields(table, sdata)["obsm"]]
+        assert "target_assignment" not in offered and "spatial_global" in offered, offered
+        print(f"[ok] a text obsm entry is skipped as coordinates and not offered in pickers "
+              f"(offered: {offered})")
 
         # A writer that already put world coordinates in obsm['spatial'] is left alone.
         from app.sessions.transform import stitch_world_coordinates

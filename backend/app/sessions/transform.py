@@ -184,7 +184,10 @@ def world_space(sdata, table) -> tuple[str, str | None]:
         if key == "spatial":
             continue
         arr = np.asarray(table.obsm[key])
-        if arr.ndim != 2 or arr.shape[0] != world.shape[0] or arr.shape[1] < 2:
+        # An obsm entry may be a data frame of text (an Element export's per-cell guide
+        # assignment), which can't hold coordinates and won't convert to float.
+        if (not np.issubdtype(arr.dtype, np.number) or arr.ndim != 2
+                or arr.shape[0] != world.shape[0] or arr.shape[1] < 2):
             continue
         if np.abs(arr[:, :2].astype(float) - world).max() <= 1e-3 * span:
             return key, system

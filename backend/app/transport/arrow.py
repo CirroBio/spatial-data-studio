@@ -148,6 +148,10 @@ def describe_fields(adata, sdata) -> dict:
     obsm = []
     for k, v in adata.obsm.items():
         a = np.asarray(v)
+        # A data frame of text (a per-cell guide assignment) is neither coordinates nor an
+        # embedding, and `resolve_field` cannot draw it.
+        if not np.issubdtype(a.dtype, np.number):
+            continue
         obsm.append({"name": k, "n_components": int(a.shape[1]) if a.ndim > 1 else 1})
     return {
         "obs": obs,
