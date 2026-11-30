@@ -450,6 +450,25 @@
       },
       "validated": false,
       "notes": "Protein intensities per cell, as Steinbock. markers.csv plus quantification/ is what distinguishes an MCMICRO output directory."
+    },
+    {
+      "id": "spatialdata",
+      "label": "SpatialData store",
+      "reader": "io.read_zarr",
+      "reader_params": {"selection": ["images", "labels", "shapes", "tables"]},
+      "reader_params_from": {"table": "table"},
+      "detect": {
+        "name": [
+          "*.zarr.zip",
+          "*.zarr"
+        ]
+      },
+      "recipes": [],
+      "display": {
+        "render_mode": "points+shapes"
+      },
+      "validated": false,
+      "notes": "An existing SpatialData store, from any writer (an instrument's own export, spatialdata-io, a previous run of this workflow). Recognised by name, so a .zarr.zip file is a dataset on its own; a vendor folder that carries .zarr.zip outputs is claimed by its own type first and never descended into. Points are not read: nothing draws them, and an instrument export can hold tens of GB of them, as the Xenium, MERSCOPE and CosMx readers' transcripts=false also reflects. No recipes, because a store says nothing about its modality: the checkpoint is published as read, for analysis in the app. A store that is not SpatialData (a bare OME-Zarr image) fails to read, which is reported and does not stop the run."
     }
   ]
 }

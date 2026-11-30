@@ -19,6 +19,7 @@ export interface ListedFile {
 }
 
 interface Detect {
+  name?: string[];
   all_of?: string[];
   any_of?: string[][];
   none_of?: string[];
@@ -102,13 +103,18 @@ function patternPresent(tree: Map<string, Set<string>>, dir: string, pattern: st
   return [...(tree.get(target) ?? [])].some((name) => leaf.test(name));
 }
 
+// A type recognised by `name` matches only a folder so named, as in discovery.nf's
+// nameMatches. The one such type (`spatialdata`) names stores, which `findStores` lists;
+// without this check its empty content rules would match every folder.
 function detectMatches(tree: Map<string, Set<string>>, dir: string, detect: Detect): boolean {
-  return (detect.all_of ?? []).every((p) => patternPresent(tree, dir, p))
+  const base = dir.split('/').pop() ?? '';
+  return (detect.name ?? ['*']).some((glob) => globToRegex(glob).test(base))
+    && (detect.all_of ?? []).every((p) => patternPresent(tree, dir, p))
     && (detect.any_of ?? []).every((group) => group.some((p) => patternPresent(tree, dir, p)))
     && !(detect.none_of ?? []).some((p) => patternPresent(tree, dir, p));
 }
 
-const detectScore = (d: Detect) => (d.all_of ?? []).length + (d.any_of ?? []).length;
+const detectScore = (d: Detect) => (d.all_of ?? []).length + (d.any_of ?? []).length + (d.name ? 1 : 0);
 
 function runTypeOf(tree: Map<string, Set<string>>, dir: string): RunType | null {
   const matched = RUN_TYPES.filter((t) => detectMatches(tree, dir, t.detect));

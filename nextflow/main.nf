@@ -285,6 +285,16 @@ def recipeParamsFor(Map catalog, String typeId) {
     return values
 }
 
+/** The reader kwargs for one data type: its fixed `reader_params`, with each
+ *  `reader_params_from` entry filled from its workflow parameter when that is set. */
+def readerParamsFor(Map type) {
+    def values = [:] + (type.reader_params ?: [:])
+    (type.reader_params_from ?: [:]).each { kwarg, name ->
+        if( params[name] ) values[kwarg] = params[name]
+    }
+    return values
+}
+
 /** Stop the run when it published too little to call a success.
  *
  * ANALYSE turns a dataset that cannot be read into a published log and a `failed` row in
@@ -337,6 +347,7 @@ workflow {
     def work = candidates.collect { prefix, typeId, dir ->
         def type = catalog.data_types.find { t -> t.id == typeId }
         def at = prefix ?: dir.name       // a bare root that is itself the dataset
+        def reader_params = readerParamsFor(type)
         tuple(at, [
             id              : typeId,
             label           : type.label,
@@ -350,8 +361,7 @@ workflow {
                 ? "obs:${params[type.display.color_by_param]}".toString() : null,
             display_render_mode: type.display?.render_mode,
             recipe_params_json : groovy.json.JsonOutput.toJson(recipeParamsFor(catalog, typeId)),
-            reader_params_json : type.reader_params
-                ? groovy.json.JsonOutput.toJson(type.reader_params) : null,
+            reader_params_json : reader_params ? groovy.json.JsonOutput.toJson(reader_params) : null,
             // Files the reader will read without what it needs to interpret them (an
             // aligned image with no alignment matrix). Resolved here, where the folder
             // is still in hand — the store the reader goes on to build carries no trace

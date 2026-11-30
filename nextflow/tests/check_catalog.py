@@ -115,6 +115,19 @@ def check_display(catalog: dict) -> None:
     print(f"[ok] {with_display} display default(s) name a param their own recipes fill")
 
 
+def check_reader_params_from(catalog: dict) -> None:
+    """A `reader_params_from` entry names a workflow parameter; one that does not exist
+    would never be set, and the reader would silently keep its default."""
+    config = config_defaults()
+    count = 0
+    for data_type in catalog["data_types"]:
+        for kwarg, name in data_type.get("reader_params_from", {}).items():
+            count += 1
+            check(name in config, f"{data_type['id']}: reader_params_from {kwarg!r} names "
+                                  f"{name!r}, which is not a param in nextflow.config")
+    print(f"[ok] {count} reader_params_from entr(ies) name a workflow param")
+
+
 def config_defaults() -> dict[str, str]:
     """`name = value` pairs from the params block of nextflow.config."""
     text = (NF / "nextflow.config").read_text()
@@ -164,7 +177,9 @@ def check_params_exposed(catalog: dict) -> None:
 # folder that is nothing. Values are paths to create relative to the dataset folder;
 # a trailing '/' makes a directory.
 FIXTURE = {
-    "a/xen1": ["experiment.xenium", "cell_feature_matrix.h5"],
+    # A vendor folder that also carries a `.zarr.zip` output: the folder is the dataset,
+    # and the archive inside it must not become a second one.
+    "a/xen1": ["experiment.xenium", "cell_feature_matrix.h5", "cells.zarr.zip"],
     # An added-image pair that is complete (H&E) beside one that is not (IF), which is
     # exactly how the 10x pancreas bundle arrived: the reader places the first and
     # silently leaves the second at identity.
@@ -183,11 +198,16 @@ FIXTURE = {
     "st1": ["cells.h5ad", "ome/", "masks_deepcell/"],
     "mc1": ["markers.csv", "quantification/", "registration/"],
     "junk": ["notes.txt", "readme/"],
+    # SpatialData stores are recognised by name, so the datasets are the archive and the
+    # store folder themselves, published without their suffix; the folder holding them is
+    # not one.
+    "stores": ["run1.zarr.zip", "run2.zarr/zarr.json", "notes.txt"],
 }
 EXPECTED = {
     "a/xen1": "xenium", "aligned/xen2": "xenium", "a/b/vis1": "visium", "hd1": "visium_hd",
     "deep/x/y/mer1": "merscope", "cos1": "cosmx", "cur1": "curio",
     "st1": "steinbock", "mc1": "mcmicro",
+    "stores/run1": "spatialdata", "stores/run2": "spatialdata",
 }
 # The `companion_files` pairs FIXTURE leaves unsatisfied, as (folder, file, companion).
 # `S_he_image.ome.tif` is deliberately absent: its companion is there, so a satisfied
@@ -205,7 +225,7 @@ def check_companions(catalog: dict) -> None:
     rules = 0
     for data_type in catalog["data_types"]:
         folders = [f for f, tid in EXPECTED.items() if tid == data_type["id"]]
-        names = {name for f in folders for name in FIXTURE[f]}
+        names = {name for f in folders for name in FIXTURE.get(f, [])}
         for rule in data_type.get("companion_files", []):
             rules += 1
             check(any(name.endswith(rule["suffix"]) for name in names),
@@ -263,6 +283,7 @@ def main() -> int:
     check_applies_to(catalog)
     check_display(catalog)
     check_params_exposed(catalog)
+    check_reader_params_from(catalog)
     check_companions(catalog)
     check_discovery(catalog)
 

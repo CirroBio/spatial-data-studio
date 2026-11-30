@@ -1,9 +1,10 @@
 # Spatial data workflow (Nextflow)
 
 Point it at a folder. It finds the spatial datasets inside — Xenium, Visium, Visium HD,
-MERSCOPE, CosMx, Curio, Steinbock, MCMICRO — loads each with the right reader, runs that
-data type's preprocessing recipes, and publishes the results in a tree mirroring where
-they were found, plus a MultiQC report over the whole run and a browsable viewer.
+MERSCOPE, CosMx, Curio, Steinbock, MCMICRO, or a SpatialData store some other program
+wrote — loads each with the right reader, runs that data type's preprocessing recipes,
+and publishes the results in a tree mirroring where they were found, plus a MultiQC
+report over the whole run and a browsable viewer.
 
 This is the repo's only workflow entrypoint.
 
@@ -29,6 +30,7 @@ edit to that one file.
 | Curio Seeker | `anndata.h5ad` + `Metrics.csv`/`cluster_assignment.txt` | as Visium (whole transcriptome) |
 | Steinbock | `cells.h5ad` + `ome/` + a masks folder | z-score → PCA → neighbors → Leiden → UMAP, then neighborhoods |
 | MCMICRO | `quantification/` + `markers.csv` + `registration/`/`dearray/` | as Steinbock |
+| SpatialData store | a `*.zarr.zip` file or `*.zarr` folder, by name | none: read and published as is |
 
 ### How each result opens in the viewer
 
@@ -45,13 +47,36 @@ the tissue:
 
 Rename either column and the display follows it — the catalog names the parameter, not
 the column. With `--preprocess false` the boundaries still come on but the colouring is
-left as read, since neither column exists without the recipes that write them.
+left as read, since neither column exists without the recipes that write them. A
+SpatialData store, which has no recipes, is always coloured as read.
 
 The **Embeddings** view is configured too, on the UMAP the recipes compute (the obsm
 picker in its controls switches to the 3D UMAP or the PCA, and the 3D toggle turns the
 view into an orbit). It has to be written into the checkpoint here: no embedding
 exists when the dataset is first read, and a viewer opening a checkpoint that lacks the
 view can only rebuild it by hand, for that browser session only.
+
+A **SpatialData store** is one some other program already wrote: an instrument's own
+export, spatialdata-io, or a previous run of this workflow. It has no recipes, because a
+store says nothing about the assay that made it; the checkpoint is published as read,
+for analysis in the app. Reading it brings it into the shape the viewer opens:
+
+- **Points are not read.** Nothing draws them, and an instrument export can carry tens of
+  GB of transcript points, more than the rest of the store together; they are not even
+  unpacked. The Xenium, MERSCOPE and CosMx readers leave transcripts out for the same
+  reason.
+- **`--table` picks the table to open on**, for a store holding several. Otherwise it is
+  the store's first, by name, which is not necessarily the table of cells.
+- **Cell coordinates stored as a data frame** (`X`/`Y` columns in `obsm['spatial']`)
+  become the array the viewer reads.
+- **Coordinates local to each region are stitched.** A table spanning several regions
+  (the wells of a plate, the fields of view of a slide) may hold each cell's position
+  relative to its own region. When the positions fit their regions that way and not as
+  world coordinates, the world ones are written beside them as `obsm['spatial_<system>']`
+  and drawn instead, so the regions are laid out rather than stacked on one origin.
+
+The published checkpoint is rewritten whole, with the store at the archive root, so a
+store that arrived nested one folder down inside its zip opens directly.
 
 Steinbock and MCMICRO measure **protein intensity**, not transcript counts, so they take
 a path with no `normalize_total`/`log1p` and no highly-variable-gene selection — those
@@ -69,6 +94,13 @@ catalogued type becomes a dataset. Matching is **greedy** — a folder that is r
 is not descended into, so a format that nests its own sub-outputs yields one dataset
 rather than several. When two types match the same folder the more specific one wins, so
 a Visium HD run does not also register as the Visium-shaped matrix it contains.
+
+A type recognised by name alone (`detect.name` in the catalog) can match a file as well
+as a folder: each `*.zarr.zip` is a SpatialData store of its own, published under its
+name less the suffix (`run1.zarr.zip` → `run1/`). A Xenium bundle's own `.zarr.zip`
+outputs are not picked up, since the bundle folder is recognised first and not
+descended into. A store that turns out not to be SpatialData (a bare OME-Zarr image)
+fails to read like any other unreadable dataset.
 
 With `--recurse false` each input root is expected to be a dataset itself.
 
@@ -205,17 +237,18 @@ per-gene cell floor. A parameter is simply ignored by a type that does not use i
 | `--recurse` | `true` | Walk into subfolders. |
 | `--preprocess` | `true` | Run each type's recipes. Off loads and publishes unanalysed. |
 | `--fail_on_dataset_error` | `false` | Fail the run if any dataset produces no checkpoint. Off, only a run where none did fails. |
+| `--table` | the store's first | The table each checkpoint opens on, for a store holding several. A dataset without it fails to read. (SpatialData store) |
 | `--lowres_max_image_mb` | `10` | Image budget for the low-res copy. |
 | `--min_reads_per_cell` | `10` | (Xenium, MERSCOPE, CosMx, Visium, Visium HD, Curio) |
 | `--max_reads_per_cell` | `35000` | (Visium, Visium HD, Curio) |
 | `--min_cells_per_gene` | `5` | (Xenium, MERSCOPE, CosMx) |
 | `--n_top_genes` | `2000` | (Visium, Visium HD, Curio) |
-| `--cluster_key` | `leiden` | (all) |
+| `--cluster_key` | `leiden` | (all but SpatialData store) |
 | `--resolution` | `1.0` | (Xenium, MERSCOPE, CosMx, Steinbock, MCMICRO) |
 | `--marker_method` | `wilcoxon` | (Xenium, MERSCOPE, CosMx, Visium, Visium HD, Curio) |
 | `--n_marker_genes` | `5` | (Xenium, MERSCOPE, CosMx) |
-| `--neighborhood_resolution` | `0.1` | (all) |
-| `--neighborhood_key` | `cellular_neighborhood` | (all) |
+| `--neighborhood_resolution` | `0.1` | (all but SpatialData store) |
+| `--neighborhood_key` | `cellular_neighborhood` | (all but SpatialData store) |
 
 Profiles: `docker` enables Docker (each process declares its own image); `test` points
 `--input` at the bundled raw Xenium bundle that `scripts/prepare_xenium_data.py`

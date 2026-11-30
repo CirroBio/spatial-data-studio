@@ -38,6 +38,10 @@ describe('findRuns', () => {
     expect(runs.map((r) => [r.path, r.type.id])).toEqual([['', 'visium']]);
   });
 
+  it('does not take an ordinary folder for a store type recognised by name', () => {
+    expect(findRuns(files('notes/readme.txt', 'run1.zarr.zip'))).toEqual([]);
+  });
+
   it('treats glob characters literally except * and ?', () => {
     expect(findRuns(files('x/experimentXxenium', 'x/cell_feature_matrix.h5'))).toEqual([]);
   });

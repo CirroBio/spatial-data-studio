@@ -191,6 +191,73 @@ def world_space(sdata, table) -> tuple[str, str | None]:
     return "spatial", None
 
 
+def _intrinsic_box(elem) -> list[float] | None:
+    """A region element's extent in its own intrinsic space, [x0, y0, x1, y1]: the
+    level-0 pixel grid of a labels element, the geometry bounds of a shapes element.
+    None for points, whose extent would mean computing every point."""
+    import geopandas as gpd
+    from .. import imaging
+
+    if isinstance(elem, gpd.GeoDataFrame):
+        x0, y0, x1, y1 = elem.total_bounds
+        return [float(x0), float(y0), float(x1), float(y1)]
+    if hasattr(elem, "dims") or hasattr(elem, "children"):
+        arr = imaging.level_array(elem, 0)
+        return [0.0, 0.0, float(arr.shape[-1]), float(arr.shape[-2])]
+    return None
+
+
+def _inside(xy: np.ndarray, box) -> np.ndarray:
+    x0, y0, x1, y1 = box
+    return (xy[:, 0] >= x0) & (xy[:, 0] <= x1) & (xy[:, 1] >= y0) & (xy[:, 1] <= y1)
+
+
+def stitch_world_coordinates(sdata, table) -> str | None:
+    """Give a multi-region table whose `obsm['spatial']` is region-local the stitched
+    world coordinates it lacks, as `obsm['spatial_<system>']`; returns that key, or None
+    when nothing was added.
+
+    `world_space` can only find stitched coordinates a reader already wrote (CosMx's
+    `obsm['global']`); a store that carries just the region-local ones falls back to
+    drawing every region on one origin. This writes them, so `world_space` then finds
+    them like any other key.
+
+    Whether `obsm['spatial']` is region-local is decided from the data rather than
+    assumed, because some writers put world coordinates there: the rows must lie inside
+    their own region element's intrinsic extent, and fewer of them inside that extent
+    mapped into the shared system. A region placed at the origin fits both readings, so
+    it is the other regions that tell them apart; when every region fits both equally
+    the two readings agree and nothing needs stitching. Otherwise the coordinates are
+    left as they are."""
+    from .. import imaging
+
+    if world_space(sdata, table)[1] is not None:
+        return None
+    elements = _multiregion_regions(sdata, table)
+    system = _multiregion_system(sdata, table) if elements is not None else None
+    if system is None:
+        return None
+    key = f"spatial_{system}"
+    if key in table.obsm:
+        return None
+    region_key = table.uns["spatialdata_attrs"]["region_key"]
+    xy = np.asarray(table.obsm["spatial"])[:, :2].astype(float)
+    rows = np.asarray(table.obs[region_key].astype(str))
+    local_fit = world_fit = 0
+    for name, elem in elements.items():
+        box = _intrinsic_box(elem)
+        a = imaging.affine_xy(elem, system)
+        if box is None or a is None:
+            return None
+        mask = rows == name
+        local_fit += int(_inside(xy[mask], box).sum())
+        world_fit += int(_inside(xy[mask], imaging.bbox_aabb(a, box)).sum())
+    if len(xy) == 0 or local_fit < 0.99 * len(xy) or world_fit >= local_fit:
+        return None
+    table.obsm[key] = _multiregion_world_xy(sdata, table, system)
+    return key
+
+
 def world_key(sdata, table) -> str:
     """The `obsm` key holding the coordinates the canvas draws (see `world_space`)."""
     return world_space(sdata, table)[0]

@@ -7,6 +7,7 @@ live in persistence/store.read_spatialdata_archive, shared with the checkpoint l
 path."""
 from __future__ import annotations
 
+import shutil
 import traceback
 
 from ..base import CallResult, Function, ParamSpec, capture_log, short_error
@@ -17,6 +18,16 @@ _STORE_PARAM = ParamSpec(
     tooltip=("Path to a SpatialData store: a .zarr directory, a .zarr.zip / .zarr.tar.gz "
              "archive, or the folder of a version saved in the Cirro app"),
     path_kind="either")
+_SELECTION_PARAM = ParamSpec(
+    "selection", {"type": "array", "items": {"type": "string",
+                                             "enum": ["images", "labels", "points", "shapes", "tables"]}},
+    "multitext", None, required=False,
+    tooltip=("Element groups to read (images, labels, points, shapes, tables); empty reads "
+             "them all. Leaving out points skips unpacking them, which is most of an "
+             "instrument export's size and is never drawn"))
+_TABLE_PARAM = ParamSpec.text(
+    "table", default=None,
+    tooltip="Table to open the session on, for a store holding several; empty keeps the store's first")
 
 
 class ReadSpatialDataZarr(Function):
@@ -53,19 +64,46 @@ Parameters
 store
     Path to the SpatialData store (a `.zarr` directory, a `.zarr.zip` /
     `.zarr.tar.gz` archive, or a saved version's folder) under the data directory.
+selection
+    The element groups to read; empty reads them all. Leaving out `points` is how a
+    store carrying tens of GB of transcript points opens at all: the viewer never
+    draws them, and they are not unpacked.
+table
+    The table to open the session on, moved to the front of the store's tables (the
+    session and a saved checkpoint both open on the first). Empty keeps the store's
+    own order.
+
+A store written by other software is also brought into the shape the viewer reads:
+a table's `obsm['spatial']` stored as a data frame of coordinate columns becomes an
+array, and a table spanning several regions whose coordinates are region-local gains
+the stitched ones (see `sessions/transform.stitch_world_coordinates`).
 """
-    params = [_STORE_PARAM]
+    params = [_STORE_PARAM, _SELECTION_PARAM, _TABLE_PARAM]
 
     def execute(self, params: dict, session) -> CallResult:
         from ...persistence.store import read_spatialdata_archive
+        from ...sessions.transform import stitch_world_coordinates
+        from .. import reader_fixes
 
         store = params.get("store")
         if not store:
             return CallResult(status="failed", error="a store path is required")
+        extract_dir = None
         with capture_log() as buf:
             try:
-                sdata, extract_dir, _ = read_spatialdata_archive(store)
+                sdata, extract_dir, _ = read_spatialdata_archive(
+                    store, selection=params.get("selection") or None)
+                if params.get("table"):
+                    sdata = reader_fixes.table_first(sdata, params["table"])
+                reader_fixes.spatial_coordinates_as_array(sdata)
+                for name, table in sdata.tables.items():
+                    if (key := stitch_world_coordinates(sdata, table)) is not None:
+                        print(f"table {name!r}: region-local obsm['spatial'] stitched into obsm[{key!r}]")
             except Exception as e:
+                # The archive reader cleans up a failed unpack itself; a correction that
+                # fails after it leaves an extract dir no session will ever adopt.
+                if extract_dir is not None:
+                    shutil.rmtree(extract_dir, ignore_errors=True)
                 return CallResult(status="failed", log=buf.getvalue() + "\n" + traceback.format_exc(),
                                   error=short_error(e))
             log = buf.getvalue()
