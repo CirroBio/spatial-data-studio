@@ -21,8 +21,13 @@ const subscribeScheme = (l: () => void) => {
   darkScheme.addEventListener('change', l);
   return () => darkScheme.removeEventListener('change', l);
 };
+// A theme set on <html> wins over the system's, as in tokens.css.
 function useTheme(): 'light' | 'dark' {
-  return useSyncExternalStore(subscribeScheme, () => (darkScheme.matches ? 'dark' : 'light'));
+  return useSyncExternalStore(subscribeScheme, () => {
+    const set = document.documentElement.dataset.theme;
+    if (set === 'light' || set === 'dark') return set;
+    return darkScheme.matches ? 'dark' : 'light';
+  });
 }
 
 export function DatasetCanvases({ wbKey, handle, dataVersions, selecting, inset, children }: {

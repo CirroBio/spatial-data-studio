@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { Context } from './cirro-gallery.js';
+import { GalleryError, type Context } from './cirro-gallery.js';
 import { isUserRefusal as adapterSaysRefusal } from './cirro-gallery-sdk';
 import { DatasetReader } from './datasetReader';
 import { gallerySession, type GalleryHost } from './gallerySession';
@@ -95,5 +95,12 @@ describe('a refusal inside the gallery', () => {
     expect(adapterSaysRefusal(refused)).toBe(false);
     expect(isUserRefusal(refused)).toBe(false);
     expect(describeError(refused)).toMatch(/needs the VIEW_SHEET permission/);
+  });
+
+  it('is the user\'s no when the gallery\'s own client says so', () => {
+    const no = new GalleryError('denied', 'The user did not allow this app to save or change datasets in this project.');
+    expect(isUserRefusal(no)).toBe(true);
+    expect(describeError(no, 'create datasets')).toBe('You didn\'t let the app create datasets. To change that, use Permissions in the gallery\'s top bar.');
+    expect(isUserRefusal(new GalleryError('no-permission', 'Not allowed to CREATE_DATASET'))).toBe(false);
   });
 });

@@ -268,14 +268,19 @@ What changes inside the gallery:
   the gallery's context and data source (`src/cirro/gallerySession.ts`), opening on the
   project the app was launched in, with the tenant's web address from the context.
   `openLinksInGallery()` sends links to other sites (Cirro's pages among them) through
-  the gallery's `openUrl`, since the sandbox opens no tabs.
+  the gallery's `openUrl`, since the sandbox opens no tabs. Opened outside the gallery,
+  the build says so and links to the app's own site.
+- **Light only.** The gallery is light only, so the build sets `data-theme="light"` on
+  `<html>`, which `tokens.css` and the canvases' theme (`src/item/LensCanvas.tsx`) put
+  before the system's dark theme.
 - **Requests.** `cirro-gallery-sdk.ts` gives a `DataService` whose calls go through the
   gallery, and a `FileService` that turns a dataset file's storage address into its
   address in the sandbox, with no signing request. The gallery asks the user before a
   write (once per project: a version, its note, the catalog sheet) and before creating,
   starting or deleting a workspace. When the user says no, the error says so
-  (`isUserRefusal` in `session.ts`, the adapter's test read by shape) rather than
-  naming a missing permission.
+  (`isUserRefusal` in `session.ts`, which reads the adapter's errors and those of the
+  gallery client's own calls, such as `createDataset`, by shape) rather than naming a
+  missing permission.
 - **Saving a version.** The gallery's `createDataset` uploads the files, in place of
   `uploadDataset`, credentials and `uploadFile`; the app then adds its provenance note
   and polls the dataset until it is COMPLETED, as it does standalone. It reports no

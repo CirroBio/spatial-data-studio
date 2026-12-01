@@ -8,7 +8,7 @@ export const REPO_URL = 'https://github.com/CirroBio/spatial-data-studio';
 // `gallery`): the gallery holds the sign-in, so this build has no tenants, login or analytics.
 export const GALLERY_BUILD = import.meta.env.MODE === 'gallery';
 // The deployed site (docs.yml), whose About section holds the docs.
-const SITE_URL = 'https://spatial-studio.apps.cirro.bio/';
+export const SITE_URL = 'https://spatial-studio.apps.cirro.bio/';
 // The docs are the About section of the site this app is the root of. Every page of the
 // app keeps the root's path and routes by query, so a relative link reaches them from
 // whatever domain serves the site. The gallery serves the app without them, so that
