@@ -2,7 +2,7 @@
 // project's catalog, listing files only for datasets nobody has scanned), signed reads of
 // their files, and new versions uploaded as datasets of their own. A user who can only
 // read the project saves versions in this browser instead, as on a public project.
-import { EntityType, ProjectAccessType, type Process } from '@cirrobio/api-client';
+import { EntityType, ProjectAccessType, type Process, type Tag } from '@cirrobio/api-client';
 import { ProjectFileAccessContext, uploadFile } from '@cirrobio/sdk';
 import { APP_TAG } from '../app/appInfo';
 import { browserFile, browserListing, browserRecord, listBrowserDatasets, saveInBrowser } from '../data/browserStore';
@@ -15,7 +15,7 @@ import { parseManifest } from '../stack/manifest';
 import { browserFallback, openCatalog, type CatalogCache } from './catalogSheet';
 import { DatasetReader, datasetRecord } from './datasetReader';
 import { addProvenanceNote, withAppTag } from './provenance';
-import { refusedPermission, retryRateLimited, type CirroSession } from './session';
+import { refusedPermission, retryRateLimited, type CirroSession, type GalleryCalls } from './session';
 
 const FILES_PROCESS = 'custom_dataset';
 const COMPLETION_WAIT_MS = 60_000;
@@ -54,6 +54,11 @@ function worthScanning(d: Pick<DatasetRecord, 'processId' | 'processName' | 'tag
   return !othersAsset && (ours || SPATIAL_PROCESS.test(`${d.processId} ${d.processName}`));
 }
 
+// Cirro refused to add the dataset: through the SDK, or through the gallery, whose refusals
+// carry a code instead.
+const refusedCreate = (e: unknown) =>
+  refusedPermission(e) === 'CREATE_DATASET' || (e as { code?: unknown } | null)?.code === 'no-permission';
+
 export class CirroCollection implements Collection {
   readonly kind = 'cirro' as const;
 
@@ -70,6 +75,8 @@ export class CirroCollection implements Collection {
   // Scans found this visit, written to the catalog together.
   private unsaved: ScanRecord[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
+  // A version was saved to the project this visit, so the user has let the app change it.
+  private wroteToProject = false;
   private catalogWhere: CatalogCache['where'] | null = null;
   // Versions saved in this browser while the project was read-only to this user.
   private readonly inBrowser = new Set<string>();
@@ -174,8 +181,16 @@ export class CirroCollection implements Collection {
   }
 
   // Scans arrive one by one while the project opens; the catalog takes them in batches.
+  // Inside the gallery, writing the catalog sheet asks the user to let the app change the
+  // project, which opening it shouldn't: the findings wait for the first version saved
+  // here, which asks that once. Left unwritten, they are found again on the next visit.
   private queueSave(scan: ScanRecord): void {
     this.unsaved.push(scan);
+    if (this.cirro.gallery && !this.wroteToProject && this.catalogWhere?.kind === 'sheet') return;
+    this.scheduleCatalogSave();
+  }
+
+  private scheduleCatalogSave(): void {
     if (this.flushTimer) return;
     this.flushTimer = setTimeout(() => {
       this.flushTimer = null;
@@ -231,7 +246,7 @@ export class CirroCollection implements Collection {
       return await this.saveToProject(version, onProgress);
     } catch (e) {
       // The user's role, when Cirro didn't say it up front, is learned here.
-      if (refusedPermission(e) !== 'CREATE_DATASET') throw e;
+      if (!refusedCreate(e)) throw e;
       this.role = 'read';
       const saved = await this.saveInBrowser(version);
       return { ...saved, notice: `Your role in ${this.name} doesn't let you add datasets to it, so this version was saved in this browser.` };
@@ -250,7 +265,23 @@ export class CirroCollection implements Collection {
     const parent = version.sourceIds[0];
     const parentRecord = parent ? await this.resolveDataset(parent) : null;
     // A version files itself in its parent's Cirro folders, so they sit together there.
-    const folders = (parentRecord?.tags ?? []).filter((t) => t.value.startsWith(FOLDER_PREFIX));
+    const tags = withAppTag((parentRecord?.tags ?? []).filter((t) => t.value.startsWith(FOLDER_PREFIX)));
+    const datasetId = this.cirro.gallery
+      ? await this.uploadThroughGallery(this.cirro.gallery, version, tags, onProgress)
+      : await this.upload(version, tags, onProgress);
+    this.wroteToProject = true;
+    if (this.unsaved.length) this.scheduleCatalogSave();
+    const notice = await addProvenanceNote(this.cirro, this.id, { type: EntityType.Dataset, id: datasetId }, {
+      what: version.note.what,
+      inputs: parentRecord ? [{ name: parentRecord.name, id: parentRecord.id }] : [],
+      parameters: version.note.parameters,
+    });
+    await this.untilCompleted(datasetId);
+    this.refresh();
+    return { datasetId, notice };
+  }
+
+  private async upload(version: NewVersion, tags: Tag[], onProgress?: (fraction: number) => void): Promise<string> {
     const created = await this.cirro.data.datasets.uploadDataset({
       projectId: this.id,
       uploadDatasetRequest: {
@@ -258,7 +289,7 @@ export class CirroCollection implements Collection {
         description: version.description,
         processId: FILES_PROCESS,
         expectedFiles: version.files.map((f) => f.name),
-        tags: withAppTag(folders),
+        tags,
       },
     });
     const detail = await this.cirro.data.datasets.getDataset({ projectId: this.id, datasetId: created.id });
@@ -273,14 +304,22 @@ export class CirroCollection implements Collection {
       done += f.bytes.length;
       onProgress?.(done / total);
     });
-    const notice = await addProvenanceNote(this.cirro, this.id, { type: EntityType.Dataset, id: created.id }, {
-      what: version.note.what,
-      inputs: parentRecord ? [{ name: parentRecord.name, id: parentRecord.id }] : [],
-      parameters: version.note.parameters,
+    return created.id;
+  }
+
+  // The gallery uploads the files itself, after asking once per project, and reports no
+  // progress.
+  private async uploadThroughGallery(gallery: GalleryCalls, version: NewVersion, tags: Tag[], onProgress?: (fraction: number) => void): Promise<string> {
+    const created = await gallery.createDataset({
+      projectId: this.id,
+      name: version.name,
+      description: version.description,
+      type: FILES_PROCESS,
+      tags: tags.map((t) => t.value),
+      files: version.files.map((f) => ({ path: f.name, data: f.bytes })),
     });
-    await this.untilCompleted(created.id);
-    this.refresh();
-    return { datasetId: created.id, notice };
+    onProgress?.(1);
+    return created.id;
   }
 
   // Cirro marks an upload COMPLETED once it has seen every expected file; until then the

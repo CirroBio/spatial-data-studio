@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",
+    "build:gallery": "tsc -p . && vite build --mode gallery",
     "preview": "vite preview",
     "test": "vitest run"
   },

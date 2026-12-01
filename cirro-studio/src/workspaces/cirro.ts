@@ -163,8 +163,14 @@ export async function deleteWorkspace(cirro: CirroSession, projectId: string, wo
 
 /** Opens a workspace in a new tab. The tab opens during the click, since browsers block a
  * later one, and each open asks for a new connection URL, which works once and for a few
- * minutes. Resolves to that URL when the browser blocked the tab, to offer as a link. */
+ * minutes. Resolves to that URL when the browser blocked the tab, to offer as a link.
+ * Inside the gallery, which opens no tab for the app and never hands it a connection URL,
+ * the gallery asks the user and opens the workspace itself. */
 export async function openWorkspace(cirro: CirroSession, projectId: string, workspaceId: string): Promise<string | null> {
+  if (cirro.gallery) {
+    await cirro.gallery.openWorkspace({ workspaceId, projectId });
+    return null;
+  }
   const tab = window.open('', '_blank');
   try {
     const { connectionUrl } = await cirro.data.workspaces.connectWorkspace({ projectId, workspaceId });

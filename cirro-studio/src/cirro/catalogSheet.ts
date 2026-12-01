@@ -10,7 +10,7 @@ import { APP_TAG, APP_VERSION, SHEET_NAMESPACE } from '../app/appInfo';
 import { kvDeleteWhere, kvPut, kvValues } from '../data/idb';
 import { ROW_KINDS, rowsOf, scansOf, type CatalogRow, type ScanRecord } from '../data/scan';
 import { addProvenanceNote } from './provenance';
-import { describeError, refusedPermission, type CirroSession } from './session';
+import { describeError, isUserRefusal, refusedPermission, type CirroSession } from './session';
 
 const TABLE = 'catalog';
 const PAGE = 1000;
@@ -128,7 +128,7 @@ class SheetCatalog implements CatalogCache {
       // Someone else opening the project writes the same rows, and the sheet refuses the
       // later write (a duplicate item, or two writes colliding). Read what landed, and try
       // once more.
-      if (refusedPermission(e)) throw e;
+      if (refusedPermission(e) || isUserRefusal(e)) throw e;
       await this.load();
       await this.insert(sheetId, rows);
     }

@@ -9,6 +9,7 @@ node_modules/
 frontend/dist/
 frontend/dist-viewer/
 cirro-studio/dist/
+cirro-studio/dist-gallery/
 packages/*/dist/
 docs-site/.vitepress/dist/
 docs-site/.vitepress/cache/
