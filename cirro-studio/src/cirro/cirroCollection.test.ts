@@ -21,6 +21,18 @@ beforeEach(() => {
   savedInBrowser.length = 0;
 });
 
+// Each file sent to storage, in place of an S3 upload.
+const uploadedFiles: { bucket: string; path: string; name: string }[] = [];
+vi.mock('@cirrobio/sdk', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@cirrobio/sdk')>(),
+  uploadFile: ({ bucket, path, file }: { bucket: string; path: string; file: File }) => ({
+    done: async () => { uploadedFiles.push({ bucket, path, name: file.name }); },
+  }),
+}));
+beforeEach(() => {
+  uploadedFiles.length = 0;
+});
+
 const PROJECT = 'project-1';
 
 // Named after processes in a real Cirro, where the IDs differ between tenants.
@@ -116,6 +128,76 @@ describe('CirroCollection, a project the user can only read', () => {
     });
     await expect(c.saveVersion(version)).rejects.toThrow('Service unavailable');
     expect(c.access).toBe('write');
+  });
+});
+
+describe('CirroCollection, saving a version to the project', () => {
+  const PARENT = 'parent-1';
+  const parent = {
+    id: PARENT, name: 'Lung', description: '', processId: 'custom_dataset', status: 'COMPLETED', createdAt: new Date('2026-11-01'), createdBy: 'jdoe',
+    tags: [{ value: 'folder://Lung study' }, { value: 'unrelated' }], sourceDatasetIds: [],
+  };
+  const version: NewVersion = {
+    name: 'Lung · clusters', description: 'Leiden clusters.',
+    files: [{ name: 'overlay/zarr.json', bytes: new TextEncoder().encode('{}') }, { name: 'version.json', bytes: new TextEncoder().encode('{}') }],
+    sourceIds: [PARENT], note: { what: 'Clustered the cells.', parameters: { resolution: 1 } },
+  };
+
+  it('creates the dataset, uploads its files, notes it, and waits for Cirro to finish it', async () => {
+    vi.useFakeTimers();
+    try {
+      const steps: string[] = [];
+      // The dataset as read for the upload's credentials, then twice while waiting.
+      const statuses = ['PENDING', 'PENDING', 'COMPLETED'];
+      const calls = {
+        uploadDataset: vi.fn(async () => { steps.push('create'); return { id: 'new-1', bucket: 'project-bucket', uploadPath: 'datasets/new-1/data/' }; }),
+        getDataset: vi.fn(async () => ({ id: 'new-1', s3: 's3://project-bucket/datasets/new-1', status: statuses.shift() ?? 'COMPLETED' })),
+        getProjectAccessCredentials: vi.fn(async () => { steps.push('credentials'); return { accessKeyId: 'k', secretAccessKey: 's', sessionToken: 't' }; }),
+        createDiscussion: vi.fn(async () => { steps.push('note'); return { id: 'note-1' }; }),
+        postMessage: vi.fn(async () => ({})),
+      };
+      const c = new CirroCollection({
+        ...session,
+        username: 'jdoe',
+        displayName: 'jdoe',
+        data: {
+          ...session.data,
+          datasets: { getDatasets: async () => ({ data: [parent], nextToken: '' }), getDataset: calls.getDataset, uploadDataset: calls.uploadDataset },
+          feed: { createDiscussion: calls.createDiscussion, postMessage: calls.postMessage },
+        },
+        files: { getProjectAccessCredentials: calls.getProjectAccessCredentials },
+        gallery: null,
+      } as unknown as CirroSession, PROJECT, 'Project', 'write');
+      const progress: number[] = [];
+      const saving = c.saveVersion(version, (f) => progress.push(f));
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(await saving).toEqual({ datasetId: 'new-1', notice: null });
+
+      expect(calls.uploadDataset.mock.calls).toEqual([[{
+        projectId: PROJECT,
+        uploadDatasetRequest: {
+          name: 'Lung · clusters',
+          description: 'Leiden clusters.',
+          processId: 'custom_dataset',
+          expectedFiles: ['overlay/zarr.json', 'version.json'],
+          // The app's tag, and the parent's folder.
+          tags: [expect.objectContaining({ value: 'spatial-data-studio' }), { key: '', value: 'folder://Lung study' }],
+        },
+      }]]);
+      expect(uploadedFiles).toEqual([
+        { bucket: 'project-bucket', path: 'datasets/new-1/data/overlay/zarr.json', name: 'zarr.json' },
+        { bucket: 'project-bucket', path: 'datasets/new-1/data/version.json', name: 'version.json' },
+      ]);
+      expect(progress.at(-1)).toBe(1);
+      expect(steps).toEqual(['create', 'credentials', 'note']);
+      expect(calls.createDiscussion).toHaveBeenCalledWith(expect.objectContaining({
+        discussionInput: expect.objectContaining({ entity: { type: 'DATASET', id: 'new-1' }, projectId: PROJECT }),
+      }));
+      expect(calls.postMessage.mock.calls[0]).toEqual([{ discussionId: 'note-1', messageInput: { message: expect.stringMatching(/- Lung \(parent-1\)/) } }]);
+      expect(calls.getDataset).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
