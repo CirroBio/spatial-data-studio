@@ -836,7 +836,7 @@ export default function SpatialCanvas({
       <ChannelLegend show={showImage} showLegend={showLegend} channels={channels} scale={legendScale} />
 
       <CellColorLegend visible={legendVisible && showPoints} legend={colorLegend} title={legendTitle}
-        scale={legendScale} />
+        scale={legendScale} isolated={isolatedCategory} onIsolate={host.onIsolateCategory} />
 
       <DrawHint drawMode={drawMode} canvasMode={canvasMode} annotationTarget={annotationTarget}
         selectionTool={selectionTool} shapePlaced={placedSelectionShape !== null} hint={host.drawHint} />

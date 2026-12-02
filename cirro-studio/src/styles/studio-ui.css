@@ -17,3 +17,7 @@
 
 @tailwind components;
 @tailwind utilities;
+
+/* The controls edge their fields in the divider color, too faint to mark a field here
+   (tokens.css). More specific than `border-border`, less than `focus:`/`hover:border-accent`. */
+:where(.studio-ui) :is(input, select, textarea).border-border { border-color: var(--sds-color-field-border); }

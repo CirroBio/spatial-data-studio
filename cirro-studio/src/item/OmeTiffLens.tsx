@@ -82,8 +82,10 @@ export function OmeTiffLens({ image, channels }: { image: OpenedImage; channels:
     // Viv types its props loosely (see packages/viewer/src/canvas/useVivImageLayer.ts).
     return [new MultiscaleImageLayer(props as unknown as ConstructorParameters<typeof MultiscaleImageLayer>[0]) as unknown as Layer];
   }, [image, shownKey]);
+  const shownNames = channels.filter((c) => c.visible).map((c) => c.name);
   return (
-    <div className="lens-canvas" ref={ref}>
+    <div className="lens-canvas" ref={ref} role="figure"
+      aria-label={shownNames.length ? `Image, showing ${shownNames.join(', ')}` : 'Image, no channels shown'}>
       {viewState && (
         <DeckGL views={new OrthographicView({ id: 'image', controller: true })} viewState={viewState as never}
           onViewStateChange={({ viewState: v }) => setViewState(v as Record<string, unknown>)} layers={layers} />

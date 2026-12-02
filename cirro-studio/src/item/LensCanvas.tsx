@@ -2,14 +2,16 @@
 // dataset's fields and data versions, takes their display edits, and holds their cell
 // selection. Their display settings are the Studio's own panel, docked in the page's
 // Display drawer (`settings`) rather than floating over the canvas.
-import { lazy, useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { lazy, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { EmbeddingSettings, SpatialSettings } from '@cirrobio/studio-ui';
 import {
-  CanvasHostProvider, DataSourceProvider, type CanvasHost, type CheckpointHandle, type DisplaySpec,
+  CanvasHostProvider, colorByLabel, DataSourceProvider, type CanvasHost, type CheckpointHandle, type DisplaySpec,
   type EmbeddingDisplaySpec, type OverlayInset, type SpatialDisplaySpec,
 } from '@cirrobio/spatial-viewer';
-import { currentDisplay, setDisplay, setViewCanvas, setWorldPerPixel, showDisplay, takeFit, type Displays } from './displayState';
+import {
+  currentDisplay, setDisplay, setViewCanvas, setWorldPerPixel, showDisplay, takeFit, useDisplays, type Displays,
+} from './displayState';
 import { regionHost, useSelection } from './selection';
 import { EmbeddingTools, SpatialTools } from './ViewTools';
 
@@ -39,6 +41,13 @@ export function DatasetCanvases({ wbKey, handle, dataVersions, selecting, inset,
   // Subscribed so the host changes identity when the selection does.
   useSelection(wbKey);
   const regions = regionHost(wbKey);
+  // The group picked in a legend to be shown on its own, for the field it was picked in. The
+  // tissue and the cell map share their coloring (displayState), so it holds on both, and
+  // coloring by another field shows every cell again.
+  const displays = useDisplays(wbKey, handle);
+  const colorBy = (displays.spatial ?? displays.embedding)?.encoding.color_by ?? null;
+  const [isolated, setIsolated] = useState<{ colorBy: string | null; category: string } | null>(null);
+  const isolatedCategory = isolated && isolated.colorBy === colorBy ? isolated.category : null;
   const host = useMemo((): CanvasHost => ({
     viewName: handle.source.id,
     fields: handle.fields,
@@ -47,13 +56,14 @@ export function DatasetCanvases({ wbKey, handle, dataVersions, selecting, inset,
     canEdit: true,
     onDisplayChange: (next: DisplaySpec) => setDisplay(wbKey, next),
     currentSpec: (d: DisplaySpec) => currentDisplay(wbKey, d),
-    isolatedCategory: null,
+    isolatedCategory,
+    onIsolateCategory: (category) => setIsolated(category === null ? null : { colorBy, category }),
     hiddenCells: null,
     regions: selecting ? regions : undefined,
     onView: ({ worldPerScreenPixel }) => setWorldPerPixel(wbKey, worldPerScreenPixel),
     drawHint: (gesture) => `Selecting cells: ${gesture}`,
     overlayInset: inset,
-  }), [handle, dataVersions, theme, wbKey, regions, selecting, inset]);
+  }), [handle, dataVersions, theme, wbKey, regions, selecting, inset, isolatedCategory, colorBy]);
   return (
     <DataSourceProvider source={handle.source}>
       <CanvasHostProvider host={host}>{children}</CanvasHostProvider>
@@ -76,11 +86,17 @@ function FitWhenAsked({ wbKey, slot, fit }: { wbKey: string; slot: keyof Display
   return null;
 }
 
+// The canvas' name for a screen reader; the legend inside it names the colors.
+function canvasLabel(view: string, encoding: { color_by: string | null; legend_title?: string }): string {
+  const by = encoding.legend_title || colorByLabel(encoding.color_by);
+  return by ? `${view}, cells colored by ${by}` : view;
+}
+
 export function SpatialLens({ display, wbKey, selecting, slots, unit }: {
   display: SpatialDisplaySpec; wbKey: string; selecting: boolean; slots: ControlSlots; unit: 'µm' | null;
 }) {
   return (
-    <div className="lens-canvas" ref={(el) => setViewCanvas(wbKey, 'spatial', el)}>
+    <div className="lens-canvas" ref={(el) => setViewCanvas(wbKey, 'spatial', el)} role="figure" aria-label={canvasLabel('Tissue', display.encoding)}>
       <SpatialCanvas display={display} sessionId={wbKey} canvasMode={selecting ? 'regions' : null} annotationTarget={null} followDisplayViewport
         controls={(api) => {
           const panels = { ...api, onFit: () => showDisplay(wbKey, { ...display, viewport: null }) };
@@ -100,7 +116,7 @@ export function EmbeddingLens({ display, wbKey, handle, selecting, slots }: {
   display: EmbeddingDisplaySpec; wbKey: string; handle: CheckpointHandle; selecting: boolean; slots: ControlSlots;
 }) {
   return (
-    <div className="lens-canvas" ref={(el) => setViewCanvas(wbKey, 'embedding', el)}>
+    <div className="lens-canvas" ref={(el) => setViewCanvas(wbKey, 'embedding', el)} role="figure" aria-label={canvasLabel('Cell map', display.encoding)}>
       <EmbeddingCanvas display={display} sessionId={wbKey} obsmFields={handle.fields.obsm} obsFields={handle.fields.obs}
         layerNames={handle.fields.layers} canvasMode={selecting ? 'regions' : null} annotationTarget={null} followDisplayViewport
         controls={(api) => {
