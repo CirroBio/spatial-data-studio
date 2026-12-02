@@ -1,0 +1,109 @@
+name: gallery
+
+# Publishes the web app's Cirro App Gallery build (`npm run build:studio:gallery`, see
+# cirro-studio/README.md) for every `v*` tag, then redeploys the Pages site to serve it.
+#
+# Each tag is built once, scanned, attested and added to the gallery-releases branch as
+# releases/<tag>/, with versions.json listing the releases newest first: the layout the
+# gallery reads (the Cirro App Kit's docs/publishing-gallery-apps.md). A published release
+# is never changed; to change one, tag a new one. docs.yml copies the branch to /gallery/,
+# the address a gallery pointer names: https://spatial-studio.apps.cirro.bio/gallery/. Not
+# the github.io address, which redirects over http, where an https page can't follow.
+on:
+  push:
+    tags: ["v*"]
+  # Publish a tag again after a failed run. A tag already on the branch is refused.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to publish
+        required: true
+
+# One publish at a time, so two tags can't race to update versions.json.
+concurrency:
+  group: gallery-releases
+  cancel-in-progress: false
+
+permissions:
+  contents: write # push the gallery-releases branch
+  actions: write # start docs.yml
+  id-token: write # sign the build attestation
+  attestations: write # store it
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      # Read from the environment, never written into a script, so a crafted tag name can't
+      # run commands.
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Checkout the App Kit's scanner
+        uses: actions/checkout@v4
+        with:
+          repository: CirroBio/Cirro-app-kit
+          ref: 8af9b8e9e299211f1a211d274b63fbfbabefa38d
+          path: .cirro-app-kit
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20" # matches ci.yml and docs.yml
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Scan
+        # Stops on any HIGH finding. Only what the gallery build is made from: frontend/ (the
+        # viewer, which keeps its token in localStorage) isn't part of it.
+        run: |
+          python3 .cirro-app-kit/tools/scan.py cirro-studio
+          python3 .cirro-app-kit/tools/scan.py packages
+
+      - name: Build the gallery build
+        run: |
+          npm ci
+          npm run build:studio:gallery
+
+      - name: Attest the build
+        # Anyone can check a file with `gh attestation verify <file> --repo CirroBio/spatial-data-studio`.
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: cirro-studio/dist-gallery/**
+
+      - name: Check out the published releases
+        run: |
+          if git ls-remote --exit-code --heads origin gallery-releases >/dev/null; then
+            git fetch --depth=1 origin gallery-releases
+            git worktree add gallery-releases FETCH_HEAD
+          else
+            git worktree add --orphan -b gallery-releases gallery-releases
+          fi
+
+      - name: Add the release
+        # The tag's commit, not GITHUB_SHA, which is main's head when run by hand. pipefail: a
+        # refusal (such as a tag already published) would otherwise be hidden by the pipe.
+        run: |
+          set -o pipefail
+          node scripts/publish_gallery_release.mjs publish \
+            --build cirro-studio/dist-gallery --site gallery-releases --tag "$TAG" \
+            --commit "$(git rev-parse HEAD)" --repository "$GITHUB_REPOSITORY" | tee -a "$GITHUB_STEP_SUMMARY"
+          node scripts/publish_gallery_release.mjs verify --site gallery-releases
+
+      - name: Push the release
+        working-directory: gallery-releases
+        run: |
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Publish gallery release $TAG"
+          git push origin HEAD:gallery-releases
+
+      - name: Redeploy the site
+        # A push made with this workflow's token starts no workflow run, but a dispatch does.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run docs.yml --repo "$GITHUB_REPOSITORY" --ref main

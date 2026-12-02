@@ -250,7 +250,8 @@ The rest follows the app kit's workspace guide:
 site's root, with `deploy/tenants.json` as its `tenants.json`;
 the docs are its About section, under `/about/`.
 Merging to `main` deploys it. No release tag is involved: the app doesn't ship in the
-Nextflow workflow's viewer bundle.
+Nextflow workflow's viewer bundle. Its gallery build waits for one
+([below](#in-the-cirro-app-gallery)).
 
 ## In the Cirro App Gallery
 
@@ -299,3 +300,19 @@ What changes inside the gallery:
 `src/cirro/cirro-gallery-sdk.ts`, `cirro-gallery.js` and `cirro-gallery-types/` are
 copies from the gallery's repository (`client/sdk/` and the built `client/dist/`); as with
 the publication shim, never edit the copies.
+
+Each `v*` tag publishes the gallery build. `.github/workflows/gallery.yml` builds it from
+the tag, scans `cirro-studio/` and `packages/` with the Cirro App Kit's `scan.py`, attests
+it, adds it to the `gallery-releases` branch as `releases/<tag>/` with
+`scripts/publish_gallery_release.mjs` (the App Kit's publishing tool), then starts
+`docs.yml`, which serves the branch at `/gallery/`. A published release is never changed.
+A project lists the app through a pointer: a dataset tagged `cirro-app` holding only this
+`cirro-app.json`.
+
+```json
+{ "source": { "url": "https://spatial-studio.apps.cirro.bio/gallery/", "release": "latest" } }
+```
+
+To pin a release instead, set `release` to its tag and `sha256` to the fingerprint the
+workflow run's summary prints. The github.io address won't do: it redirects over http,
+which the gallery can't follow.

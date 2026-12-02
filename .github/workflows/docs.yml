@@ -2,7 +2,9 @@ name: docs
 
 # Builds the Cirro app, the documentation site (docs-site/, VitePress over the repo's own
 # markdown) and the serverless viewer, and publishes all three to GitHub Pages: the app at
-# the site's root, the docs as its About section at /about/, the viewer at /viewer/. The demo
+# the site's root, the docs as its About section at /about/, the viewer at /viewer/. The
+# app's Cirro App Gallery releases, which gallery.yml publishes to the gallery-releases
+# branch, go under /gallery/ as they are. The demo
 # checkpoints are committed under docs-site/viewer-data/, so this job never downloads data
 # and never needs Cirro credentials — refresh them with builders/spatial-data-studio/
 # fetch_example_checkpoints.py in Cirro's internal studio-data repository and commit the
@@ -82,14 +84,26 @@ jobs:
           cp -r frontend/dist site/viewer
           cp docs-site/viewer-data/* site/viewer/
 
+      - name: Add the gallery releases
+        # Copied, not rebuilt: each release was built once from its tag, and the gallery
+        # checks its files against the hashes listed when it was published. The branch
+        # exists once gallery.yml has published a tag.
+        run: |
+          if git ls-remote --exit-code --heads origin gallery-releases >/dev/null; then
+            git fetch --depth=1 origin gallery-releases
+            mkdir site/gallery
+            git archive FETCH_HEAD | tar -x -C site/gallery
+          fi
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
   deploy:
-    # PRs build (so a broken site fails review) but only main publishes.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    # PRs build (so a broken site fails review) but only main publishes: on a push, or when
+    # gallery.yml starts a run after publishing a release.
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment:
