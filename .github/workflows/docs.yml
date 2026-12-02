@@ -22,9 +22,13 @@ permissions:
   pages: write
   id-token: write
 
-# Never let two deploys race; queue instead of cancelling so a merged PR always lands.
+# Deploys never race: they wait their turn in the `pages` group. GitHub keeps one pending run per
+# group and cancels the older one, so only runs that deploy share it; any other run (a pull
+# request) in it could cancel a waiting deploy, such as the one gallery.yml starts after a
+# release. A newer deploy replacing a waiting one is safe: each builds main and copies
+# gallery-releases as they are when it runs.
 concurrency:
-  group: pages
+  group: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'pages' || format('pages-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
