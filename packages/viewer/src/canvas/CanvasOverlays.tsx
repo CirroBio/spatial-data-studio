@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { VIRIDIS_CSS_GRADIENT } from './colorUtils';
 import {
-  CELL_LEGEND, CHANNEL_LEGEND, DRAW_HINT, LEGEND_ROW, LOADING_CUE, SWATCH, TILE_STATUS,
+  CELL_LEGEND, CELL_READOUT, CHANNEL_LEGEND, DRAW_HINT, LEGEND_ROW, LOADING_CUE, SWATCH, TILE_STATUS,
   TRUNCATE, overlayFrame, themeColor,
 } from './overlayStyles';
+import type { CellReadoutAt } from './useCellReadout';
 import type { Channel } from './useImageChannels';
-import type { ColorLegend } from './useSpotColors';
+import type { ColorLegend, ColorSource } from './useSpotColors';
 import type { TileLoadProgress } from './useTileLoadProgress';
 import type { SelectionTool } from '../lib/selectionShapes';
 import type { OverlayInset } from './canvas-host';
@@ -206,6 +207,39 @@ function CategoryRows({ items, isolated, onIsolate }: {
         </div>
       )}
     </>
+  );
+}
+
+/* The cell under the pointer — beside the pointer. It names what the cell's color stands
+   for, its group or its value, so cells can be told apart without telling colors apart. */
+export function CellReadout({ at, title, source, colors }: {
+  at: CellReadoutAt | null;
+  title: string;
+  source: ColorSource | null;
+  colors: Uint8Array | null;
+}) {
+  if (!at || !source) return null;
+  // Positions and coloring arrive separately (useSpotColors), so the row may be past the
+  // end of a coloring that hasn't caught up yet.
+  let value: string;
+  if (source.kind === 'categorical') {
+    if (at.row >= source.codes.length) return null;
+    value = source.categories[source.codes[at.row]] ?? 'no value';
+  } else {
+    if (at.row >= source.values.length) return null;
+    const v = source.values[at.row];
+    value = Number.isNaN(v) ? 'no value' : v.toLocaleString(undefined, { maximumSignificantDigits: 3 });
+  }
+  const swatch = colors && colors.length >= (at.row + 1) * 4 ? colors.subarray(at.row * 4, at.row * 4 + 3) : null;
+  const gap = 12;
+  return (
+    <div style={{
+      ...CELL_READOUT, left: at.x, top: at.y,
+      transform: `translate(${at.left ? `calc(-100% - ${gap}px)` : `${gap}px`}, ${at.above ? `calc(-100% - ${gap}px)` : `${gap}px`})`,
+    }}>
+      {swatch && <span style={{ ...SWATCH, background: `rgb(${swatch[0]},${swatch[1]},${swatch[2]})` }} />}
+      <span style={{ ...TRUNCATE, minWidth: 0 }}>{title}: <strong>{value}</strong></span>
+    </div>
   );
 }
 

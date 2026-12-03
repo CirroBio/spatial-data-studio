@@ -24,6 +24,7 @@ import { useSpotColors, arrowToColorSource, useColorRangeControl, type ColorRang
 import { Matrix4 } from '@math.gl/core';
 import { worldToPixelAffine, affineScale, wx, wy } from './imageAffine';
 import { buildSpotLayer, estimateMeanSpacing } from './buildSpotLayer';
+import { useCellReadout } from './useCellReadout';
 import { PLOT_BACKGROUNDS, SELECTION_COLORS, rgbToHex } from './colorUtils';
 import { buildShapeAnnotationLayers, buildShapeHandleLayer, buildDragPreviewLayers } from './buildShapeAnnotationLayers';
 import { buildLassoLayers } from './buildLassoLayers';
@@ -34,7 +35,7 @@ import { useImageChannels, type Channel, type ChannelPatch } from './useImageCha
 import Minimap from './Minimap';
 import { FlipOrthographicView } from './FlipOrthographicView';
 import { colorByLabel } from './colorBy';
-import { LoadingCue, ChannelLegend, CellColorLegend, DrawHint, ImageTileStatus, OverlayFrame } from './CanvasOverlays';
+import { LoadingCue, ChannelLegend, CellColorLegend, CellReadout, DrawHint, ImageTileStatus, OverlayFrame } from './CanvasOverlays';
 import { CANVAS_PLACEHOLDER, CANVAS_ROOT } from './overlayStyles';
 import { SPATIAL_ENCODING_DEFAULTS, showImageDefault } from '../defaults';
 
@@ -630,6 +631,16 @@ export default function SpatialCanvas({
   const { onView } = host;
   useEffect(() => { onView?.({ worldPerScreenPixel }); }, [onView, worldPerScreenPixel]);
 
+  const readout = useCellReadout({
+    enabled: !!host.cellReadout && showPoints && !drawMode,
+    positions,
+    pointSize: display.encoding.point_size,
+    worldPerPixel: worldPerScreenPixel,
+    view: viewState,
+    pointOf: pickedWorldPoint,
+    hidden: hiddenCells,
+  });
+
   // Place / relocate / resize / rotate the geometric selection shape. Everything it
   // draws is world-space, so it works in the same coordinates the lasso does.
   const selection = useSelectionShape({
@@ -795,7 +806,7 @@ export default function SpatialCanvas({
         }}
         layers={[...layers, ...drawLayers, ...shapeLayers]}
         onClick={handleClick}
-        onHover={shapesMode ? handleHover : lassoMode ? selection.onHover : undefined}
+        onHover={shapesMode ? handleHover : lassoMode ? selection.onHover : readout.onHover}
         onDragStart={(info) => { handleShapeDragStart(info); selection.onDragStart(info); }}
         onDrag={(info) => { handleShapeDrag(info); selection.onDrag(info); }}
         onDragEnd={() => { handleShapeDragEnd(); selection.onDragEnd(); }}
@@ -806,6 +817,8 @@ export default function SpatialCanvas({
           : ({ isDragging }) => (isDragging ? 'grabbing' : 'grab')
         }
       />
+
+      <CellReadout at={readout.at} title={legendTitle} source={colorSource} colors={colors} />
 
       <OverlayFrame inset={host.overlayInset}>
       {/* The inset draws a server-composited thumbnail or the cell scatter; a serverless
