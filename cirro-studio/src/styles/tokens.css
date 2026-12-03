@@ -44,6 +44,9 @@
   --sds-color-surface: #f2f7f8;
   --sds-color-surface-raised: #ffffff;
   --sds-color-border: #e0e0e0;
+  /* Edges of text fields and selects: 3:1 against every surface, as the gallery's
+     --cirro-field-border. The divider color above is too faint to mark a field. */
+  --sds-color-field-border: #8a8a8a;
   --sds-color-text: #050b26;
   --sds-color-text-muted: #6b6b6b;
   --sds-color-accent: #0e7ca0;
@@ -101,6 +104,7 @@
     --sds-color-surface: #0b142c;
     --sds-color-surface-raised: #0f1a30;
     --sds-color-border: #1e3049;
+    --sds-color-field-border: #5a7590;
     --sds-color-text: #e8eef3;
     --sds-color-text-muted: #8da0b0;
     --sds-color-accent: #24bfd3;
@@ -128,6 +132,7 @@
   --sds-color-surface: #0b142c;
   --sds-color-surface-raised: #0f1a30;
   --sds-color-border: #1e3049;
+  --sds-color-field-border: #5a7590;
   --sds-color-text: #e8eef3;
   --sds-color-text-muted: #8da0b0;
   --sds-color-accent: #24bfd3;

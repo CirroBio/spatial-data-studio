@@ -411,7 +411,8 @@ export default function EmbeddingCanvas({
       <LoadingCue coordsLoading={coordsLoading} colorLoading={colorLoading} boundariesLoading={false} />
 
       <CellColorLegend visible={legendVisible} legend={colorLegend} title={legendTitle}
-        scale={display.encoding.legend_scale ?? EMBEDDING_ENCODING_DEFAULTS.legend_scale} />
+        scale={display.encoding.legend_scale ?? EMBEDDING_ENCODING_DEFAULTS.legend_scale}
+        isolated={isolatedCategory} onIsolate={host.onIsolateCategory} />
       </OverlayFrame>
 
       {controls?.({

@@ -42,6 +42,7 @@ export function ImagePage({ item }: { item: ImageItem }) {
   }, [collection, item]);
   const { from, into } = kinOf(item, library, (id) => catalog.byId.get(id)?.sourceIds ?? []);
   const visible = channels.filter((c) => c.visible).length;
+  const backdrop = image?.isRgb ? 'light' : 'dark';
   return (
     <div className="picture" style={tint('--sds-stage-image')}>
       <Facts title={item.label} item={item} kind="Image" stage="images" from={from} into={into} />
@@ -80,7 +81,7 @@ export function ImagePage({ item }: { item: ImageItem }) {
         }}
         main={(
           // Fluorescence adds light to black; a brightfield (RGB) slide is light already.
-          <div className="view" style={{ background: PLOT_BACKGROUNDS[image?.isRgb ? 'light' : 'dark'] }}>
+          <div className="view" data-backdrop={backdrop} style={{ background: PLOT_BACKGROUNDS[backdrop] }}>
             {image ? <OmeTiffLens image={image} channels={channels} /> : <p className="view-empty muted">{item.viewable && !problem ? 'Reading the image…' : ''}</p>}
           </div>
         )} />

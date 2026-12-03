@@ -111,11 +111,16 @@ export function CellColorLegend({
   legend,
   title,
   scale = 1,
+  isolated = null,
+  onIsolate,
 }: {
   visible: boolean;
   legend: ColorLegend | null;
   title: string;
   scale?: number;
+  isolated?: string | null;
+  // Given, each category is a button that shows its cells on their own (CanvasHost.onIsolateCategory).
+  onIsolate?: (category: string | null) => void;
 }) {
   // Folded to its title, a long legend gives the tissue under it back.
   const [folded, setFolded] = useState(false);
@@ -135,7 +140,7 @@ export function CellColorLegend({
         {folded ? '▸' : '▾'} {title}
       </button>
       {folded ? null : legend.kind === 'categorical' ? (
-        <CategoryRows items={legend.items} />
+        <CategoryRows items={legend.items} isolated={isolated} onIsolate={onIsolate} />
       ) : legend.kind === 'too-many-categories' ? (
         <div style={{ maxWidth: LEGEND_MAX_PX, fontSize: 11, color: themeColor('muted') }}>
           {legend.count.toLocaleString()} categories — too many to color (limit {legend.limit}).
@@ -160,7 +165,11 @@ export function CellColorLegend({
   );
 }
 
-function CategoryRows({ items }: { items: { label: string; color: number[] }[] }) {
+function CategoryRows({ items, isolated, onIsolate }: {
+  items: { label: string; color: number[] }[];
+  isolated: string | null;
+  onIsolate?: (category: string | null) => void;
+}) {
   const columns = Math.min(LEGEND_COLUMNS, Math.ceil(items.length / LEGEND_ROWS));
   const rows = Math.ceil(items.length / columns);
   const overflows = rows > LEGEND_ROWS;
@@ -170,12 +179,26 @@ function CategoryRows({ items }: { items: { label: string; color: number[] }[] }
         display: 'grid', gridAutoFlow: 'column', gridTemplateRows: `repeat(${rows}, auto)`,
         gap: '4px 12px', ...(overflows && { maxHeight: LEGEND_ROWS * 19, overflowY: 'auto' }),
       }}>
-        {items.map((it) => (
-          <div key={it.label} style={LEGEND_ROW} title={it.label}>
-            <span style={{ ...SWATCH, background: `rgb(${it.color[0]},${it.color[1]},${it.color[2]})` }} />
-            <span style={{ ...TRUNCATE, maxWidth: LEGEND_LABEL_PX }}>{it.label}</span>
-          </div>
-        ))}
+        {items.map((it) => {
+          const row = (
+            <>
+              <span style={{ ...SWATCH, background: `rgb(${it.color[0]},${it.color[1]},${it.color[2]})` }} />
+              <span style={{ ...TRUNCATE, maxWidth: LEGEND_LABEL_PX }}>{it.label}</span>
+            </>
+          );
+          if (!onIsolate) return <div key={it.label} style={LEGEND_ROW} title={it.label}>{row}</div>;
+          const on = isolated === it.label;
+          return (
+            <button key={it.label} type="button" aria-pressed={on} onClick={() => onIsolate(on ? null : it.label)}
+              title={on ? `${it.label}: show every group again` : `Show only ${it.label}`}
+              style={{
+                font: 'inherit', ...LEGEND_ROW, padding: '0 2px', margin: '0 -2px', border: 0, borderRadius: 2, cursor: 'pointer',
+                textAlign: 'left', background: on ? themeColor('accent', 0.15) : 'none', fontWeight: on ? 600 : undefined,
+              }}>
+              {row}
+            </button>
+          );
+        })}
       </div>
       {overflows && (
         <div style={{ fontSize: 10, color: themeColor('muted'), marginTop: 4 }}>
