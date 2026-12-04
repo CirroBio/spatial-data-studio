@@ -7,11 +7,14 @@ live in persistence/store.read_spatialdata_archive, shared with the checkpoint l
 path."""
 from __future__ import annotations
 
+import logging
 import shutil
 import traceback
 
 from ..base import CallResult, Function, ParamSpec, capture_log, short_error
 from ._docs import custom_doc
+
+_log = logging.getLogger(__name__)
 
 _STORE_PARAM = ParamSpec(
     "store", {"type": "string"}, "text", None, required=True,
@@ -89,7 +92,8 @@ the stitched ones (see `sessions/transform.stitch_world_coordinates`).
         if not store:
             return CallResult(status="failed", error="a store path is required")
         extract_dir = None
-        with capture_log() as buf:
+        # Runs on the session worker thread in the API process, not in a pool child.
+        with capture_log(process_wide=False) as buf:
             try:
                 sdata, extract_dir, _ = read_spatialdata_archive(
                     store, selection=params.get("selection") or None)
@@ -98,7 +102,7 @@ the stitched ones (see `sessions/transform.stitch_world_coordinates`).
                 reader_fixes.spatial_coordinates_as_array(sdata)
                 for name, table in sdata.tables.items():
                     if (key := stitch_world_coordinates(sdata, table)) is not None:
-                        print(f"table {name!r}: region-local obsm['spatial'] stitched into obsm[{key!r}]")
+                        _log.info(f"table {name!r}: region-local obsm['spatial'] stitched into obsm[{key!r}]")
             except Exception as e:
                 # The archive reader cleans up a failed unpack itself; a correction that
                 # fails after it leaves an extract dir no session will ever adopt.
