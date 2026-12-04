@@ -42,6 +42,23 @@ def asciiPath(String prefix) {
         .replaceAll('[^\\x20-\\x7E]+', '-')
 }
 
+/** Whether ANALYSE's last attempt wrote `checkpoint`, by its `[ok] saved` line in the
+ * results.log beside it. Any other file is not a checkpoint and is kept.
+ *
+ * AWS Batch can run a task's job a second time in the same S3 work directory (a spot
+ * instance reclaimed mid-upload). Each attempt stages out what it wrote without
+ * removing what an earlier attempt left there, and a checkpoint is named by a hash of
+ * its content, which differs between attempts, so the output glob would pick up both.
+ * results.log has a fixed name and is rewritten from empty by every attempt.
+ */
+def savedByLastAttempt(Path checkpoint) {
+    if( !checkpoint.name.endsWith('.zarr.zip') ) return true
+    def results_log = checkpoint.resolveSibling('results.log')
+    return results_log.exists() && results_log.readLines().any { line ->
+        line.startsWith('[ok] saved ') && line.contains("/${checkpoint.name} (")
+    }
+}
+
 process ANALYSE {
     tag "${prefix} (${spec.label})"
     container params.analysis_container
@@ -49,7 +66,10 @@ process ANALYSE {
     // Everything this candidate produces is already laid out under out/ exactly as it
     // should be published, so publishing is a straight copy with the wrapper stripped.
     publishDir "${params.outdir}/results", mode: 'copy', pattern: 'out/**',
-               saveAs: { f -> f.toString().tokenize('/').drop(1).join('/') }
+               saveAs: { f ->
+                   savedByLastAttempt(task.workDir.resolve(f))
+                       ? f.toString().tokenize('/').drop(1).join('/') : null
+               }
 
     input:
     tuple val(prefix), val(spec), path(data_dir)
@@ -423,8 +443,8 @@ workflow {
         // The full checkpoint and its low-res copy are separate entries in the listing.
         ANALYSE.out.published
             .flatten()
+            .filter { f -> f.name.endsWith('.zarr.zip') && savedByLastAttempt(f) }
             .map { f -> f.toString() }
-            .filter { f -> f.endsWith('.zarr.zip') }
             .map { f ->
                 def rel = f.substring(f.indexOf('/out/') + '/out/'.length())
                 // Both checkpoints of a dataset sit in its own folder, so the folder

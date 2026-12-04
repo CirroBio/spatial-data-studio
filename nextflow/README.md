@@ -185,6 +185,13 @@ the name it was published under. The dataset's path in this tree (`folderA/folde
 also recorded *inside* each checkpoint as its own name, so the two fixed filenames stay
 unambiguous — reopening either one shows the dataset it holds, not the word "results".
 
+Only the checkpoints that the dataset's `results.log` records as saved (`[ok] saved …`)
+are published and listed in `index.json`. AWS Batch can run a task's job a second time
+in the same work directory, for instance when a spot instance is reclaimed during the
+upload, and the earlier attempt's files stay there. A checkpoint's hash differs from one
+attempt to the next, so without this check the dataset would be published with two
+checkpoints of each kind.
+
 Serving the `results/` directory over HTTP — any static host — renders every dataset in
 the browser with no backend (DESIGN §14.3). The same `.zarr.zip` files also open in the
 full app (New Session → Load) when you need to compute on them.
