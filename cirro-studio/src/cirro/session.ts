@@ -2,6 +2,12 @@
 import type { DataService, FileService } from '@cirrobio/sdk';
 import type { Collection, ProjectAccess } from '../data/collection';
 import type { Tenant } from '../tenants';
+import type { GalleryClient } from './cirro-gallery.js';
+
+// What the app asks of the Cirro App Gallery when it runs inside it: the gallery holds the
+// sign-in and the credentials, so it uploads a new dataset's files and connects to a
+// workspace itself.
+export type GalleryCalls = Pick<GalleryClient, 'createDataset' | 'openWorkspace'>;
 
 export interface CirroSession {
   tenant: Tenant;
@@ -15,13 +21,16 @@ export interface CirroSession {
   // tenantInfo.id from /info/system, used in sheet references.
   tenantId: string;
   sheetsEnabled: boolean;
-  signOut: () => Promise<void>;
+  // Null inside the gallery, which owns the sign-in.
+  signOut: (() => Promise<void>) | null;
   // The user's access to each project, from their role in it; a project missing from the
   // map (Cirro didn't say) counts as writable until a save is refused.
   projectAccess: () => Promise<Map<string, ProjectAccess>>;
   // A project as a collection. Made here, where the Cirro code is loaded, so a visitor
   // to the public projects never downloads it.
   openProject: (project: { id: string; name: string; access: ProjectAccess }) => Collection;
+  // Set when the app runs inside the Cirro App Gallery.
+  gallery: GalleryCalls | null;
 }
 
 // Cirro's Collaborator role is view-only: it can't add datasets, run pipelines or start
@@ -32,6 +41,13 @@ export const accessOfRole = (role: string): ProjectAccess => (role === 'COLLABOR
 // the class would load the whole Cirro client for visitors who never sign in.
 interface ApiError extends Error { errorCode: number; errors: string[] }
 export const isApiError = (e: unknown): e is ApiError => e instanceof Error && typeof (e as Partial<ApiError>).errorCode === 'number';
+
+/** The user said no to one of the Cirro App Gallery's prompts. The gallery's adapter puts its
+ * code first in the error's list (its isUserRefusal), and a call made on the gallery's client
+ * itself (createDataset, openWorkspace) throws its GalleryError with that code. Read by shape
+ * here, as isApiError is, so that every page needn't load the adapter and the Cirro client. */
+export const isUserRefusal = (e: unknown) =>
+  (isApiError(e) && e.errors?.[0] === 'denied') || (e instanceof Error && 'code' in e && e.code === 'denied');
 
 const RATE_LIMIT_WAITS_MS = [2000, 5000, 10000];
 const isRateLimited = (e: unknown) => isApiError(e) && e.errorCode === 429;
@@ -61,6 +77,7 @@ export const needsPermission = (perm: string) =>
 
 /** Plain words for a failure; a refusal names who can fix it. */
 export function describeError(e: unknown, action?: string): string {
+  if (isUserRefusal(e)) return `You didn't let the app ${action ?? 'do this'}. To change that, use Permissions in the gallery's top bar.`;
   if (isApiError(e)) {
     const perm = refusedPermission(e);
     if (perm) return needsPermission(perm);

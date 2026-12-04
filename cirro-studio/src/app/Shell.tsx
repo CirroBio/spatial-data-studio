@@ -112,11 +112,27 @@ function AccountMenu({ session, onSettings, onSignIn }: { session: CirroSession 
       </>
     );
   }
+  const { signOut } = session;
+  const accountName = <><span className="shell-account-name">{session.tenantName} · {session.displayName}</span> <Chevron /></>;
+  // Inside the gallery, which owns the sign-in, there is no logging out from the app.
+  if (!signOut) {
+    return (
+      <Popover align="right" className="shell-account" label={accountName}>
+        {(close) => (
+          <div className="menu" role="menu">
+            {onSettings && <button type="button" className="menu-item" onClick={() => { close(); onSettings(); }}>Settings</button>}
+            <a role="menuitem" className="menu-item" href={DOCS_URL} target="_blank" rel="noreferrer" title={ABOUT_TITLE} onClick={close}>About {APP_NAME}</a>
+            <p className="menu-note muted">{APP_NAME} {APP_VERSION}</p>
+          </div>
+        )}
+      </Popover>
+    );
+  }
   // Another Cirro starts with logging out of this one, so a tab never mixes two tenants' data.
   const logOut = async (next: () => void) => {
     forgetTenant();
     try {
-      await session.signOut();
+      await signOut();
       next();
     } catch (e) {
       setProblem({ message: describeError(e), next });
@@ -130,8 +146,7 @@ function AccountMenu({ session, onSettings, onSignIn }: { session: CirroSession 
   };
   return (
     <>
-      <Popover align="right" className="shell-account"
-        label={<><span className="shell-account-name">{session.tenantName} · {session.displayName}</span> <Chevron /></>}>
+      <Popover align="right" className="shell-account" label={accountName}>
         {(close) => (
           <div className="menu" role="menu">
             {onSettings && <button type="button" className="menu-item" onClick={() => { close(); onSettings(); }}>Settings</button>}

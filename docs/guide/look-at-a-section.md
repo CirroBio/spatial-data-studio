@@ -5,7 +5,9 @@ Click an item of spatial data on the [map](find-a-dataset.md#the-map), and its
 every cell over the tissue image. It is read in place: no copy is downloaded, only the
 pieces on screen. Pan and zoom as you would on a map. The color legend, the image's
 channels and an overview of the whole section are drawn on the image itself. Click the
-color legend's title to fold a long legend away, and again to bring it back.
+color legend's title to fold a long legend away, and again to bring it back. Click a group
+in the legend to show its cells on their own, and again to show every cell. Point at a
+cell to see what its color stands for: its group, or its value for a gene or other number.
 
 ![A Xenium pancreas section open in the web app: every cell drawn over the immunofluorescence image and colored by its cellular neighborhood, with the analysis tasks in a drawer on the left and the display settings in a drawer on the right.](../images/web-app.jpg)
 

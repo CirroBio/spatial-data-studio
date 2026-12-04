@@ -1,5 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // The shared development registration on dev.cirro.bio lists http://localhost:5171 as
@@ -17,10 +18,25 @@ const DOCS_DEV = 'http://localhost:5180';
 // peers, and a second instance breaks layer registration and instanceof checks.
 const DEDUPE = ['@deck.gl/core', '@luma.gl/core', '@luma.gl/engine', '@luma.gl/webgl', '@math.gl/core'];
 
-export default defineConfig({
-  // Relative asset URLs: the app is served under a path on GitHub Pages.
+// The build for the Cirro App Gallery (`npm run build:gallery`) goes to its own folder,
+// which is uploaded whole as the app's dataset, with the manifest the gallery reads at
+// launch (cirro-app.json) at its root.
+const GALLERY_MODE = 'gallery';
+const GALLERY_OUT_DIR = 'dist-gallery';
+
+const galleryManifest = (): Plugin => ({
+  name: 'cirro-app-manifest',
+  generateBundle() {
+    this.emitFile({ type: 'asset', fileName: 'cirro-app.json', source: readFileSync(resolve(__dirname, 'cirro-app.json'), 'utf8') });
+  },
+});
+
+export default defineConfig(({ mode }) => ({
+  // Relative asset URLs: the app is served under a path on GitHub Pages, and under its
+  // session's folder in the gallery.
   base: './',
-  plugins: [react()],
+  plugins: mode === GALLERY_MODE ? [react(), galleryManifest()] : [react()],
+  build: mode === GALLERY_MODE ? { outDir: GALLERY_OUT_DIR } : {},
   define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? '0.0.0') },
   resolve: {
     dedupe: DEDUPE,
@@ -50,4 +66,4 @@ export default defineConfig({
     // @geoarrow/deck.gl-layers' extensionless imports only resolve through Vite.
     server: { deps: { inline: [/@geoarrow\/deck\.gl-layers/] } },
   },
-});
+}));

@@ -1,7 +1,7 @@
 {
   "name": "spatial-data-studio",
   "private": true,
-  "version": "1.10.1",
+  "version": "1.11.1",
   "workspaces": [
     "packages/viewer",
     "packages/studio-ui",
@@ -13,6 +13,7 @@
     "build": "npm run build -w @cirrobio/spatial-viewer && npm run build -w spatial-data-studio-frontend",
     "build:viewer": "npm run build -w @cirrobio/spatial-viewer",
     "build:studio": "npm run build -w spatial-data-studio-cirro",
+    "build:studio:gallery": "npm run build:gallery -w spatial-data-studio-cirro",
     "dev": "npm run dev -w spatial-data-studio-frontend",
     "dev:studio": "npm run dev -w spatial-data-studio-cirro",
     "lint": "eslint frontend/src packages/viewer/src packages/studio-ui/src cirro-studio/src",

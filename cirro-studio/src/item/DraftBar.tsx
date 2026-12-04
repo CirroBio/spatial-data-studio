@@ -51,6 +51,14 @@ export function DraftBar({ wb, baseSize, datasetName }: { wb: Workbench; baseSiz
   );
 }
 
+// Cirro refuses dataset names longer than this; the version's manifest keeps the whole title.
+const MAX_DATASET_NAME = 100;
+
+function versionName(datasetName: string, title: string) {
+  const name = `${datasetName} · ${title}`;
+  return name.length <= MAX_DATASET_NAME ? name : `${name.slice(0, MAX_DATASET_NAME - 1).trimEnd()}…`;
+}
+
 function SaveDialog({ wb, baseSize, datasetName, onClose }: { wb: Workbench; baseSize: number; datasetName: string; onClose: () => void }) {
   const { collection, session } = useStudio();
   const [title, setTitle] = useState(() => suggestTitle(wb.changes));
@@ -68,7 +76,7 @@ function SaveDialog({ wb, baseSize, datasetName, onClose }: { wb: Workbench; bas
         title: title.trim() || suggestTitle(wb.changes),
         message: message.trim(),
         createdBy: session?.displayName ?? '',
-        name: `${datasetName} · ${title.trim() || suggestTitle(wb.changes)}`,
+        name: versionName(datasetName, title.trim() || suggestTitle(wb.changes)),
       }, setProgress);
       carryDisplays(wb.key, key);
       reloadCatalog(collection);

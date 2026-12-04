@@ -243,7 +243,7 @@ def version_stack(path: str) -> sds_layers.Stack | None:
     return stack
 
 
-def read_spatialdata_archive(path: str, progress=None):
+def read_spatialdata_archive(path: str, progress=None, selection: tuple[str, ...] | None = None):
     """Read a SpatialData zarr store from a bare `.zarr` directory, a `.zarr.zip`, a
     `.zarr.tar.gz` archive, or a saved version's folder (`version_stack`). Returns
     (sdata, extract_dir, hash_check); `extract_dir` is the temp directory an archive was
@@ -252,8 +252,15 @@ def read_spatialdata_archive(path: str, progress=None):
     `hash_check` is the embedded-content-hash verification result (`_hash_result`), or
     None when the name carries no hash to verify. Shared by the checkpoint load path and
     the SpatialData-zarr import reader. `progress(message, pct)` (optional) reports
-    extraction/read progress; see `create_from_load`."""
+    extraction/read progress; see `create_from_load`.
+
+    `selection` names the element groups to read (spatialdata's own `read_zarr`
+    selection: images, labels, points, shapes, tables); None reads them all. A `.zarr.zip`
+    without an embedded hash is also extracted without the groups left out, which is
+    what makes a store whose points dwarf everything else openable at all: an instrument
+    export can carry tens of GB of transcript points that nothing here draws."""
     report = progress or (lambda *a, **k: None)
+    sel = tuple(selection) if selection else None
     if (stack := version_stack(path)) is not None:
         with _extraction_dir() as extract_dir:
             report("Assembling the version…")
@@ -270,21 +277,21 @@ def read_spatialdata_archive(path: str, progress=None):
             # extracted anyway.
             sds_layers.flatten(stack, Path(extract_dir), link=False)
             report("Reading data tables…")
-            return sd.read_zarr(extract_dir), extract_dir, None
+            return _read_store(extract_dir, sel), extract_dir, None
     if path.endswith((".zarr.tar.gz", ".zarr.tgz")):
         with _extraction_dir() as extract_dir:
             report("Extracting checkpoint…")
             with tarfile.open(path, "r:gz") as tf:
                 tf.extractall(extract_dir, filter="data")
             report("Reading data tables…")
-            return sd.read_zarr(_zarr_root(extract_dir)), extract_dir, None
+            return _read_store(_zarr_root(extract_dir), sel), extract_dir, None
     if path.endswith(".zarr.zip") or (os.path.isfile(path) and zipfile.is_zipfile(path)):
         with _extraction_dir() as extract_dir:
             expected = _expected_content_hash(path)
             if expected is None:
                 report("Extracting checkpoint…")
                 with zipfile.ZipFile(path) as zf:
-                    zf.extractall(extract_dir)
+                    zf.extractall(extract_dir, members=_selected_members(zf.namelist(), sel))
                 hash_check = None
             else:
                 # Auto-named checkpoint: recompute the embedded content hash while
@@ -292,9 +299,52 @@ def read_spatialdata_archive(path: str, progress=None):
                 # verification costs no extra read pass over the archive.
                 hash_check = _extract_zip_verifying(path, extract_dir, expected, report)
             report("Reading data tables…")
-            return sd.read_zarr(_zarr_root(extract_dir)), extract_dir, hash_check
+            return _read_store(_zarr_root(extract_dir), sel), extract_dir, hash_check
     report("Reading data tables…")
-    return sd.read_zarr(path), None, None
+    return _read_store(path, sel), None, None
+
+
+_ELEMENT_GROUPS = ("images", "labels", "points", "shapes", "tables")
+
+
+def _read_store(root: str, selection: tuple[str, ...] | None):
+    """`sd.read_zarr`, with the table this app saved first put first again.
+
+    spatialdata reads tables back sorted by name, while the session, the saved displays
+    and the viewer all go by the first table, and the viewer takes it from the sidecar's
+    `table_keys`, which keeps the order they were saved in. Without this a checkpoint
+    whose open table does not sort first opens on that table in the viewer but on
+    another one in the Studio."""
+    from ..registry.reader_fixes import table_first
+
+    sdata = sd.read_zarr(root, selection=selection)
+    try:
+        saved = zarr.open_group(root, mode="r", use_consolidated=False)[VIEWER_GROUP].attrs.get("table_keys")
+    except KeyError:
+        return sdata
+    if saved and saved[0] in sdata.tables:
+        table_first(sdata, saved[0])
+    return sdata
+
+
+def _selected_members(names: list[str], selection: tuple[str, ...] | None) -> list[str] | None:
+    """The archive members to extract when only `selection`'s element groups are read:
+    everything except the members of an element group left out. None (extract all) when
+    nothing is left out.
+
+    The store may sit at the archive root or one folder down (`_zarr_root` reads either),
+    so a member's element group is its first path part below that root."""
+    if selection is None:
+        return None
+    skipped = set(_ELEMENT_GROUPS) - set(selection)
+    if not skipped:
+        return None
+    tops = {n.split("/", 1)[0] for n in names}
+    nested = (len(tops) == 1 and not any(n in ("zarr.json", ".zgroup") for n in names)
+              and all("/" in n for n in names))
+    depth = 1 if nested else 0
+    return [n for n in names
+            if len(parts := n.split("/")) <= depth or parts[depth] not in skipped]
 
 
 def _extract_zip_verifying(path: str, extract_dir: str, expected: str,

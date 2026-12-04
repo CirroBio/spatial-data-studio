@@ -1,11 +1,12 @@
 {
   "name": "spatial-data-studio-cirro",
   "private": true,
-  "version": "1.10.1",
+  "version": "1.11.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",
+    "build:gallery": "tsc -p . && vite build --mode gallery",
     "preview": "vite preview",
     "test": "vitest run"
   },

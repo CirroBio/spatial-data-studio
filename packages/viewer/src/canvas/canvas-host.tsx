@@ -86,7 +86,13 @@ export interface CanvasHost {
   readonly currentSpec?: (display: DisplaySpec) => DisplaySpec;
 
   readonly isolatedCategory: string | null;
+  /** Picks the category to show on its own (null: all of them), from the color-by legend.
+   *  Omitted → the legend's categories are labels only. */
+  readonly onIsolateCategory?: (category: string | null) => void;
   readonly hiddenCells: ReadonlySet<number> | null;
+  /** Names what the color of the cell under the pointer stands for (its group, or its
+   *  value), beside the pointer. Omitted → no readout. */
+  readonly cellReadout?: boolean;
 
   /** Optional editing features. Omitted → that feature is simply off, and the canvas
    *  hides its affordances rather than offering a control that does nothing. */

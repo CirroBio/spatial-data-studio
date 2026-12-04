@@ -61,13 +61,19 @@ def _parse_args():
 
 
 def _read_checkpoint(checkpoint: str) -> tuple[pd.DataFrame, pd.DataFrame, dict]:
-    """`obs` and `var` of the checkpoint's single table, plus its `app_state`."""
+    """`obs` and `var` of the table the checkpoint opens on, plus its `app_state`.
+
+    A checkpoint imported from a SpatialData store keeps every table the store had, and
+    the one the analysis worked on is the first in the `viewer/` sidecar's `table_keys`
+    (the order the session saved them in; zarr lists them sorted by name)."""
     with zarr.storage.ZipStore(checkpoint, mode="r") as store:
-        root = zarr.open_group(store, mode="r")
+        root = zarr.open_group(store, mode="r", use_consolidated=False)
         tables = root["tables"]
         keys = list(tables)
-        if len(keys) != 1:
-            raise SystemExit(f"{checkpoint}: expected exactly one table, found {keys}")
+        if len(keys) > 1:
+            keys = root["viewer"].attrs["table_keys"]
+        if not keys:
+            raise SystemExit(f"{checkpoint}: has no table")
         group = tables[keys[0]]
         return read_elem(group["obs"]), read_elem(group["var"]), dict(root.attrs).get("app_state", {})
 

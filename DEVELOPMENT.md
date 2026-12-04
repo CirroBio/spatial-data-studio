@@ -261,6 +261,7 @@ Component-level notes: [`backend/README.md`](backend/README.md),
 | Change how the web app lays out an opened item, or its look | `cirro-studio/src/item/ViewFrame.tsx` (the view edge to edge, the drawers, `[` / `]` / `\`, the bar over the view) + `ViewTabs.tsx` (the views) + `ViewTools.tsx` (scale bar, zoom and fit on the canvas) + `StorePage.tsx`; how a store first looks (its color or else outlined cells, its backdrop, the color the views share) in `displayState.ts`; the docked display settings in `LensCanvas.tsx`, styled by `src/styles/studio-ui.css`; the palette in `cirro-studio/src/styles/tokens.css`, which mirrors `frontend/src/index.css` (change both) | [cirro-studio/README.md](cirro-studio/README.md) |
 | Change the web app's sign-in, tenants or permissions | `cirro-studio/src/auth.ts` + `signInState.ts` + `tenants.ts` + `public/tenants.json` / `deploy/tenants.json` + `cirro-permissions.json` | [cirro-studio/README.md](cirro-studio/README.md) |
 | Change where the web app opens, or its log-in box | `cirro-studio/src/tenants.ts` (`startOf`: the tenant still logged in to, else the public projects, else `?sign-in` for the box; `homeUrl` / `signInUrl`, tested in `tenants.test.ts`) + `src/start/Start.tsx` (the log-in box, the session-ended page, the fatal error) + `src/main.tsx` | [docs/guide/cirro.md](docs/guide/cirro.md#log-in) |
+| Change how the web app runs inside the Cirro App Gallery | `GALLERY_BUILD` in `cirro-studio/src/app/appInfo.ts` (Vite's mode `gallery`, `build:gallery`, which `vite.config.ts` sends to `dist-gallery/` with `cirro-app.json`) + `startInGallery` in `src/main.tsx` + `src/cirro/gallerySession.ts` (tested in `gallerySession.test.ts`) + the `gallery` seams in `src/cirro/session.ts` (and `isUserRefusal` there, the user's no told from a missing permission), used by `cirroCollection.ts` (saving a version; the catalog sheet's writes wait for one) and `src/workspaces/cirro.ts` (`openWorkspace`); `cirro-gallery-sdk.ts`, `cirro-gallery.js` and `cirro-gallery-types/` are copies from the gallery's repository | [cirro-studio/README.md](cirro-studio/README.md#in-the-cirro-app-gallery) |
 | Change how a store opens by its address (`?open=`) | `OPEN_PARAM` in `cirro-studio/src/app/route.ts` (kept through navigation) + `openedStoreProject` in `src/data/publicProjects.ts` (tested in `publicProjects.test.ts`) + `storeIndex` in `src/data/indexFolder.ts` + `OpenedStore` in `src/app/App.tsx` + `src/main.tsx` (the one page allowed to run in another site's frame) + the stand-alone shell in `src/app/Shell.tsx` | [docs/guide/link-a-dataset.md](docs/guide/link-a-dataset.md), [cirro-studio/README.md](cirro-studio/README.md) |
 | Change what a read-only project allows, or where its versions go | `Collection.access` in `cirro-studio/src/data/collection.ts`; a Cirro project's from the user's role (`projectAccess` in `src/main.tsx`, `accessOfRole` in `src/cirro/session.ts`), learned again from a refused save in `cirroCollection.ts` (tested in `cirroCollection.test.ts`); versions kept in this browser by `src/data/browserStore.ts`, which public and read-only Cirro projects share; what the shell shows in `src/app/Shell.tsx`, and an image's or a run's pipelines, switched off, in `src/item/PipelineLinks.tsx` | [docs/guide/cirro.md](docs/guide/cirro.md#projects-you-can-only-read) |
 | Change a web app task's running state, or what Save as a figure captures | `cirro-studio/src/tasks/useJob.ts` (`prepare` shows a job running while its inputs are read, `prepareProgress` moves its bar, then `run`) + `src/tasks/parts.tsx` (`JobStatus`); `src/tasks/FigureTask.tsx` with the canvases `item/displayState.ts` registers (`setViewCanvas` / `viewCanvasOf`, the tissue or the cell map) | [docs/guide/analyze.md](docs/guide/analyze.md) |
@@ -299,7 +300,10 @@ Two things it deliberately does *not* own:
 `canvas-host.tsx` defines that contract: the session fields and data versions the
 canvases enumerate, the theme, the edit gate, the isolated category / hidden cells, and
 `onDisplayChange` + `currentSpec` for display edits — the host decides what persisting
-one means. Region drawing, shape annotations and snapshot export are *optional* groups;
+one means. Two optional fields are for telling cells apart without their colors:
+`onIsolateCategory` turns the legend's groups into buttons that show one group on its own,
+and `cellReadout` names what the cell under the pointer is colored by. The web app sets
+both; the Studio sets neither. Region drawing, shape annotations and snapshot export are *optional* groups;
 a host that omits one turns that feature off, affordances included, rather than
 presenting a control that does nothing.
 
@@ -877,8 +881,13 @@ is the first suspect.
   viewer reading the result), the draft's change list, edits, discards and saves on one
   dataset running in turn (`src/workbench/workbench.test.ts`), the in-browser analyses against
   reference values, figure export, where a page load starts and what the log-in box
-  suggests (`src/tenants.test.ts`), and a workspace's folder names, machine sizes,
-  folder map and Cirro's limit refusal (`src/workspaces/workspaces.test.ts`).
+  suggests (`src/tenants.test.ts`), a workspace's folder names, machine sizes,
+  folder map and Cirro's limit refusal (`src/workspaces/workspaces.test.ts`), and the
+  Cirro App Gallery's seams: the session made from the gallery, its file addresses and refusals
+  (`src/cirro/gallerySession.test.ts`), a version saved through the gallery and the catalog
+  written only after one (`src/cirro/cirroCollection.test.ts`) and a workspace opened by it
+  (`workspaces.test.ts`). `npm run build:studio:gallery` builds the gallery's copy into
+  `cirro-studio/dist-gallery/`.
   `src/stack/python.test.ts` also reads a written two-version stack back with anndata
   and spatialdata through `backend/app/persistence/sds_layers.py`,
   and checks that `flatten` refuses a stack whose manifests reach outside their folders;
@@ -963,7 +972,16 @@ is the first suspect.
   requested display settings intact. A second pass over `xenium.zarr` (whose `obsm` holds
   only `spatial`) runs an embedding recipe and asserts the checkpoint comes back with the
   embedding canvas the read could not have built, and no duplicate spatial one; it prints
-  a `[skip]` line when that fixture is absent.
+  a `[skip]` line when that fixture is absent. A third pass needs no fixture: it writes a
+  SpatialData `.zarr.zip` shaped like an instrument export (two wells placed in a shared
+  `global` system, region-local coordinates stored as an `X`/`Y` data frame, a text
+  data frame in another `obsm` entry, a points element, several tables with the cell table not first, the store one folder down in
+  the archive) and reads it as the workflow's `spatialdata` type does, asserting the
+  points are left out, the session and the sidecar open on the chosen table, and the
+  wells are stitched into `obsm['spatial_global']` (and that world coordinates already
+  in `obsm['spatial']` are not stitched again). It then runs the workflow's
+  `nextflow/bin/dataset_metrics.py` on that checkpoint and asserts it summarises the
+  chosen table rather than whichever sorts first.
 - `cd backend && PYTHONPATH=. python test_compression.py` — dataset-free unit test
   for `SelectiveGZipMiddleware`: which content types compress, round-trip/passthrough
   correctness, and the regression guard that gzip runs off the event loop (a
@@ -977,7 +995,8 @@ is the first suspect.
   `data_types.json` against its schema, checks every recipe it names exists, verifies each
   common parameter's `applies_to` really is the set of types whose recipes declare it,
   checks each type's display default colours by a parameter that applies to it,
-  checks the params agree across `nextflow.config` and `nextflow_schema.json`, checks every
+  checks the params agree across `nextflow.config` and `nextflow_schema.json`, checks each
+  `reader_params_from` entry names a real param, checks every
   `companion_files` rule matches a file the fixture lays down (a rule whose suffix has a
   typo never fires and reports nothing, which reads as "no problem found"), and runs
   discovery over a synthetic tree of every catalogued type, asserting both the

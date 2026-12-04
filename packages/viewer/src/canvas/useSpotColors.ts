@@ -11,7 +11,7 @@ const MAX_CATEGORICAL_LEVELS = 100;
 
 // Normalized coloring input, decoupled from the transport (Arrow over HTTP). Build
 // it from an Arrow table with arrowToColorSource.
-type ColorSource =
+export type ColorSource =
   | { kind: 'categorical'; codes: Int32Array; categories: string[] }
   | { kind: 'numeric'; values: Float32Array };
 

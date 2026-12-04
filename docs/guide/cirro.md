@@ -25,6 +25,17 @@ Cirro and your name) has **Settings**, **Log out** and **Log in to another Cirro
 every page, including when your account can't see any projects yet. Logging out returns
 to the public projects. Each browser tab logs in on its own, so a new tab asks again.
 
+### In the Cirro App Gallery
+
+The web app can also be saved in a project as an app of the Cirro App Gallery, which
+runs it inside the gallery's page. There you are already logged in through the gallery,
+and the app opens on the project you opened it from. The gallery asks you first, in its
+own words, before the app saves into a project (once per project) and before it creates,
+starts, deletes or opens an Analysis Workspace, and the first time a link opens another
+site, Cirro's own pages included. Opening a project doesn't ask anything: the app records what
+it found there only once you have saved a version into it. There is no **Log out**: you
+log out of the gallery.
+
 ## Projects you can only read
 
 Your role in a project decides what the app offers there. With Cirro's **Collaborator**

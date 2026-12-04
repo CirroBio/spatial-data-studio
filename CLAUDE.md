@@ -110,6 +110,10 @@ A change that alters what the built SPA does needs a new `v*` tag to take effect
 
 Backend-only, docs-only, and `nextflow/`-only changes do not.
 
+The tag also publishes the web app's Cirro App Gallery build
+(`.github/workflows/gallery.yml`; `cirro-studio/README.md`), while the web app itself
+deploys from `main`. A web-app change reaches the gallery only with the next tag.
+
 Tag from `main` once the change has landed there, and let the workflow attach the asset:
 
 ```bash

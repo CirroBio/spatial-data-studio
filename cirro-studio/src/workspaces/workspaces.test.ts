@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { WorkspaceEnvironment } from '@cirrobio/api-client';
 import type { Library } from '../app/library';
+import type { CirroSession } from '../cirro/session';
 import type { StoreItem, VersionItem } from '../data/model';
 import { datasetRef } from '../stack/cirroRef';
-import { DATASETS_VAR, computeFor, mountsFor, workspaceLimit, workspaceName } from './cirro';
+import { DATASETS_VAR, computeFor, mountsFor, openWorkspace, workspaceLimit, workspaceName } from './cirro';
 import { requestFor } from './request';
 
 describe('mountsFor', () => {
@@ -66,5 +67,22 @@ describe('requestFor', () => {
   it('brings the store and every version beneath a saved version', () => {
     expect(requestFor(v2, 'Lung', library, true)).toEqual({ key: 'v2/', label: 'Lung', datasetIds: ['base', 'v1', 'v2'], unsaved: true });
     expect(requestFor(base, 'Lung', library).datasetIds).toEqual(['base']);
+  });
+});
+
+describe('openWorkspace', () => {
+  it('inside the gallery, asks the gallery to open it, with no tab or connection of its own', async () => {
+    const opened = vi.fn(async () => null);
+    const connectWorkspace = vi.fn();
+    const windowOpen = vi.spyOn(window, 'open');
+    const session = {
+      data: { workspaces: { connectWorkspace } },
+      gallery: { openWorkspace: opened, createDataset: vi.fn() },
+    } as unknown as CirroSession;
+    expect(await openWorkspace(session, 'project-1', 'ws-1')).toBeNull();
+    expect(opened).toHaveBeenCalledWith({ workspaceId: 'ws-1', projectId: 'project-1' });
+    expect(connectWorkspace).not.toHaveBeenCalled();
+    expect(windowOpen).not.toHaveBeenCalled();
+    windowOpen.mockRestore();
   });
 });

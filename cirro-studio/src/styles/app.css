@@ -40,7 +40,7 @@ code, .mono { font-family: var(--sds-font-mono); font-size: 0.92em; }
 .icon-button:hover { color: var(--sds-color-text); background: var(--sds-color-surface); }
 .input, .select {
   font: inherit; color: var(--sds-color-text); background: var(--sds-color-surface-raised);
-  border: 1px solid var(--sds-color-border); border-radius: var(--sds-radius-md); padding: 6px var(--sds-space-2); width: 100%;
+  border: 1px solid var(--sds-color-field-border); border-radius: var(--sds-radius-md); padding: 6px var(--sds-space-2); width: 100%;
 }
 textarea.input { resize: vertical; }
 .field { display: grid; gap: 4px; font-size: var(--sds-text-sm); }
@@ -339,6 +339,9 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 .sheet { background: var(--sds-color-surface-raised); border: 1px solid var(--sds-color-border); border-radius: var(--sds-radius-lg); padding: var(--sds-space-4); max-width: 1100px; margin: 0 auto; }
 .sheet-fill { position: relative; height: 100%; padding: 0; }
 .lens-canvas { position: absolute; inset: 0; }
+/* deck.gl's input (mjolnir.js) makes this element focusable for its arrow-key and +/- controls
+   and sets `outline: none` on it inline, which only !important can override. */
+.lens-canvas .deck-events-root:focus-visible { outline: 2px solid var(--sds-color-focus) !important; outline-offset: -2px; }
 .lens-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 15%; text-align: center; color: var(--sds-color-text-muted); }
 .composition { position: absolute; inset: 0; }
 

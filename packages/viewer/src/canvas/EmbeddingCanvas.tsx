@@ -19,9 +19,11 @@ import { buildShapeHandleLayer } from './buildShapeAnnotationLayers';
 import { useSelectionShape } from './useSelectionShape';
 import { useSpotColors, arrowToColorSource, useColorRangeControl, type ColorRange } from './useSpotColors';
 import { buildSpotLayer } from './buildSpotLayer';
+import { useCellReadout } from './useCellReadout';
+import { effectiveZoom } from './viewFit';
 import { colorByLabel } from './colorBy';
 import { SELECTION_COLORS } from './colorUtils';
-import { LoadingCue, CellColorLegend, DrawHint, OverlayFrame } from './CanvasOverlays';
+import { LoadingCue, CellColorLegend, CellReadout, DrawHint, OverlayFrame } from './CanvasOverlays';
 import { CANVAS_PLACEHOLDER, CANVAS_ROOT, MONO_FONT, themeColor } from './overlayStyles';
 
 // Stable empties for a host without region drawing, so the lasso memo and the
@@ -171,6 +173,16 @@ export default function EmbeddingCanvas({
     addRing: addDrawPolygon,
     toCoord: pickedPoint,
     unitsPerPixel: is_3d ? 1 : Math.pow(2, -((viewState as { zoom?: number } | null)?.zoom ?? 0)),
+  });
+
+  const readout = useCellReadout({
+    enabled: !!host.cellReadout && !is_3d && !lassoMode,
+    positions,
+    pointSize: display.encoding.point_size,
+    worldPerPixel: Math.pow(2, -effectiveZoom(viewState)),
+    view: viewState,
+    pointOf: pickedPoint,
+    hidden: hiddenCells,
   });
 
   // A click adds a lasso vertex; a drag draws a whole ring (useSelectionShape).
@@ -361,7 +373,7 @@ export default function EmbeddingCanvas({
           if (is_3d && lassoMode && (drawRing.length > 0 || drawPolygons.length > 0 || placedSelectionShape)) clearDraw?.();
         }}
         onClick={handleClick}
-        onHover={lassoMode ? selection.onHover : undefined}
+        onHover={lassoMode ? selection.onHover : readout.onHover}
         onDragStart={selection.onDragStart}
         onDrag={selection.onDrag}
         onDragEnd={selection.onDragEnd}
@@ -404,6 +416,8 @@ export default function EmbeddingCanvas({
         </svg>
       )}
 
+      <CellReadout at={readout.at} title={legendTitle} source={colorSource} colors={colors} />
+
       <OverlayFrame inset={host.overlayInset}>
       <DrawHint drawMode={lassoMode} canvasMode={canvasMode} annotationTarget={annotationTarget}
         selectionTool={selectionTool} shapePlaced={placedSelectionShape !== null} hint={host.drawHint} />
@@ -411,7 +425,8 @@ export default function EmbeddingCanvas({
       <LoadingCue coordsLoading={coordsLoading} colorLoading={colorLoading} boundariesLoading={false} />
 
       <CellColorLegend visible={legendVisible} legend={colorLegend} title={legendTitle}
-        scale={display.encoding.legend_scale ?? EMBEDDING_ENCODING_DEFAULTS.legend_scale} />
+        scale={display.encoding.legend_scale ?? EMBEDDING_ENCODING_DEFAULTS.legend_scale}
+        isolated={isolatedCategory} onIsolate={host.onIsolateCategory} />
       </OverlayFrame>
 
       {controls?.({

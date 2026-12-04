@@ -126,6 +126,25 @@ export const CELL_LEGEND: CSSProperties = {
   padding: 8,
 };
 
+/** The cell under the pointer (CellReadout), placed at the pointer by the canvas. */
+export const CELL_READOUT: CSSProperties = {
+  ...OVERLAY_PANEL,
+  zIndex: 30,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  maxWidth: 320,
+  padding: '4px 8px',
+  borderRadius: 4,
+  background: themeColor('surface', 0.95),
+  boxShadow: SHADOW_MD,
+  fontSize: 12,
+  lineHeight: '16px',
+  color: themeColor('text'),
+  whiteSpace: 'nowrap',
+  pointerEvents: 'none',
+};
+
 export const DRAW_HINT: CSSProperties = {
   position: 'absolute',
   top: 12,

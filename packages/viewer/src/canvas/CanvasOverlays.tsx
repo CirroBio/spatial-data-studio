@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react';
 import { VIRIDIS_CSS_GRADIENT } from './colorUtils';
 import {
-  CELL_LEGEND, CHANNEL_LEGEND, DRAW_HINT, LEGEND_ROW, LOADING_CUE, SWATCH, TILE_STATUS,
+  CELL_LEGEND, CELL_READOUT, CHANNEL_LEGEND, DRAW_HINT, LEGEND_ROW, LOADING_CUE, SWATCH, TILE_STATUS,
   TRUNCATE, overlayFrame, themeColor,
 } from './overlayStyles';
+import type { CellReadoutAt } from './useCellReadout';
 import type { Channel } from './useImageChannels';
-import type { ColorLegend } from './useSpotColors';
+import type { ColorLegend, ColorSource } from './useSpotColors';
 import type { TileLoadProgress } from './useTileLoadProgress';
 import type { SelectionTool } from '../lib/selectionShapes';
 import type { OverlayInset } from './canvas-host';
@@ -111,11 +112,16 @@ export function CellColorLegend({
   legend,
   title,
   scale = 1,
+  isolated = null,
+  onIsolate,
 }: {
   visible: boolean;
   legend: ColorLegend | null;
   title: string;
   scale?: number;
+  isolated?: string | null;
+  // Given, each category is a button that shows its cells on their own (CanvasHost.onIsolateCategory).
+  onIsolate?: (category: string | null) => void;
 }) {
   // Folded to its title, a long legend gives the tissue under it back.
   const [folded, setFolded] = useState(false);
@@ -135,7 +141,7 @@ export function CellColorLegend({
         {folded ? '▸' : '▾'} {title}
       </button>
       {folded ? null : legend.kind === 'categorical' ? (
-        <CategoryRows items={legend.items} />
+        <CategoryRows items={legend.items} isolated={isolated} onIsolate={onIsolate} />
       ) : legend.kind === 'too-many-categories' ? (
         <div style={{ maxWidth: LEGEND_MAX_PX, fontSize: 11, color: themeColor('muted') }}>
           {legend.count.toLocaleString()} categories — too many to color (limit {legend.limit}).
@@ -160,7 +166,11 @@ export function CellColorLegend({
   );
 }
 
-function CategoryRows({ items }: { items: { label: string; color: number[] }[] }) {
+function CategoryRows({ items, isolated, onIsolate }: {
+  items: { label: string; color: number[] }[];
+  isolated: string | null;
+  onIsolate?: (category: string | null) => void;
+}) {
   const columns = Math.min(LEGEND_COLUMNS, Math.ceil(items.length / LEGEND_ROWS));
   const rows = Math.ceil(items.length / columns);
   const overflows = rows > LEGEND_ROWS;
@@ -170,12 +180,26 @@ function CategoryRows({ items }: { items: { label: string; color: number[] }[] }
         display: 'grid', gridAutoFlow: 'column', gridTemplateRows: `repeat(${rows}, auto)`,
         gap: '4px 12px', ...(overflows && { maxHeight: LEGEND_ROWS * 19, overflowY: 'auto' }),
       }}>
-        {items.map((it) => (
-          <div key={it.label} style={LEGEND_ROW} title={it.label}>
-            <span style={{ ...SWATCH, background: `rgb(${it.color[0]},${it.color[1]},${it.color[2]})` }} />
-            <span style={{ ...TRUNCATE, maxWidth: LEGEND_LABEL_PX }}>{it.label}</span>
-          </div>
-        ))}
+        {items.map((it) => {
+          const row = (
+            <>
+              <span style={{ ...SWATCH, background: `rgb(${it.color[0]},${it.color[1]},${it.color[2]})` }} />
+              <span style={{ ...TRUNCATE, maxWidth: LEGEND_LABEL_PX }}>{it.label}</span>
+            </>
+          );
+          if (!onIsolate) return <div key={it.label} style={LEGEND_ROW} title={it.label}>{row}</div>;
+          const on = isolated === it.label;
+          return (
+            <button key={it.label} type="button" aria-pressed={on} onClick={() => onIsolate(on ? null : it.label)}
+              title={on ? `${it.label}: show every group again` : `Show only ${it.label}`}
+              style={{
+                font: 'inherit', ...LEGEND_ROW, padding: '0 2px', margin: '0 -2px', border: 0, borderRadius: 2, cursor: 'pointer',
+                textAlign: 'left', background: on ? themeColor('accent', 0.15) : 'none', fontWeight: on ? 600 : undefined,
+              }}>
+              {row}
+            </button>
+          );
+        })}
       </div>
       {overflows && (
         <div style={{ fontSize: 10, color: themeColor('muted'), marginTop: 4 }}>
@@ -183,6 +207,39 @@ function CategoryRows({ items }: { items: { label: string; color: number[] }[] }
         </div>
       )}
     </>
+  );
+}
+
+/* The cell under the pointer — beside the pointer. It names what the cell's color stands
+   for, its group or its value, so cells can be told apart without telling colors apart. */
+export function CellReadout({ at, title, source, colors }: {
+  at: CellReadoutAt | null;
+  title: string;
+  source: ColorSource | null;
+  colors: Uint8Array | null;
+}) {
+  if (!at || !source) return null;
+  // Positions and coloring arrive separately (useSpotColors), so the row may be past the
+  // end of a coloring that hasn't caught up yet.
+  let value: string;
+  if (source.kind === 'categorical') {
+    if (at.row >= source.codes.length) return null;
+    value = source.categories[source.codes[at.row]] ?? 'no value';
+  } else {
+    if (at.row >= source.values.length) return null;
+    const v = source.values[at.row];
+    value = Number.isNaN(v) ? 'no value' : v.toLocaleString(undefined, { maximumSignificantDigits: 3 });
+  }
+  const swatch = colors && colors.length >= (at.row + 1) * 4 ? colors.subarray(at.row * 4, at.row * 4 + 3) : null;
+  const gap = 12;
+  return (
+    <div style={{
+      ...CELL_READOUT, left: at.x, top: at.y,
+      transform: `translate(${at.left ? `calc(-100% - ${gap}px)` : `${gap}px`}, ${at.above ? `calc(-100% - ${gap}px)` : `${gap}px`})`,
+    }}>
+      {swatch && <span style={{ ...SWATCH, background: `rgb(${swatch[0]},${swatch[1]},${swatch[2]})` }} />}
+      <span style={{ ...TRUNCATE, minWidth: 0 }}>{title}: <strong>{value}</strong></span>
+    </div>
   );
 }
 
