@@ -154,8 +154,9 @@ src/add/            the Add Data page: per stage, the `cirro upload` command for
                     stage's data, each linking to Cirro's launch form
 deploy/tenants.json the tenants the published site serves
 cirro-permissions.json  what the registration grants, and why
-cirro-app.json      the gallery build's manifest: its entry, protocol, Cirro API use and
-                    the one outside site it reads (public projects)
+cirro-app.json      the gallery build's manifest: its entry, protocol, Cirro API use,
+                    the one outside site it reads (public projects) and its icon
+                    (public/favicon.svg)
 ```
 
 The Python reader for versions, `backend/app/persistence/sds_layers.py`, lives in the
@@ -293,6 +294,8 @@ What changes inside the gallery:
 - **Left out.** The gallery refuses `users.*`, so every project counts as writable until
   a save is refused, and the user is named by username only. There is no logging out:
   the gallery owns the sign-in.
+- **Icon.** `cirro-app.json` names `favicon.svg` (from `public/`, in the build's root) as
+  the icon the gallery shows on the app's card and in its catalog list.
 - **Outside sites.** `cirro-app.json` lists only `https://published.cirrodata.io`, the
   default public projects. A public project the user adds on another site is blocked by
   the gallery's security policy.
