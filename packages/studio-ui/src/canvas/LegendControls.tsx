@@ -26,7 +26,7 @@ export default function LegendControls({ legendVisible, legendTitle, colorByName
           value={legendTitle}
           onChange={(e) => onChange({ legend_title: e.target.value })}
           placeholder={colorByName}
-          className="bg-bg border border-border rounded px-2 py-1 text-xs text-text placeholder:text-muted/40 focus:outline-none focus:border-accent"
+          className="bg-bg border border-border rounded px-2 py-1 text-xs text-text placeholder:text-muted focus:outline-none focus:border-accent"
           title="Legend title"
           aria-label="Legend title"
         />

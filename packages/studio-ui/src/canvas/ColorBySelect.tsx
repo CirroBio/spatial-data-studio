@@ -19,7 +19,7 @@ interface Choice {
 const GENE_SEARCH_DEBOUNCE_MS = 200;
 
 const INPUT_CLASS =
-  'w-full bg-bg border border-border rounded pl-2 pr-7 py-1 text-xs text-text placeholder:text-muted/40 focus:outline-none focus:border-accent';
+  'w-full bg-bg border border-border rounded pl-2 pr-7 py-1 text-xs text-text placeholder:text-muted focus:outline-none focus:border-accent';
 const SELECT_CLASS =
   'flex-1 min-w-0 bg-bg border border-border rounded px-1 py-0.5 text-xs text-text focus:outline-none focus:border-accent';
 const HEADING_CLASS = 'px-2 pt-1.5 pb-0.5 text-[10px] text-muted font-mono uppercase tracking-wide';

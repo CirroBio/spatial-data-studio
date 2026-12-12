@@ -471,13 +471,13 @@ export default function CanvasControls({
           </div>
 
           {imageSets.length === 0 && (
-            <p className="text-[10px] text-muted/60 leading-snug">This dataset has no image element.</p>
+            <p className="text-[10px] text-muted leading-snug">This dataset has no image element.</p>
           )}
           {hasImage && !showImage && (
-            <p className="text-[10px] text-muted/60 leading-snug">The image is hidden — enable “Show image” on the View tab.</p>
+            <p className="text-[10px] text-muted leading-snug">The image is hidden — enable “Show image” on the View tab.</p>
           )}
           {hasImage && channels.length === 0 && (
-            <p className="text-[10px] text-muted/60 leading-snug">This image has no adjustable channels.</p>
+            <p className="text-[10px] text-muted leading-snug">This image has no adjustable channels.</p>
           )}
           {hasImage && channels.length > 0 && (
             <>
@@ -488,7 +488,7 @@ export default function CanvasControls({
 
               <div className="flex flex-col gap-1.5">
                 <span className={FIELD_LABEL}>Channels</span>
-                <span className="text-[10px] text-muted/60 leading-snug">Expand a channel (▸) to set its color and contrast min/max.</span>
+                <span className="text-[10px] text-muted leading-snug">Expand a channel (▸) to set its color and contrast min/max.</span>
                 {/* Viv composites at most 6 channels at once; once 6 are on, unchecked
                     channels are disabled until the user hides one. */}
                 {maxVisibleReached && (
