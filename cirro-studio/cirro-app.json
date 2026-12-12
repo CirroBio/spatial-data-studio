@@ -3,5 +3,6 @@
   "protocol": [1],
   "cirroApi": true,
   "description": "Spatial Data Studio: see every cell over the tissue image, cluster and compare them, and save each result as a new version of the dataset in this project. It also opens Spatial Data Studio's public example projects.",
-  "network": ["https://published.cirrodata.io"]
+  "network": ["https://published.cirrodata.io"],
+  "icon": "favicon.svg"
 }
