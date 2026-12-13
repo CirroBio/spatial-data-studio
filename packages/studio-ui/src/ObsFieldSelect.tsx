@@ -15,7 +15,7 @@ interface Props {
 }
 
 const INPUT_CLASS =
-  'w-full bg-bg border border-border rounded pl-2 pr-7 py-1 text-xs text-text placeholder:text-muted/40 focus:outline-none focus:border-accent';
+  'w-full bg-bg border border-border rounded pl-2 pr-7 py-1 text-xs text-text placeholder:text-muted focus:outline-none focus:border-accent';
 
 // Themed combobox for obs columns, in ColorBySelect's visual language (native <select>
 // hands the open menu to the OS, which ignores the app theme).
