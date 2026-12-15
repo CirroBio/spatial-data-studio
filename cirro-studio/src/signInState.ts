@@ -13,10 +13,20 @@ export const REDIRECT_URI = APP_PATH === '/' ? window.location.origin : window.l
 // so another tab can change it while this one is at Cirro's authorize page.
 export const SIGN_IN_TENANT_KEY = appKey('sign-in-tenant');
 
+// The parameters of the page this tab signed in from.
+export const SIGN_IN_FROM_KEY = appKey('sign-in-from');
+
 export const isSignInReturn = (params: URLSearchParams) => params.has('state') && (params.has('code') || params.has('error'));
 
 export function signInReturnTenant(): string | null {
   return isSignInReturn(new URLSearchParams(window.location.search)) ? window.sessionStorage.getItem(SIGN_IN_TENANT_KEY) : null;
+}
+
+/** What this page was asked to open: its parameters or, on a return from sign-in, those of
+ * the page it started from. */
+export function askedToOpen(): string {
+  const { search } = window.location;
+  return isSignInReturn(new URLSearchParams(search)) ? window.sessionStorage.getItem(SIGN_IN_FROM_KEY) ?? '' : search;
 }
 
 /** A failed return from sign-in (?error=), usually a registration that doesn't match.

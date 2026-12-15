@@ -21,7 +21,7 @@ vi.stubGlobal('localStorage', localStorage);
 vi.stubGlobal('window', { location, localStorage, sessionStorage });
 
 const { chooseTenant, lastTenant, loadTenants, startOf, suggestTenants, tenantNamed } = await import('./tenants');
-const { forgetStoredUsers, hasSignedInUser, signInError } = await import('./signInState');
+const { askedToOpen, forgetStoredUsers, hasSignedInUser, signInError } = await import('./signInState');
 
 const tenant = (id: string): Tenant => ({ id, name: id, url: `https://${id}.cirro.bio` });
 const tenants = [tenant('a'), tenant('b')];
@@ -145,6 +145,21 @@ describe('the log-in box', () => {
     expect(lastTenant(listed)).toBe(listed[1]);
     chooseTenant(tenantNamed('cirro.example.org', listed)!);
     expect(lastTenant(listed)?.url).toBe('https://cirro.example.org');
+  });
+
+  it('keeps what a link asked to open when a log-in is tried again', () => {
+    let opened = '';
+    Object.assign(location, { assign: (url: string) => { opened = new URL(url).search; } });
+    const link = '?tenant=salk&project=p1&section=home';
+    location.search = link;
+    chooseTenant(listed[1], askedToOpen());
+    expect(opened).toBe(link);
+    sessionStorage.setItem('spatial-data-studio.sign-in-from', link);
+    location.search = '?error=access_denied&state=y';
+    chooseTenant(listed[1], askedToOpen());
+    expect(opened).toBe(link);
+    chooseTenant(listed[0]);
+    expect(opened).toBe('?tenant=fredhutch');
   });
 
   it('opens a typed tenant from the URL only when it is the user\'s own choice', () => {

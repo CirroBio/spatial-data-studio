@@ -20,7 +20,8 @@ own page, which shows what the app may do, and the app never sees your password.
 Logging in works once your organization's Cirro has registered the app.
 
 When a Cirro can't be reached or the log-in doesn't finish, the page says why and offers
-**Try again** or **Log in to another Cirro**. Signed in, the menu at the top right (your
+**Try again**, which still opens what a link asked for, or **Log in to another Cirro**.
+Signed in, the menu at the top right (your
 Cirro and your name) has **Settings**, **Log out** and **Log in to another Cirro** on
 every page, including when your account can't see any projects yet. Logging out returns
 to the public projects. Each browser tab logs in on its own, so a new tab asks again.
