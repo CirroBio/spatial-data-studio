@@ -25,6 +25,10 @@ export const STAGES: Stage[] = [
 
 export const stageOf = (id: StageId) => STAGES.find((s) => s.id === id)!;
 
+const STAGE_OF_KIND: Record<CatalogItem['kind'], StageId> = { image: 'images', run: 'runs', store: 'spatial', version: 'spatial' };
+/** The stage an item is listed in. */
+export const stageOfItem = (item: CatalogItem): StageId => STAGE_OF_KIND[item.kind];
+
 /** A SpatialData store and every version saved on it: what the app calls one spatial
  * dataset. The base can be out of reach (in a project this user can't see), and the
  * versions still group under its reference. */

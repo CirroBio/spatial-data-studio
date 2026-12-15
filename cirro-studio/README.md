@@ -129,6 +129,7 @@ src/item/           an opened item: the store page (its views as tabs in ViewTab
                     unsaved-changes bar), the image page (OME-TIFF via Viv), the run
                     page, and the frame they share (ViewFrame.tsx: the view edge to edge,
                     the tasks and Display drawers over it, the bar over its top);
+                    landing.ts is where a link naming a dataset but no item goes;
                     displayState.ts is how each opened store is being looked at
 src/tasks/          the task panels, each writing into the draft; an analysis keeps its run
                     and opens its report
