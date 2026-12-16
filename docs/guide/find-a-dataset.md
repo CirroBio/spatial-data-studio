@@ -196,10 +196,10 @@ kept in the page's address, so a reload, Back or a shared link shows the same li
 ## Link to a dataset in a project
 
 To send someone to one dataset of a project, name the project and the dataset in the
-link. For a Cirro project, name your Cirro too (`salk` here):
+link. For a Cirro project, name your Cirro too (`sinclair` here):
 
 ```
-https://spatial-studio.apps.cirro.bio/?tenant=salk&project=<project id>&section=item&dataset=<dataset id>
+https://spatial-studio.apps.cirro.bio/?tenant=sinclair&project=<project id>&section=item&dataset=<dataset id>
 ```
 
 When the dataset holds one item, the link opens it. When it holds several, the link opens

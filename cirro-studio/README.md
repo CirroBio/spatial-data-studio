@@ -195,8 +195,7 @@ To connect one:
 2. `deploy/tenants.json` lists the tenants the log-in box suggests, each an `id`, a
    `name` and a `url` (the tenant's web address). The box suggests the entries whose
    name, id or address match once three characters are typed, takes the address of a
-   Cirro the file doesn't list, and remembers the last choice. It lists Cirro Demo, Cirro
-   Development, Fred Hutch Cancer Center and Salk Institute; logging in to one works once
+   Cirro the file doesn't list, and remembers the last choice. Logging in to one works once
    it has registered the app. The Pages workflow checks every entry and copies the file
    over the development one.
 3. Before asking a tenant's admins to approve it, run the kit's scanner and review
