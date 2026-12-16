@@ -1,0 +1,11 @@
+{
+  "tenants": [
+    {
+      "id": "dev",
+      "name": "Cirro (dev)",
+      "url": "https://dev.cirro.bio",
+      "addedAt": "2026-10-20",
+      "contact": "sminot@cirro.bio"
+    }
+  ]
+}
