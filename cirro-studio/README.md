@@ -129,6 +129,7 @@ src/item/           an opened item: the store page (its views as tabs in ViewTab
                     unsaved-changes bar), the image page (OME-TIFF via Viv), the run
                     page, and the frame they share (ViewFrame.tsx: the view edge to edge,
                     the tasks and Display drawers over it, the bar over its top);
+                    landing.ts is where a link naming a dataset but no item goes;
                     displayState.ts is how each opened store is being looked at
 src/tasks/          the task panels, each writing into the draft; an analysis keeps its run
                     and opens its report
@@ -194,8 +195,7 @@ To connect one:
 2. `deploy/tenants.json` lists the tenants the log-in box suggests, each an `id`, a
    `name` and a `url` (the tenant's web address). The box suggests the entries whose
    name, id or address match once three characters are typed, takes the address of a
-   Cirro the file doesn't list, and remembers the last choice. It lists Cirro Demo, Cirro
-   Development, Fred Hutch Cancer Center and Salk Institute; logging in to one works once
+   Cirro the file doesn't list, and remembers the last choice. Logging in to one works once
    it has registered the app. The Pages workflow checks every entry and copies the file
    over the development one.
 3. Before asking a tenant's admins to approve it, run the kit's scanner and review

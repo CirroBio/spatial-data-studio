@@ -192,3 +192,21 @@ open stage's dims the items the search leaves out and rings the selected item an
 it was made from and into. On a narrow one the stages are a strip of names along the top
 instead. What you have opened, searched for, selected and chosen is
 kept in the page's address, so a reload, Back or a shared link shows the same list.
+
+## Link to a dataset in a project
+
+To send someone to one dataset of a project, name the project and the dataset in the
+link. For a Cirro project, name your Cirro too (`sinclair` here):
+
+```
+https://spatial-studio.apps.cirro.bio/?tenant=sinclair&project=<project id>&section=item&dataset=<dataset id>
+```
+
+When the dataset holds one item, the link opens it. When it holds several, the link opens
+the stage of the first one, with the dataset's name in the search (or that first item
+itself, when the dataset isn't one the map lists). When it holds nothing the app can open,
+the page says so and offers the way back to the map. Whoever follows the link needs access
+to the project.
+
+To open one item of several, open it yourself and copy the page's address. For a dataset
+you host yourself, outside any project, see [Link to your own dataset](link-a-dataset.md).
