@@ -29,11 +29,14 @@ const ANSWERS: Record<string, unknown> = {
   },
 };
 
-function fakeGallery() {
+const launchedWith = (params: Record<string, string>) =>
+  ({ ...CONTEXT, launch: { link: 'https://gallery.example.org/', params } }) as Context;
+
+function fakeGallery(context: Context = CONTEXT) {
   const requests: { method: string; path: string }[] = [];
   const gallery: GalleryHost = {
     call: async <T>(method: string, params: Record<string, unknown> = {}): Promise<T> => {
-      if (method === 'context') return CONTEXT as T;
+      if (method === 'context') return context as T;
       if (method !== 'api.request') throw new Error(`unexpected ${method}`);
       const { method: verb, path } = params as { method: string; path: string };
       requests.push({ method: verb, path });
@@ -42,7 +45,7 @@ function fakeGallery() {
       if (!(path in ANSWERS)) return { status: 404, body: { message: 'Not found' } } as T;
       return { status: 200, body: ANSWERS[path] } as T;
     },
-    context: async () => CONTEXT,
+    context: async () => context,
     createDataset: vi.fn(),
     openWorkspace: vi.fn(),
   };
@@ -52,8 +55,8 @@ function fakeGallery() {
 describe('gallerySession', () => {
   it('is built from the gallery\'s context and Cirro\'s tenant info, with no sign-in of its own', async () => {
     const { gallery, requests } = fakeGallery();
-    const { session, launchProject } = await gallerySession(gallery);
-    expect(launchProject).toBe(PROJECT);
+    const { session, launch } = await gallerySession(gallery);
+    expect(launch).toEqual({ project: PROJECT });
     expect(session).toMatchObject({
       tenant: { id: 'tenant-dev', name: 'Cirro Dev', url: 'https://dev.cirro.bio' },
       username: 'jdoe',
@@ -67,6 +70,17 @@ describe('gallerySession', () => {
     // Roles come from users.*, which the gallery refuses: none are asked for.
     expect(await session.projectAccess()).toEqual(new Map());
     expect(requests).toEqual([{ method: 'GET', path: '/info' }]);
+  });
+
+  it('opens what the launch link names, in another project too', async () => {
+    const params = { project: 'project-2', dataset: DATASET, section: 'item', 'spatial-data-studio.item': 'a.zarr' };
+    const { gallery } = fakeGallery(launchedWith(params));
+    expect((await gallerySession(gallery)).launch).toEqual(params);
+  });
+
+  it('leaves out what a launch link has no say in', async () => {
+    const { gallery } = fakeGallery(launchedWith({ dataset: DATASET, tenant: 'other', open: 'https://example.org/a.zarr', code: 'x' }));
+    expect((await gallerySession(gallery)).launch).toEqual({ project: PROJECT, dataset: DATASET });
   });
 
   it('reads a dataset\'s files from the sandbox address, without a credential or a signing request', async () => {

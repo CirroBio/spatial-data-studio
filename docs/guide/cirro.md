@@ -29,10 +29,11 @@ to the public projects. Each browser tab logs in on its own, so a new tab asks a
 
 The web app can also be saved in a project as an app of the Cirro App Gallery, which
 runs it inside the gallery's page. There you are already logged in through the gallery,
-and the app opens on the project you opened it from. The gallery asks you first, in its
-own words, before the app saves into a project (once per project) and before it creates,
-starts, deletes or opens an Analysis Workspace, and the first time a link opens another
-site, Cirro's own pages included. Opening a project doesn't ask anything: the app records what
+and the app opens on the project you opened it from, or on the dataset named in the
+[link you followed](find-a-dataset.md#link-to-a-dataset-in-a-project). The gallery asks
+you first, in its own words, before the app saves into a project (once per project) and
+before it creates, starts, deletes or opens an Analysis Workspace, and the first time a
+link opens another site, Cirro's own pages included. Opening a project doesn't ask anything: the app records what
 it found there only once you have saved a version into it. There is no **Log out**: you
 log out of the gallery.
 
