@@ -152,7 +152,7 @@ async function startTenant(tenant: Tenant) {
 }
 
 // Inside the Cirro App Gallery, which holds the sign-in and answers every request: the app
-// opens straight on the project it was launched in.
+// opens straight on what its launch link names, or on the project it was launched in.
 async function startInGallery() {
   const [{ getGallery, openLinksInGallery }, { gallerySession }] = await Promise.all([
     import('./cirro/cirro-gallery.js'), import('./cirro/gallerySession'),
@@ -160,8 +160,8 @@ async function startInGallery() {
   const gallery = getGallery();
   // The sandbox opens no tabs: a link to another site goes through the gallery, which asks.
   openLinksInGallery(gallery);
-  const { session, launchProject } = await gallerySession(gallery);
-  if (!new URLSearchParams(window.location.search).has('project')) navigate({ tenant: session.tenant.id, project: launchProject }, { replace: true });
+  const { session, launch } = await gallerySession(gallery);
+  if (!new URLSearchParams(window.location.search).has('project')) navigate({ ...launch, tenant: session.tenant.id }, { replace: true });
   render(<App session={session} />);
 }
 

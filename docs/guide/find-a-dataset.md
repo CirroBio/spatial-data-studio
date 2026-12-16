@@ -208,5 +208,15 @@ itself, when the dataset isn't one the map lists). When it holds nothing the app
 the page says so and offers the way back to the map. Whoever follows the link needs access
 to the project.
 
+A link can also open the app [in the Cirro App Gallery](cirro.md#in-the-cirro-app-gallery),
+when a project has it saved there. Start from the app's own link in the gallery, and name
+the dataset and its project after it:
+
+```
+https://gallery.apps.cirro.bio/#/launch/sinclair/<app's project id>/<app's dataset id>?project=<project id>&section=item&dataset=<dataset id>
+```
+
+The gallery asks before the app reads a project other than the one it is saved in.
+
 To open one item of several, open it yourself and copy the page's address. For a dataset
 you host yourself, outside any project, see [Link to your own dataset](link-a-dataset.md).

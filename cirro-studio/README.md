@@ -268,7 +268,10 @@ gallery code in it, and the gallery build has no sign-in, tenant list or analyti
 What changes inside the gallery:
 - **Starting.** `main.tsx` skips the frame guard and sign-in, and builds the session from
   the gallery's context and data source (`src/cirro/gallerySession.ts`), opening on the
-  project the app was launched in, with the tenant's web address from the context.
+  project the app was launched in, with the tenant's web address from the context. The
+  launch link can name the app's own parameters (`route.ts`; any others are left out), so
+  another gallery app can open a dataset, in any project:
+  `#/launch/<tenant>/<project>/<app>?project=…&dataset=…&section=item`.
   `openLinksInGallery()` sends links to other sites (Cirro's pages among them) through
   the gallery's `openUrl`, since the sandbox opens no tabs. Opened outside the gallery,
   the build says so and links to the app's own site.
