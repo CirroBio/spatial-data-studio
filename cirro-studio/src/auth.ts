@@ -1,5 +1,5 @@
 import { UserManager, type OidcMetadata, type User } from 'oidc-client-ts';
-import { REDIRECT_URI, SIGN_IN_TENANT_KEY } from './signInState';
+import { REDIRECT_URI, SIGN_IN_FROM_KEY, SIGN_IN_TENANT_KEY } from './signInState';
 
 // Sign-in goes through the tenant's Cirro authorize page, which shows the user this
 // app's name and requested permissions and lets them pick their sign-in provider. The
@@ -63,6 +63,7 @@ interface ReturnState { returnTo: string }
 
 export async function startSignIn(signIn: UserManager, tenantId: string) {
   window.sessionStorage.setItem(SIGN_IN_TENANT_KEY, tenantId);
+  window.sessionStorage.setItem(SIGN_IN_FROM_KEY, window.location.search);
   await signIn.signinRedirect({ state: { returnTo: window.location.search } satisfies ReturnState });
 }
 

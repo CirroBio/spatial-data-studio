@@ -4,7 +4,7 @@ import type { SystemInfoResponse } from '@cirrobio/api-client';
 import { reportPageView } from '@cirrobio/studio-ui';
 import '@fontsource-variable/geist';
 import '@fontsource-variable/geist-mono';
-import { REDIRECT_URI, forgetStoredUsers, isSignInReturn, signInError } from './signInState';
+import { REDIRECT_URI, askedToOpen, forgetStoredUsers, isSignInReturn, signInError } from './signInState';
 import { PUBLIC_TENANT, chooseTenant, forgetTenant, homeUrl, loadTenants, showSignIn, startOf, takeSignInNow, type Tenant } from './tenants';
 import { FatalError, SignInPage, SignInStart } from './start/Start';
 import { App, OpenedStore } from './app/App';
@@ -53,7 +53,7 @@ async function startTenant(tenant: Tenant) {
   // A tenant that fails can be retried, or left for another.
   const tenantActions = (
     <div className="button-row">
-      <button type="button" className="button button-primary" onClick={() => chooseTenant(tenant)}>Try again</button>
+      <button type="button" className="button button-primary" onClick={() => chooseTenant(tenant, askedToOpen())}>Try again</button>
       <button type="button" className="button" onClick={() => { leaveTenant(); showSignIn(); }}>Log in to another Cirro</button>
     </div>
   );

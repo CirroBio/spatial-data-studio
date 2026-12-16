@@ -146,24 +146,22 @@ export const signInUrl = () => `${baseUrl()}?${SIGN_IN_PARAM}`;
 /** The app's address with nothing chosen: the tenant still logged in to, else the public projects. */
 export const homeUrl = () => baseUrl().toString();
 
-function openWith(params: Record<string, string>) {
-  const url = baseUrl();
-  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  window.location.assign(url.toString());
-}
-
 /** Logging in starts with the choice of tenant: a deployment can serve several. */
 export const showSignIn = () => window.location.assign(signInUrl());
 /** The log-in box in a tab of its own, from a page that may sit in another site's frame. */
 export const showSignInTab = () => void window.open(signInUrl(), '_blank', 'noopener');
 export const showHome = () => window.location.assign(homeUrl());
 
-export function chooseTenant(t: Tenant) {
+/** Logs in to a tenant, then opens what `search` asks for. */
+export function chooseTenant(t: Tenant, search = '') {
   localStorage.setItem(TENANT_KEY, t.id);
   localStorage.setItem(LAST_TENANT_KEY, t.id);
   window.sessionStorage.setItem(SIGN_IN_NOW_KEY, '1');
   // Sign-in and the API client are made once per page, for one tenant.
-  openWith({ tenant: t.id });
+  const url = baseUrl();
+  url.search = search;
+  url.searchParams.set('tenant', t.id);
+  window.location.assign(url.toString());
 }
 
 export function forgetTenant() {
