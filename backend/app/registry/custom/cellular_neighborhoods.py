@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import pandas as pd
 
-from ..base import CallResult, Function, ParamSpec, missing_obs_column, run_compute, run_plot
+from ..base import (CallResult, Function, ParamSpec, missing_obs_column, resolve_coords_or_result,
+                    run_compute, run_plot)
 from ._docs import custom_doc
 
 _COMPUTE_DOC = """Cellular Neighborhoods
@@ -132,17 +133,18 @@ class CellularNeighborhoods(Function):
         error = missing_obs_column(adata, cell_type_key)
         if not error and library_key:
             error = missing_obs_column(adata, library_key)
-        if not error and "spatial" not in adata.obsm:
-            error = "obsm['spatial'] does not exist"
         if error:
             return CallResult(status="failed", error=error)
+        coords, err = resolve_coords_or_result(session, adata, {})
+        if err:
+            return err
 
         def mutate(ad):
             from ._vendor.cn_compute import cellular_neighborhoods_adata
 
             cellular_neighborhoods_adata(
                 ad, cell_type_key,
-                spatial_key="spatial", library_key=library_key,
+                spatial_key=coords, library_key=library_key,
                 n_neighs=n_neighs, resolution=resolution,
                 cluster_n_neighbors=n_neighbors, n_iterations=n_iterations,
                 random_state=random_state, key_added=key_added,
@@ -182,6 +184,9 @@ class CellularNeighborhoodsPlot(Function):
         if key_added not in adata.obs.columns or key_added not in adata.uns:
             return CallResult(status="failed",
                               error=f"run 'Cellular Neighborhoods' with key_added='{key_added}' first")
+        coords, err = resolve_coords_or_result(session, adata, {})
+        if err:
+            return err
 
         def fn(ad):
             from ._vendor.cn_plot import plot_summary
@@ -194,6 +199,6 @@ class CellularNeighborhoodsPlot(Function):
                 mean_composition=_deserialize_table(data["mean_composition"]),
                 celltype_order=data["celltype_order"],
             )
-            return plot_summary(result, coords=ad.obsm["spatial"], figsize=(15, 5))
+            return plot_summary(result, coords=ad.obsm[coords], figsize=(15, 5))
 
         return run_plot(session, fn)

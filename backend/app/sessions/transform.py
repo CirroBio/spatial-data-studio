@@ -266,6 +266,18 @@ def world_key(sdata, table) -> str:
     return world_space(sdata, table)[0]
 
 
+def coordinates_key(sdata, table, requested: str = "spatial") -> str:
+    """The `obsm` key a spatial computation reads when it asks for `requested`.
+
+    A request for `'spatial'` means "the cells' positions", and on a multi-region table
+    that key is region-*local*: every CosMx FOV sits on one origin, so a kNN window or
+    radius graph built over it pairs cells from different FOVs as neighbors. Such a
+    request gets the `world_key` the canvas draws instead, so a computation sees the
+    cells where the viewer shows them and its windows cross FOV edges as the tissue
+    does. Any other key, and every single-region table, comes back as asked."""
+    return world_key(sdata, table) if requested == "spatial" else requested
+
+
 def world_xy(sdata, table) -> np.ndarray:
     """The table's cells in world space, exactly as the canvas draws them: the
     `world_key` coordinates after the points->world affine. The one place that

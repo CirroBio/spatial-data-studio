@@ -742,7 +742,12 @@ stitched slide coordinates in `obsm['global']` — plus the coordinate system th
 share. Everything that needs a cell's position goes through `world_key`/`world_xy`, so the
 canvas default, the coords endpoint (`/data/{field}` applies the points→global affine to
 `obsm:<world_key>`, not to a hardcoded `obsm:spatial`), the image reconciliation, lasso
-membership and the figure renderer cannot disagree. A row whose `region_key` value names
+membership and the figure renderer cannot disagree. Compute steps follow the same
+rule through `coordinates_key`: a custom function's `coords` param, the cellular
+neighborhoods windows, and a reflected function's `obsm`-bound param (squidpy's
+`spatial_key`) asked for, or defaulting to, `'spatial'` read `world_key` instead, so a
+kNN window or spatial graph on a CosMx section does not pair cells from different FOVs
+stacked on one origin. A row whose `region_key` value names
 no declared region raises rather than silently going unplaced: nothing can position it,
 and leaving it undefined made the key match miss and fell the whole section back onto one
 FOV's origin. Two consequences: `get_affine6` is identity for such a table (taking `region[0]`

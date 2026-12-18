@@ -7,7 +7,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from ..base import CallResult, Function, ParamSpec, missing_obs_column, missing_uns_key, run_compute, \
-    run_plot, resolve_obsm_or_result
+    run_plot, resolve_coords_or_result
 from ._docs import custom_doc
 
 _KEY_ADDED_PARAM = ParamSpec(
@@ -87,7 +87,7 @@ key_added
             (missing_obs_column(adata, library_key) if library_key else None)
         if error:
             return CallResult(status="failed", error=error)
-        coords, err = resolve_obsm_or_result(adata, params)
+        coords, err = resolve_coords_or_result(session, adata, params)
         if err:
             return err
 
