@@ -2427,6 +2427,49 @@ def run_log_id_containment_check():
     print("[ok] log ids that leave logs/ are left out on write and read as no log")
 
 
+def run_cn_tie_groups_check():
+    """Cellular neighborhoods on a Visium-like grid are not split into tie groups. Grid
+    spots in a uniform patch share an identical window composition, and a set of more
+    than 15 identical vectors picks only each other in the 15-NN composition graph: a
+    disconnected component Leiden cannot merge at any resolution. On five PDAC Visium
+    samples that gave neighborhoods of exactly 16-17 spots and a count that stopped
+    falling with resolution (22 at 0.001). The fixture is a hex grid of single-type
+    domains with 5% of spots relabelled, which reproduces that graph."""
+    import numpy as np
+    from scipy.sparse.csgraph import connected_components
+    from sklearn.neighbors import kneighbors_graph
+    from app.registry.custom._vendor import cn_compute
+
+    rng = np.random.default_rng(0)
+    side, n_domains, n_types = 70, 12, 10
+    row, col = np.meshgrid(np.arange(side), np.arange(side), indexing="ij")
+    coords = np.column_stack([(col + 0.5 * (row % 2)).ravel(), (row * np.sqrt(3) / 2).ravel()])
+    seeds = rng.uniform(0, side, size=(n_domains, 2))
+    domain = np.argmin(((coords[:, None, :] - seeds[None]) ** 2).sum(-1), axis=1)
+    types = rng.integers(0, n_types, n_domains)[domain]
+    relabel = rng.random(types.size) < 0.05
+    types[relabel] = rng.integers(0, n_types, relabel.sum())
+
+    comp, _ = cn_compute.neighborhood_composition(
+        cn_compute.build_spatial_neighbors(coords, n_neighs=20), types)
+    _, tie_group = np.unique(comp, axis=0, return_inverse=True)
+    cell_graph = kneighbors_graph(comp, n_neighbors=15, mode="connectivity", include_self=False)
+    n_components, _ = connected_components(cell_graph, directed=False)
+    assert n_components > 1, "fixture no longer has isolated tie groups to test against"
+
+    n_cn = {}
+    for resolution in (0.001, 0.1, 1.0):
+        labels = cn_compute.cluster_neighborhoods(comp, resolution=resolution)
+        n_cn[resolution] = int(labels.max()) + 1
+        lone = [c for c in range(n_cn[resolution]) if np.unique(tie_group[labels == c]).size == 1]
+        assert not lone, f"resolution {resolution}: CNs {lone} are each one tie group of identical spots"
+    assert n_cn[0.001] < n_components, \
+        f"{n_cn[0.001]} CNs at resolution 0.001: still floored by the {n_components} tie-group components"
+    assert n_cn[0.001] < n_cn[0.1] < n_cn[1.0], f"CN count does not follow resolution: {n_cn}"
+    print(f"[ok] CNs on a tied Visium-like grid follow resolution ({n_cn}) with no lone tie group "
+          f"(cell-level 15-NN graph has {n_components} components)")
+
+
 def run_cirro_auth_flow(client):
     """Cirro's per-browser credential scoping and upload bundle (DESIGN §15), without
     talking to Cirro: the device-code flow itself needs a real domain and a human, so
@@ -4097,6 +4140,7 @@ def main():
         run_viridis_lut_parity()
         run_color_limits_parity()
         run_log_id_containment_check()
+        run_cn_tie_groups_check()
         run_inspector_flow(client)
         run_session_lock_flow(client)
         run_cirro_auth_flow(client)
