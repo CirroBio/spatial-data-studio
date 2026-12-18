@@ -673,6 +673,10 @@ class Session:
                         new_object = SpatialData(tables={"table": new_object})
                     # Adopt a returned object (read bootstrap / Edge B) under the write lock
                     # so readers never see a new sdata with a stale table key.
+                    # A reshape that emptied a region (filter_cells dropping a whole
+                    # CosMx FOV) would otherwise leave a table its next save rejects.
+                    from . import transform
+                    transform.prune_table_regions(new_object)
                     replaced = self.sdata is not None and self.sdata is not new_object
                     if replaced:
                         from .. import imaging

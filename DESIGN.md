@@ -406,7 +406,11 @@ callable, and handles the effect by class:
   the facet-merge writeback can only carry same-length columns back, so a shortened
   column would index-align and silently NaN-fill the dropped rows (corrupting integer
   keys like a table's `instance_key`). Both are uniform fallbacks, not per-function
-  branches. Adoption and facet merge are alternatives, so a call that *both* mutated
+  branches. An adopted object's tables stop annotating any region element none of their
+  rows belong to any more (`transform.prune_table_regions`): a filter can empty a whole
+  region — a CosMx FOV of zero-count cells — and spatialdata refuses to write a table
+  whose declared regions differ from its `region_key` values. The region's
+  labels/images stay. Adoption and facet merge are alternatives, so a call that *both* mutated
   the object in place and returned a data object fails with an error naming it, rather
   than silently applying one half and dropping the other.
 - **plot / extract** → capture the matplotlib figure (returned Axes' figure, else

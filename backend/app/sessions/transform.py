@@ -33,6 +33,31 @@ def region_names(table) -> list[str]:
     return [str(n) for n in names]
 
 
+def prune_table_regions(sdata) -> None:
+    """Stop each table annotating the region elements none of its rows belong to any
+    more, and drop those regions' unused categories from its `region_key` column.
+
+    A cell filter (`sc.pp.filter_cells`) can remove every row of one region — a CosMx
+    FOV whose cells all have zero counts — and spatialdata refuses to write a table
+    whose declared regions differ from the values in its `region_key` column. Only the
+    table's annotation changes: the emptied region's labels/images stay in `sdata`."""
+    import pandas as pd
+
+    for name, table in sdata.tables.items():
+        region_key = (table.uns.get("spatialdata_attrs") or {}).get("region_key")
+        if region_key not in table.obs:
+            continue
+        declared = region_names(table)
+        present = set(table.obs[region_key].astype(str))
+        kept = [r for r in declared if r in present]
+        if len(kept) == len(declared):
+            continue
+        column = table.obs[region_key]
+        if isinstance(column.dtype, pd.CategoricalDtype):
+            table.obs[region_key] = column.cat.remove_unused_categories()
+        sdata.set_table_annotates_spatialelement(name, region=kept[0] if len(kept) == 1 else kept)
+
+
 def region_name(table) -> str | None:
     """The table's single region element, or None when it names none — or several.
 

@@ -3316,13 +3316,14 @@ def _write_visium_outs(path, dataset_id, origin, spacing, grid, fullres):
         Image.fromarray(pixels).save(os.path.join(path, "spatial", name))
 
 
-def _write_cosmx_outs(path, dataset_id, fov_origins, fov_px, per_fov):
+def _write_cosmx_outs(path, dataset_id, fov_origins, fov_px, per_fov, empty_fovs=()):
     """A minimal CosMx export: one composite image + one label image per FOV, and a
     metadata file carrying each cell twice — `CenterX/Y_local_px` inside its own FOV and
     `CenterX/Y_global_px` on the stitched slide. Read back with the real
     `spatialdata_io.cosmx` reader it yields the multi-*region* store no test-data fixture
     has: one labels element per FOV, each with its own transform, and a table whose
-    `obsm['spatial']` is FOV-local."""
+    `obsm['spatial']` is FOV-local. Every cell of an FOV in `empty_fovs` has zero
+    counts, like a failed FOV in a real export."""
     import numpy as np
     import pandas as pd
     from PIL import Image
@@ -3342,7 +3343,8 @@ def _write_cosmx_outs(path, dataset_id, fov_origins, fov_px, per_fov):
                          "CenterX_global_px": float(lx[i] + ox),
                          "CenterY_global_px": float(ly[i] + oy)})
             counts.append({"fov": fov, "cell_ID": i + 1,
-                           **{g: (i + fov + j) % 7 for j, g in enumerate(genes)}})
+                           **{g: 0 if fov in empty_fovs else (i + fov + j) % 7
+                              for j, g in enumerate(genes)}})
     pd.DataFrame(meta).to_csv(os.path.join(path, f"{dataset_id}_metadata_file.csv"), index=False)
     pd.DataFrame(counts).to_csv(os.path.join(path, f"{dataset_id}_exprMat_file.csv"), index=False)
     pd.DataFrame([{"fov": f, "x_global_px": ox, "y_global_px": oy}
@@ -3524,6 +3526,61 @@ def run_cosmx_multiregion_flow(client):
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
+
+
+def run_cosmx_empty_fov_save_flow(client):
+    """A cell filter that empties one region still leaves a session that saves.
+
+    CosMx annotates one labels element per FOV, and an FOV whose cells all have zero
+    counts (a failed FOV in the export) loses every row to `sc.pp.filter_cells`. The
+    table then still declared that FOV's region while no row named it, and spatialdata's
+    TableModel validation refused the write ("Regions in the AnnData object and
+    `fov_labels` do not match"), so the run lost every result. Adopting the filtered
+    object must drop the emptied region from the table's annotation (and its unused
+    category) while keeping the FOV's labels element, and the save must reopen."""
+    import spatialdata_io
+
+    from app.deps import MANAGER
+    from app.sessions import transform
+
+    dataset_id, fov_px, per_fov, empty = "sdscosmxempty", 256, 9, 3
+    fov_origins = {1: (0, 0), 2: (2000, 0), 3: (0, 2000), 4: (2000, 2000)}
+    staging = tempfile.mkdtemp(dir=str(config.DATA_DIR))  # sessions only read under DATA_DIR
+    try:
+        outs = os.path.join(staging, "outs")
+        _write_cosmx_outs(outs, dataset_id, fov_origins, fov_px, per_fov, empty_fovs=(empty,))
+        store = os.path.join(staging, f"{dataset_id}.zarr")
+        spatialdata_io.cosmx(outs, dataset_id=dataset_id, transcripts=False).write(store)
+
+        sid = new_session(client, store)
+        job = client.post(f"/api/sessions/{sid}/jobs", json={
+            "namespace": "sc.pp", "function": "filter_cells", "params": {"min_counts": 1}}).json()
+        assert wait_job(client, sid, job["job_id"])["status"] == "completed", \
+            "filter_cells did not complete"
+        sess = MANAGER.get(sid)
+        table = sess.active_table()
+        gone = f"{empty}_labels"
+        kept = {f"{f}_labels" for f in fov_origins if f != empty}
+        assert table.n_obs == per_fov * len(kept), f"expected only FOV {empty} dropped, got {table.n_obs} rows"
+        assert set(transform.region_names(table)) == kept, \
+            f"emptied region still annotated: {transform.region_names(table)}"
+        assert gone not in table.obs["fov_labels"].cat.categories, "unused region category kept"
+        assert gone in sess.sdata.labels, "the emptied FOV's labels element was dropped"
+
+        out = os.path.join(staging, "empty_fov.zarr.zip")
+        sv = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()
+        js = wait_job(client, sid, sv["job_id"])
+        assert js["status"] == "completed", f"save with an emptied FOV failed: {js.get('error')}"
+        reopened = new_session(client, out)
+        back = MANAGER.get(reopened)
+        assert set(transform.region_names(back.active_table())) == kept
+        assert back.active_table().n_obs == table.n_obs and gone in back.sdata.labels
+        print(f"[ok] filter_cells emptied CosMx FOV {empty}; the table stopped annotating it, "
+              f"its labels stayed, and the checkpoint saved and reopened")
+        for s in (sid, reopened):
+            assert client.delete(f"/api/sessions/{s}").status_code == 200
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 def _write_steinbock_outs(path, samples, markers, side, cells_per_side):
     """A minimal steinbock output folder: `cells.h5ad`, one OME-TIFF per sample under
@@ -4235,6 +4292,7 @@ def main():
         run_version_flow(client)
         run_subset_coordinate_space_flow(client)
         run_cosmx_multiregion_flow(client)
+        run_cosmx_empty_fov_save_flow(client)
         run_steinbock_channel_names_flow(client)
         if have_fixture(XENIUM, "subset coordinate-space flow"):
             run_xenium_subset_space_flow(client)
