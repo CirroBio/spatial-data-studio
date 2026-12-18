@@ -8,7 +8,7 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../store/sessionStore';
 import {
-  formatError, isEmbeddingDisplay, isSpatialDisplay, openCheckpoint, storeName,
+  formatError, isEmbeddingDisplay, isSpatialDisplay, isolatedCategoriesOf, openCheckpoint, storeName,
   type CheckpointUrlRefresher, type DataSource, type FolderAccess,
 } from '@cirrobio/spatial-viewer';
 import type { AppState, SessionState } from '../types';
@@ -83,12 +83,12 @@ export function useCheckpointSession(
         const store = useAppStore.getState();
         store.upsertSession(summary);
         // Same order as the live path (`refreshSessionState`): activate first —
-        // `setActiveSessionId` clears the isolated category — then apply the state
-        // and restore the isolate the display was saved with.
+        // `setActiveSessionId` clears the isolated categories — then apply the state
+        // and restore those the display was saved with.
         store.setActiveSessionId(summary.id);
         store.setSessionState(state);
         const spatial = state.app_state.displays.find(isSpatialDisplay);
-        store.setIsolatedCategory(spatial?.encoding.isolated_category ?? null);
+        store.setIsolatedCategories(spatial ? isolatedCategoriesOf(spatial.encoding) : []);
         setSource(opened);
         setLoading(false);
         // After activation, which clears the previous session's shapes. Read-only like

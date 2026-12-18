@@ -58,6 +58,7 @@ export {
   defaultChannelColor, hexToRgb, rgbToHex,
 } from './canvas/colorUtils';
 export { colorByLabel, parseColorBy, type ColorBy, type ColorBySlot } from './canvas/colorBy';
+export { isolateOnClick, isolatedCategoriesOf, withIsolatedCategories } from './canvas/isolate';
 export { ZOOM_LIMITS, ZOOM_STEP } from './canvas/viewFit';
 export {
   MAX_VISIBLE_CHANNELS, useImageChannels, type Channel, type ChannelPatch,

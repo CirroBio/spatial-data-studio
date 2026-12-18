@@ -104,11 +104,11 @@ describe('buildOverlay', () => {
   });
 
   it('emits nothing for a field the current encoding dropped', () => {
-    // `isolated_category` has no entry in SPATIAL_ENCODING_DEFAULTS, so dropping it
+    // `isolated_categories` has no entry in SPATIAL_ENCODING_DEFAULTS, so dropping it
     // leaves the normalized value `undefined` — and `stableJson` omits undefined, so
     // emitting the key would build a `view` parameter that encodes to `{"sp":{"enc":{}}}`
     // and applies nothing. The delta has no tombstone for a removal.
-    setViewBaseline({ spatial: spatial({ isolated_category: 'Tumor' }), embedding: embedding() });
+    setViewBaseline({ spatial: spatial({ isolated_categories: ['Tumor'] }), embedding: embedding() });
     expect(buildOverlay(current())).toBeNull();
     // Alongside a real change the dropped key must be absent, not present-and-undefined:
     // toStrictEqual, because toEqual would accept the undefined key that is the bug.

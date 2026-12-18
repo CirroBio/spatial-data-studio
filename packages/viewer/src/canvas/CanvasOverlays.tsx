@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { VIRIDIS_CSS_GRADIENT } from './colorUtils';
+import { isolateOnClick } from './isolate';
 import {
   CELL_LEGEND, CELL_READOUT, CHANNEL_LEGEND, DRAW_HINT, LEGEND_ROW, LOADING_CUE, SWATCH, TILE_STATUS,
   TRUNCATE, overlayFrame, themeColor,
@@ -112,16 +113,17 @@ export function CellColorLegend({
   legend,
   title,
   scale = 1,
-  isolated = null,
+  isolated = [],
   onIsolate,
 }: {
   visible: boolean;
   legend: ColorLegend | null;
   title: string;
   scale?: number;
-  isolated?: string | null;
-  // Given, each category is a button that shows its cells on their own (CanvasHost.onIsolateCategory).
-  onIsolate?: (category: string | null) => void;
+  isolated?: readonly string[];
+  // Given, each category is a button that shows its cells on their own, or with Shift,
+  // Ctrl or Cmd held adds them to those shown (CanvasHost.onIsolateCategories).
+  onIsolate?: (categories: string[]) => void;
 }) {
   // Folded to its title, a long legend gives the tissue under it back.
   const [folded, setFolded] = useState(false);
@@ -168,8 +170,8 @@ export function CellColorLegend({
 
 function CategoryRows({ items, isolated, onIsolate }: {
   items: { label: string; color: number[] }[];
-  isolated: string | null;
-  onIsolate?: (category: string | null) => void;
+  isolated: readonly string[];
+  onIsolate?: (categories: string[]) => void;
 }) {
   const columns = Math.min(LEGEND_COLUMNS, Math.ceil(items.length / LEGEND_ROWS));
   const rows = Math.ceil(items.length / columns);
@@ -188,12 +190,17 @@ function CategoryRows({ items, isolated, onIsolate }: {
             </>
           );
           if (!onIsolate) return <div key={it.label} style={LEGEND_ROW} title={it.label}>{row}</div>;
-          const on = isolated === it.label;
+          const on = isolated.includes(it.label);
+          const title = on && isolated.length === 1
+            ? `${it.label}: click to show every group again`
+            : `Show only ${it.label}; Shift-click to ${on ? 'hide it' : 'add it to those shown'}`;
           return (
-            <button key={it.label} type="button" aria-pressed={on} onClick={() => onIsolate(on ? null : it.label)}
-              title={on ? `${it.label}: show every group again` : `Show only ${it.label}`}
+            <button key={it.label} type="button" aria-pressed={on}
+              onClick={(e) => onIsolate(isolateOnClick(isolated, it.label, e.shiftKey || e.metaKey || e.ctrlKey))}
+              title={title}
               style={{
                 font: 'inherit', ...LEGEND_ROW, padding: '0 2px', margin: '0 -2px', border: 0, borderRadius: 2, cursor: 'pointer',
+                userSelect: 'none',
                 textAlign: 'left', background: on ? themeColor('accent', 0.15) : 'none', fontWeight: on ? 600 : undefined,
               }}>
               {row}

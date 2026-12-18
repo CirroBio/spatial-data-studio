@@ -127,7 +127,11 @@
         "show_image": { "type": "boolean" },
         "show_channel_legend": { "type": "boolean" },
         "show_minimap": { "type": "boolean" },
-        "isolated_category": { "type": ["string", "null"] },
+        "isolated_categories": { "type": "array", "items": { "type": "string" } },
+        "isolated_category": {
+          "type": ["string", "null"],
+          "description": "The one isolated group of a store saved before 1.14; read as isolated_categories [it]."
+        },
         "category_colors": { "$ref": "#/$defs/category_colors" },
         "color_limits": { "$ref": "#/$defs/color_limits" },
         "render_mode": { "enum": ["points", "points+shapes", "shapes"] },

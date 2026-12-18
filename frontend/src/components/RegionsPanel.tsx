@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { useAppStore } from '../store/sessionStore';
 import { annotateSession, createShapeAnnotation } from '../api';
-import { defaultFill, defaultStroke, reportError, useDataSource, type ShapeAnnotation } from '@cirrobio/spatial-viewer';
+import {
+  defaultFill, defaultStroke, isolateOnClick, reportError, useDataSource, type ShapeAnnotation,
+} from '@cirrobio/spatial-viewer';
 import { resolveRegionSetColumn } from '../lib/regions';
 import { useDrawSelection } from '../hooks/useDrawSelection';
 import { ColorSwatchPicker, ObsFieldSelect } from '@cirrobio/studio-ui';
@@ -50,8 +52,8 @@ export default function RegionsPanel() {
     sessionState,
     activeRegionSetId,
     setActiveRegionSetId,
-    isolatedCategory,
-    setIsolatedCategory,
+    isolatedCategories,
+    setIsolatedCategories,
     regionNewSetName,
     regionCategoryName,
     regionColor,
@@ -218,7 +220,8 @@ export default function RegionsPanel() {
       </div>
 
       {/* Region sets with category legend. Clicking a set highlights it (and its
-          categories drive the isolate-one-category filter). */}
+          categories drive the isolation filter: a click shows one on its own, Shift-,
+          Ctrl- or Cmd-click adds it to those shown). */}
       {regions.length > 0 && (
         <div className="border-b border-border/50">
           <div className="px-3 py-1.5">
@@ -239,9 +242,12 @@ export default function RegionsPanel() {
                   {rset.categories.map((cat) => (
                     <li key={cat.label}>
                       <button
-                        onClick={() => setIsolatedCategory(isolatedCategory === cat.label ? null : cat.label)}
-                        className={`w-full text-left px-4 py-1 flex items-center gap-2 hover:bg-accent-lo/20 transition-colors ${
-                          isolatedCategory === cat.label ? 'bg-accent-lo/30' : ''
+                        onClick={(e) => setIsolatedCategories(
+                          isolateOnClick(isolatedCategories, cat.label, e.shiftKey || e.metaKey || e.ctrlKey))}
+                        aria-pressed={isolatedCategories.includes(cat.label)}
+                        title={`Show only ${cat.label}; Shift-click to show it with the others shown`}
+                        className={`w-full text-left px-4 py-1 flex items-center gap-2 select-none hover:bg-accent-lo/20 transition-colors ${
+                          isolatedCategories.includes(cat.label) ? 'bg-accent-lo/30' : ''
                         }`}
                       >
                         <span
@@ -269,10 +275,10 @@ export default function RegionsPanel() {
         </div>
       )}
 
-      {isolatedCategory && (
+      {isolatedCategories.length > 0 && (
         <div className="px-3 py-2">
           <button
-            onClick={() => setIsolatedCategory(null)}
+            onClick={() => setIsolatedCategories([])}
             className="w-full py-1 text-[10px] bg-bg border border-border rounded text-muted hover:text-text transition-colors"
           >
             Clear isolation filter

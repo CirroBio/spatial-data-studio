@@ -85,10 +85,11 @@ export interface CanvasHost {
    *  the passed display is already the freshest one. */
   readonly currentSpec?: (display: DisplaySpec) => DisplaySpec;
 
-  readonly isolatedCategory: string | null;
-  /** Picks the category to show on its own (null: all of them), from the color-by legend.
+  /** The color-by groups shown on their own, the rest dimmed; empty shows every group. */
+  readonly isolatedCategories: readonly string[];
+  /** Picks the groups to show on their own (empty: all of them), from the color-by legend.
    *  Omitted → the legend's categories are labels only. */
-  readonly onIsolateCategory?: (category: string | null) => void;
+  readonly onIsolateCategories?: (categories: string[]) => void;
   readonly hiddenCells: ReadonlySet<number> | null;
   /** Names what the color of the cell under the pointer stands for (its group, or its
    *  value), beside the pointer. Omitted → no readout. */

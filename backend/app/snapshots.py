@@ -270,7 +270,7 @@ def viewport_window(target, zoom, width_px, height_px):
 # ---- cell colors, reproduced from the display encoding -----------------------
 def _cell_rgba(session, enc: dict, n: int) -> np.ndarray:
     """Nx4 float RGBA in [0,1] for the cells, reproducing useSpotColors + colorUtils
-    from the color-by field and the encoding (opacity, isolated category)."""
+    from the color-by field and the encoding (opacity, isolated categories)."""
     from .transport import arrow
     opacity = float(encoding_default(enc, "opacity"))
     color_by = enc.get("color_by")
@@ -302,10 +302,14 @@ def _cell_rgba(session, enc: dict, n: int) -> np.ndarray:
         safe = np.clip(codes, 0, len(categories) - 1)
         rgba[:, :3] = palette[safe]
         rgba[missing, :3] = 0.5  # unlabeled cells render neutral grey, matching the live canvas
-        isolated = enc.get("isolated_category")
-        if isolated is not None:
-            dim = np.array([categories[c] != isolated for c in safe])
-            dim |= missing  # an unlabeled cell is never the isolated category
+        # `isolated_category` is the single group of a store saved before 1.14
+        # (isolatedCategoriesOf in the viewer).
+        isolated = enc.get("isolated_categories")
+        if isolated is None and enc.get("isolated_category") is not None:
+            isolated = [enc["isolated_category"]]
+        if isolated:
+            dim = ~np.isin(np.asarray(categories, dtype=object)[safe], isolated)
+            dim |= missing  # an unlabeled cell is never an isolated category
             rgba[dim, 3] = DIM_ALPHA / 255.0
     else:
         # Rounded to float32 first, as the canvas holds every value it colors.

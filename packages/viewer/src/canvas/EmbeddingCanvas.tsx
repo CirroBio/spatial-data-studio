@@ -81,7 +81,7 @@ export default function EmbeddingCanvas({
   followDisplayViewport = false,
 }: Props) {
   const host = useCanvasHost();
-  const { fields, dataVersions, isolatedCategory, hiddenCells, theme } = host;
+  const { fields, dataVersions, isolatedCategories, hiddenCells, theme } = host;
   // The lasso is an optional host feature; absent, this canvas is view-only.
   const regions = host.regions;
   const drawPolygons = regions?.drawPolygons ?? NO_POLYGONS;
@@ -115,7 +115,7 @@ export default function EmbeddingCanvas({
     colorSource,
     positions,
     opacity: display.encoding.opacity,
-    isolatedCategory,
+    isolatedCategories,
     hiddenCells,
     categoryColors: display.encoding.category_colors?.[colorByPath],
     colorLimits: display.encoding.color_limits?.[colorByPath],
@@ -426,7 +426,7 @@ export default function EmbeddingCanvas({
 
       <CellColorLegend visible={legendVisible} legend={colorLegend} title={legendTitle}
         scale={display.encoding.legend_scale ?? EMBEDDING_ENCODING_DEFAULTS.legend_scale}
-        isolated={isolatedCategory} onIsolate={host.onIsolateCategory} />
+        isolated={isolatedCategories} onIsolate={host.onIsolateCategories} />
       </OverlayFrame>
 
       {controls?.({
