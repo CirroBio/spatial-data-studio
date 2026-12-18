@@ -80,7 +80,11 @@ export interface DisplayEncoding {
   show_image?: boolean;      // image-layer visibility; defaults to (image_layer != null)
   show_channel_legend?: boolean;  // image channel legend visibility; defaults on
   show_minimap?: boolean;    // overview inset (minimap) in the canvas' top left; defaults on
-  isolated_category?: string | null;  // isolate one category in the color-by legend (dims the rest)
+  // The color-by groups shown on their own (the rest dimmed); empty or absent shows every
+  // group. Read through `isolatedCategoriesOf`, which also reads `isolated_category`.
+  isolated_categories?: string[];
+  // The one group shown on its own, as stores saved before 1.14 carry it. Never written.
+  isolated_category?: string | null;
   // Per-category color overrides for a categorical color-by, keyed by the color_by
   // path (obs:<col>, X:<gene>, ...) then by category level -> `#rrggbb`. Levels
   // without an entry fall back to the default categorical palette.

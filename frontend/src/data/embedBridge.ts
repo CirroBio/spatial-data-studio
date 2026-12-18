@@ -10,6 +10,7 @@ import {
   boundarySets,
   isEmbeddingDisplay,
   isSpatialDisplay,
+  isolatedCategoriesOf,
   type DisplayEncoding,
   type DisplaySpec,
   type EmbeddingEncoding,
@@ -211,7 +212,7 @@ export function useEmbedBridge(enabled: boolean, checkpoint: CheckpointSession):
     // Full replacement of the active display of the payload's kind, exactly as a
     // user edit lands: optimistic store write (persistence PUTs are already
     // no-oped read-only), main view switched to the display's kind, and the
-    // isolated category re-seeded from the spatial encoding. `lastSent` is primed
+    // isolated categories re-seeded from the spatial encoding. `lastSent` is primed
     // with the resulting payload first so the store subscription below sees the
     // change as an echo and does not re-emit display-changed.
     const applyDisplay = (payload: EmbedDisplayPayload) => {
@@ -228,7 +229,7 @@ export function useEmbedBridge(enabled: boolean, checkpoint: CheckpointSession):
         lastSent.current = JSON.stringify(payloadFromSpec(updated));
         store.updateDisplay(updated);
         store.setMainView('canvas');
-        store.setIsolatedCategory(payload.encoding.isolated_category ?? null);
+        store.setIsolatedCategories(isolatedCategoriesOf(payload.encoding));
       } else {
         const target = displays.find(isEmbeddingDisplay);
         if (!target) return;
@@ -254,7 +255,7 @@ export function useEmbedBridge(enabled: boolean, checkpoint: CheckpointSession):
       store.setSessionState({ ...state, app_state: { ...state.app_state, displays } });
       store.setMainView(isSpatialDisplay(target) ? 'canvas' : 'embedding');
       if (isSpatialDisplay(target)) {
-        store.setIsolatedCategory(target.encoding.isolated_category ?? null);
+        store.setIsolatedCategories(isolatedCategoriesOf(target.encoding));
       }
       return true;
     };

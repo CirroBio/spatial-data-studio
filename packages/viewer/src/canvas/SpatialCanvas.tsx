@@ -135,7 +135,7 @@ export default function SpatialCanvas({
 }: Props) {
   const host = useCanvasHost();
   const source = useDataSource();
-  const { fields, dataVersions, isolatedCategory, hiddenCells, canEdit } = host;
+  const { fields, dataVersions, isolatedCategories, hiddenCells, canEdit } = host;
   const editBlockedReason = host.editBlockedReason ?? null;
 
   const coordsPath = display.encoding.coords;
@@ -511,7 +511,7 @@ export default function SpatialCanvas({
     colorSource,
     positions,
     opacity: display.encoding.opacity,
-    isolatedCategory,
+    isolatedCategories,
     hiddenCells,
     categoryColors,
     colorLimits: display.encoding.color_limits?.[colorByPath],
@@ -849,7 +849,7 @@ export default function SpatialCanvas({
       <ChannelLegend show={showImage} showLegend={showLegend} channels={channels} scale={legendScale} />
 
       <CellColorLegend visible={legendVisible && showPoints} legend={colorLegend} title={legendTitle}
-        scale={legendScale} isolated={isolatedCategory} onIsolate={host.onIsolateCategory} />
+        scale={legendScale} isolated={isolatedCategories} onIsolate={host.onIsolateCategories} />
 
       <DrawHint drawMode={drawMode} canvasMode={canvasMode} annotationTarget={annotationTarget}
         selectionTool={selectionTool} shapePlaced={placedSelectionShape !== null} hint={host.drawHint} />

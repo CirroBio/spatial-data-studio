@@ -2270,14 +2270,14 @@ def run_figure_persistence(client, sid, plot_id):
 
 
 def run_encoding_persistence_flow(client):
-    """Canvas encoding fields (layer toggles, isolated category, camera) survive
+    """Canvas encoding fields (layer toggles, isolated categories, camera) survive
     save + reload (recent 'Persist canvas layer toggles, camera, isolated category')."""
     sid = new_session(client)
     disp = next(d for d in client.get(f"/api/sessions/{sid}").json()["app_state"]["displays"]
                 if d["type"] == "spatial_canvas")
     spec = dict(disp)
     spec["encoding"] = {**disp["encoding"], "show_image": False, "show_points": True,
-                        "isolated_category": "5", "colormap": "magma"}
+                        "isolated_categories": ["5", "2"], "colormap": "magma"}
     spec["viewport"] = {"target": [100, 200], "zoom": 3}
     assert client.put(f"/api/sessions/{sid}/displays/{disp['id']}", json=spec).status_code == 200
 
@@ -2286,9 +2286,9 @@ def run_encoding_persistence_flow(client):
     assert wait_job(client, sid, sv["job_id"])["status"] == "completed"
     rl = next(d for d in client.get(f"/api/sessions/{new_session(client, out)}").json()["app_state"]["displays"]
               if d["id"] == disp["id"])
-    assert rl["encoding"]["show_image"] is False and rl["encoding"]["isolated_category"] == "5"
+    assert rl["encoding"]["show_image"] is False and rl["encoding"]["isolated_categories"] == ["5", "2"]
     assert rl["encoding"]["colormap"] == "magma" and rl["viewport"]["zoom"] == 3, rl
-    print("[ok] canvas encoding (toggles, isolated category, camera) survives save + reload")
+    print("[ok] canvas encoding (toggles, isolated categories, camera) survives save + reload")
 
 
 def run_encoding_defaults_parity():
@@ -2396,6 +2396,33 @@ def run_color_limits_parity():
     assert np.allclose(rgba[at_99, :3], lut[int(np.floor(99 / 1000 * 255))]), \
         "the display's color_limits are not honored"
     print(f"[ok] numeric color range agrees across canvas and figure renderer ([0, {high:.2f}] by default)")
+
+
+def run_isolated_categories_dimming():
+    """An exported figure dims every group not isolated, as the canvas does
+    (useSpotColors): several groups from `isolated_categories`, the single group a
+    store saved before 1.14 carries in `isolated_category`, and none for an empty list.
+    A cell with no group is never an isolated one."""
+    import types
+    import anndata as ad
+    import numpy as np
+    import pandas as pd
+    from app import snapshots
+
+    labels = pd.Categorical(["a", "b", "c", None, "a"], categories=["a", "b", "c"])
+    adata = ad.AnnData(obs=pd.DataFrame({"cluster": labels}, index=[str(i) for i in range(5)]))
+    session = types.SimpleNamespace(active_table=lambda: adata)
+    enc = {"color_by": "obs:cluster", "opacity": 1.0}
+    dim = snapshots.DIM_ALPHA / 255.0
+
+    def alphas(extra):
+        return list(snapshots._cell_rgba(session, {**enc, **extra}, 5)[:, 3])
+
+    assert alphas({"isolated_categories": ["a", "c"]}) == [1.0, dim, 1.0, dim, 1.0]
+    assert alphas({"isolated_category": "b"}) == [dim, 1.0, dim, dim, dim]
+    assert alphas({"isolated_categories": []}) == [1.0] * 5
+    assert alphas({}) == [1.0] * 5
+    print("[ok] figure renderer dims every group but the isolated ones (list and pre-1.14 key)")
 
 
 def run_log_id_containment_check():
@@ -4139,6 +4166,7 @@ def main():
         run_encoding_defaults_parity()
         run_viridis_lut_parity()
         run_color_limits_parity()
+        run_isolated_categories_dimming()
         run_log_id_containment_check()
         run_cn_tie_groups_check()
         run_inspector_flow(client)

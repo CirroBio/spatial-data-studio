@@ -23,7 +23,7 @@ export default function StudioCanvasHost({ sessionId, children }: { sessionId: s
   const onEditTransform = useCallback(() => setTransformOpen(true), []);
 
   const {
-    sessionState, theme, isolatedCategory, hiddenCells,
+    sessionState, theme, isolatedCategories, hiddenCells,
     drawPolygons, drawRing, selectionTool, drawShape, setDrawShape,
     addDrawVertex, addDrawPolygon, clearDraw, setRegionCellCount, setRegionCellIndices,
     shapeAnnotations, activeShapeTool, selectedShapeId, draftVertices,
@@ -41,7 +41,7 @@ export default function StudioCanvasHost({ sessionId, children }: { sessionId: s
     editBlockedReason,
     onDisplayChange,
     currentSpec,
-    isolatedCategory,
+    isolatedCategories,
     hiddenCells,
     regions: {
       drawPolygons, drawRing, selectionTool, drawShape, setDrawShape,
@@ -57,7 +57,7 @@ export default function StudioCanvasHost({ sessionId, children }: { sessionId: s
   }), [
     sessionState?.summary.name, sessionState?.fields, sessionState?.data_versions,
     theme, canEdit, editBlockedReason, onDisplayChange, currentSpec,
-    isolatedCategory, hiddenCells,
+    isolatedCategories, hiddenCells,
     drawPolygons, drawRing, selectionTool, drawShape, setDrawShape,
     addDrawVertex, addDrawPolygon, clearDraw, setRegionCellCount, setRegionCellIndices,
     shapeAnnotations, activeShapeTool, selectedShapeId, draftVertices,

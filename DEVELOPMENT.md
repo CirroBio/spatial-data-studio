@@ -299,10 +299,11 @@ Two things it deliberately does *not* own:
   turns it on always.
 
 `canvas-host.tsx` defines that contract: the session fields and data versions the
-canvases enumerate, the theme, the edit gate, the isolated category / hidden cells, and
+canvases enumerate, the theme, the edit gate, the isolated categories / hidden cells, and
 `onDisplayChange` + `currentSpec` for display edits — the host decides what persisting
 one means. Two optional fields are for telling cells apart without their colors:
-`onIsolateCategory` turns the legend's groups into buttons that show one group on its own,
+`onIsolateCategories` turns the legend's groups into buttons that show a group on its own
+or, Shift-clicked, alongside the others shown (`isolateOnClick` in `canvas/isolate.ts`),
 and `cellReadout` names what the cell under the pointer is colored by. The web app sets
 both; the Studio sets neither. Region drawing, shape annotations and snapshot export are *optional* groups;
 a host that omits one turns that feature off, affordances included, rather than

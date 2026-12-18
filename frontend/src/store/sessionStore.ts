@@ -7,7 +7,9 @@ import {
   fetchWhenIdle,
   formatError,
   isSpatialDisplay,
+  isolatedCategoriesOf,
   selectionShapeRing,
+  withIsolatedCategories,
   type DataSource,
   type DisplaySpec,
   type LocalCategorical,
@@ -255,8 +257,9 @@ interface AppStore {
   // regions tab state
   activeRegionSetId: string | null;
   setActiveRegionSetId: (id: string | null) => void;
-  isolatedCategory: string | null;
-  setIsolatedCategory: (cat: string | null) => void;
+  // The color-by groups shown on their own; empty shows every group.
+  isolatedCategories: string[];
+  setIsolatedCategories: (cats: string[]) => void;
   // region-labeling drawing target (set name + category + color) — read by SpatialCanvas
   regionNewSetName: string;
   regionCategoryName: string;
@@ -505,8 +508,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   activeSessionId: null,
-  // Switching sessions must drop per-session view state: a lingering isolated
-  // category would dim the new session's other categories (looking like data loss),
+  // Switching sessions must drop per-session view state: lingering isolated
+  // categories would dim the new session's other categories (looking like data loss),
   // a half-drawn polygon belongs to the old session's coordinates, and the running-job
   // set is per-session (only the active session's jobs are tracked).
   setActiveSessionId: (id) =>
@@ -524,7 +527,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       // sessionState belongs to the session being left: useSession only clears it when the
       // id goes null, so without this the tree renders the previous session's displays and
       // fields for a frame while dataSource already points at the new id.
-      return { activeSessionId: id, sessionState: null, isolatedCategory: null, hiddenCells: null,
+      return { activeSessionId: id, sessionState: null, isolatedCategories: [], hiddenCells: null,
                drawPolygons: [], drawRing: [], drawShape: null, activeJobIds: new Set(), shapeAnnotations: [],
                activeShapeTool: null, selectedShapeId: null, draftVertices: [] };
     }),
@@ -548,10 +551,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
       if (superseded()) return; // a later refetch is authoritative; this read is pre-job
       const applied = withLocalDisplays(get(), state);
       set({ sessionState: applied });
-      // Restore the persisted isolated category (setActiveSessionId cleared it) — from
+      // Restore the persisted isolated categories (setActiveSessionId cleared them) — from
       // the state actually applied, so a viewer without the lock keeps their own.
       const spatial = applied.app_state.displays.find(isSpatialDisplay);
-      get().setIsolatedCategory(spatial ? spatial.encoding.isolated_category ?? null : null);
+      get().setIsolatedCategories(spatial ? isolatedCategoriesOf(spatial.encoding) : []);
     } catch (err) {
       // Still busy after retries: the next job.completed re-triggers this, so stay quiet.
       if (err instanceof ApiError && err.status === 503) return;
@@ -658,18 +661,19 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   activeRegionSetId: null,
   setActiveRegionSetId: (id) => set({ activeRegionSetId: id }),
-  isolatedCategory: null,
-  // The isolated category is session-global (set from AnnotationsPanel, read by both
-  // canvases) but has no dedicated persisted slot, so it write-throughs to the spatial
-  // display's encoding and is re-hydrated on load (useSession).
-  setIsolatedCategory: (cat) => {
-    set({ isolatedCategory: cat });
+  isolatedCategories: [],
+  // The isolated categories are session-global (set from RegionsPanel, read by both
+  // canvases) but have no dedicated persisted slot, so they write through to the spatial
+  // display's encoding and are re-hydrated on load (useSession).
+  setIsolatedCategories: (cats) => {
+    set({ isolatedCategories: cats });
     const s = get();
     const spatial = s.sessionState?.app_state.displays.find(isSpatialDisplay);
-    if (spatial && s.activeSessionId && (spatial.encoding.isolated_category ?? null) !== cat) {
+    if (spatial && s.activeSessionId
+        && JSON.stringify(isolatedCategoriesOf(spatial.encoding)) !== JSON.stringify(cats)) {
       const updated: SpatialDisplaySpec = {
         ...spatial,
-        encoding: { ...spatial.encoding, isolated_category: cat },
+        encoding: withIsolatedCategories(spatial.encoding, cats),
       };
       s.updateDisplay(updated);
       // Isolation is a display setting, so a viewer without the lock gets it locally

@@ -184,6 +184,11 @@ picked; the draw color then advances to the next preset for the next group. Labe
 works on the embedding view too — in 3D it labels every cell visible within the drawn
 region.
 
+The **Regions** tab lists each region set with its groups and their cell counts. Click a
+group to show its cells on their own, and again to show every cell; Shift-click (or Ctrl-
+or Cmd-click) other groups to show them alongside it. **Clear isolation filter** shows
+every cell again.
+
 ### Select cells
 
 Both the **Regions** and **Subset** tabs pick their cells the same way, with a tool you

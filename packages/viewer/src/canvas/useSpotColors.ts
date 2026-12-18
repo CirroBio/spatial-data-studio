@@ -51,9 +51,10 @@ interface Params {
   colorSource: ColorSource | null;
   positions: ScatterPositions | null;
   opacity: number;
-  isolatedCategory: string | null;
+  // Categories shown on their own; empty shows every one.
+  isolatedCategories: readonly string[];
   // Rows to draw fully transparent (the serverless viewer's hide-cells mask). Unlike
-  // an isolated category, which dims to a visible 30, these vanish.
+  // the cells of a category not shown on its own, which dim to a visible 30, these vanish.
   hiddenCells?: ReadonlySet<number> | null;
   // Per-category `#rrggbb` overrides for the current categorical field; a level
   // absent here falls back to the default palette. Undefined for numeric fields.
@@ -76,7 +77,7 @@ function resolveCategoryColors(
 }
 
 export function useSpotColors(
-  { colorSource, positions, opacity, isolatedCategory, categoryColors, colorLimits, hiddenCells }: Params,
+  { colorSource, positions, opacity, isolatedCategories, categoryColors, colorLimits, hiddenCells }: Params,
 ): { colors: Uint8Array | null; colorLegend: ColorLegend | null } {
   // Computed first: a numeric coloring draws over the range its legend states.
   const colorLegend = useMemo(
@@ -86,7 +87,7 @@ export function useSpotColors(
   const rangeMin = colorLegend?.kind === 'numeric' ? colorLegend.min : 0;
   const rangeMax = colorLegend?.kind === 'numeric' ? colorLegend.max : 0;
 
-  // Build color array — respects isolated category by dimming non-matching points
+  // Build color array — dims the points of every category not shown on its own
   const colors = useMemo((): Uint8Array | null => {
     if (!positions) return null;
     const n = positions.numRows;
@@ -136,12 +137,13 @@ export function useSpotColors(
         return result;
       }
       const resolved = resolveCategoryColors(categories, categoryColors);
+      const isolated = new Set(isolatedCategories);
+      const dimmedCode = categories.map((cat) => isolated.size > 0 && !isolated.has(cat));
 
       for (let i = 0; i < n; i++) {
         const code = codes[i];
-        const cat = categories[code];
         const [r, g, b] = resolved[code] ?? [128, 128, 128];
-        const dimmed = isolatedCategory !== null && cat !== isolatedCategory;
+        const dimmed = dimmedCode[code] ?? isolated.size > 0;
         result[i * 4] = r;
         result[i * 4 + 1] = g;
         result[i * 4 + 2] = b;
@@ -157,7 +159,7 @@ export function useSpotColors(
       }
     }
     return result;
-  }, [colorSource, positions, opacity, isolatedCategory, categoryColors, hiddenCells, rangeMin, rangeMax]);
+  }, [colorSource, positions, opacity, isolatedCategories, categoryColors, hiddenCells, rangeMin, rangeMax]);
 
   return { colors, colorLegend };
 }

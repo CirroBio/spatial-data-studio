@@ -243,7 +243,8 @@ Common envelope:
 | `legend_title` | string | no | |
 | `legend_scale` | number | no | multiplies every legend's type and swatch size; defaults to 1. `> 0` |
 | `lock_view` | boolean | no | freezes the camera (no zoom/pan/rotate); defaults to false |
-| `isolated_category` | string \| null | no | dim every category except this one |
+| `isolated_categories` | string[] | no | dim every category except these; empty or absent dims none |
+| `isolated_category` | string \| null | no | the single isolated category of a store saved before 1.14; read as `isolated_categories: [it]`, never written |
 | `category_colors` | object | no | `{color_by_path: {category_label: "#rrggbb"}}` |
 | `color_limits` | object | no | `{color_by_path: [low, high]}`, the range a numeric `color_by` spans; values beyond it take the end color. A field with no entry spans the 1st–99th percentile of its non-zero values, widened to take in zero when any cell is zero |
 | `render_mode` | enum | no | `points` \| `points+shapes` \| `shapes` |

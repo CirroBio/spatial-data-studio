@@ -80,6 +80,7 @@ const spatialEncodingSchema = z.object({
   show_image: z.boolean(),
   show_channel_legend: z.boolean(),
   show_minimap: z.boolean(),
+  isolated_categories: z.array(z.string()),
   isolated_category: z.string().nullable(),
   category_colors: z.record(z.record(z.string())),
   color_limits: z.record(z.tuple([z.number(), z.number()])),

@@ -18,6 +18,9 @@ import { EmbeddingTools, SpatialTools } from './ViewTools';
 const SpatialCanvas = lazy(() => import('@cirrobio/spatial-viewer').then((m) => ({ default: m.SpatialCanvas })));
 const EmbeddingCanvas = lazy(() => import('@cirrobio/spatial-viewer').then((m) => ({ default: m.EmbeddingCanvas })));
 
+// One empty list, so a host built with no group isolated keeps its identity.
+const NO_CATEGORIES: string[] = [];
+
 const darkScheme = window.matchMedia('(prefers-color-scheme: dark)');
 const subscribeScheme = (l: () => void) => {
   darkScheme.addEventListener('change', l);
@@ -41,13 +44,13 @@ export function DatasetCanvases({ wbKey, handle, dataVersions, selecting, inset,
   // Subscribed so the host changes identity when the selection does.
   useSelection(wbKey);
   const regions = regionHost(wbKey);
-  // The group picked in a legend to be shown on its own, for the field it was picked in. The
-  // tissue and the cell map share their coloring (displayState), so it holds on both, and
-  // coloring by another field shows every cell again.
+  // The groups picked in a legend to be shown on their own, for the field they were picked
+  // in. The tissue and the cell map share their coloring (displayState), so they hold on
+  // both, and coloring by another field shows every cell again.
   const displays = useDisplays(wbKey, handle);
   const colorBy = (displays.spatial ?? displays.embedding)?.encoding.color_by ?? null;
-  const [isolated, setIsolated] = useState<{ colorBy: string | null; category: string } | null>(null);
-  const isolatedCategory = isolated && isolated.colorBy === colorBy ? isolated.category : null;
+  const [isolated, setIsolated] = useState<{ colorBy: string | null; categories: string[] } | null>(null);
+  const isolatedCategories = isolated && isolated.colorBy === colorBy ? isolated.categories : NO_CATEGORIES;
   const host = useMemo((): CanvasHost => ({
     viewName: handle.source.id,
     fields: handle.fields,
@@ -56,15 +59,15 @@ export function DatasetCanvases({ wbKey, handle, dataVersions, selecting, inset,
     canEdit: true,
     onDisplayChange: (next: DisplaySpec) => setDisplay(wbKey, next),
     currentSpec: (d: DisplaySpec) => currentDisplay(wbKey, d),
-    isolatedCategory,
-    onIsolateCategory: (category) => setIsolated(category === null ? null : { colorBy, category }),
+    isolatedCategories,
+    onIsolateCategories: (categories) => setIsolated({ colorBy, categories }),
     hiddenCells: null,
     cellReadout: true,
     regions: selecting ? regions : undefined,
     onView: ({ worldPerScreenPixel }) => setWorldPerPixel(wbKey, worldPerScreenPixel),
     drawHint: (gesture) => `Selecting cells: ${gesture}`,
     overlayInset: inset,
-  }), [handle, dataVersions, theme, wbKey, regions, selecting, inset, isolatedCategory, colorBy]);
+  }), [handle, dataVersions, theme, wbKey, regions, selecting, inset, isolatedCategories, colorBy]);
   return (
     <DataSourceProvider source={handle.source}>
       <CanvasHostProvider host={host}>{children}</CanvasHostProvider>
