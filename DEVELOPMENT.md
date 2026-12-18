@@ -961,7 +961,9 @@ is the first suspect.
   client-compositing raster route + `/info` manifest (raw zarr served with Range
   206) on `xenium.zarr`, an image tile keeping its signal after a reshaping compute
   (filter_cells) — i.e. the per-session raster store isn't deleted while the
-  adopted object still references it — and rendering a snapshot figure end to end
+  adopted object still references it — a reshaping compute that empties one region of
+  a multi-region CosMx table still saving and reopening (`run_cosmx_empty_fov_save_flow`),
+  and rendering a snapshot figure end to end
   (preview, PDF+PNG render with the minimap inset, gallery list, download, embedded
   metadata, delete — `run_snapshot_flow`). The six Xenium-backed flows (zarr-import,
   custom methods, segmentation, raster, raster-survives-reshape, xenium subset-space)
