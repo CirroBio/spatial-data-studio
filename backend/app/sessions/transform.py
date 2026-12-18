@@ -303,6 +303,22 @@ def coordinates_key(sdata, table, requested: str = "spatial") -> str:
     return world_key(sdata, table) if requested == "spatial" else requested
 
 
+def separate_regions_key(table, coords: str) -> str | None:
+    """The obs column naming each row's region when `coords`, as `coordinates_key`
+    resolved it, holds region-*local* positions; None when the rows share one space.
+
+    That is a multi-region table with no stitched coordinates to move to: steinbock's
+    samples are separate acquisitions, each in its own coordinate system with no defined
+    relationship to the others, so `coordinates_key` keeps `obsm['spatial']` and every
+    sample sits on the same origin. A spatial window or nearest-neighbor search over it
+    pairs cells from different samples, so it has to run within each region, as it
+    would within each slide."""
+    if coords != "spatial" or len(region_names(table)) < 2:
+        return None
+    region_key = (table.uns.get("spatialdata_attrs") or {}).get("region_key")
+    return region_key if region_key in table.obs.columns else None
+
+
 def world_xy(sdata, table) -> np.ndarray:
     """The table's cells in world space, exactly as the canvas draws them: the
     `world_key` coordinates after the points->world affine. The one place that
