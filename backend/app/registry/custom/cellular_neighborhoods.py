@@ -26,7 +26,9 @@ cell_type_key
     Categorical obs column of cell-type/cluster calls.
 library_key
     Categorical obs column of sample/slide ids; windows are built within each
-    sample only. Leave blank for a single sample.
+    sample only. Leave blank for a single sample. On a table of separately
+    acquired samples with no shared coordinates (steinbock), blank means the
+    table's own sample column, so windows never mix samples.
 n_neighs
     Window size — number of nearest neighbors (including self) per cell.
 resolution
@@ -104,7 +106,8 @@ class CellularNeighborhoods(Function):
         ParamSpec("cell_type_key", {"type": "string"}, "obs_categorical", None,
                   required=True, tooltip="cell-type/cluster column to build window compositions from"),
         ParamSpec("library_key", {"type": "string"}, "obs_categorical", None,
-                  required=False, tooltip="sample/slide column (blank = single sample); windows stay within a sample"),
+                  required=False, tooltip="sample/slide column (blank = single sample, or each separately acquired sample); "
+                                       "windows stay within a sample"),
         ParamSpec("n_neighs", {"type": "integer", "default": 20}, "number", None,
                   required=False, tooltip="window size (nearest neighbors per cell, including self)"),
         ParamSpec("resolution", {"type": "number", "default": 0.1}, "number", None,
@@ -120,6 +123,8 @@ class CellularNeighborhoods(Function):
     ]
 
     def execute(self, params: dict, session) -> CallResult:
+        from ...sessions.transform import separate_regions_key
+
         cell_type_key = params.get("cell_type_key")
         library_key = (params.get("library_key") or "").strip() or None
         n_neighs = int(params.get("n_neighs") or 20)
@@ -138,6 +143,7 @@ class CellularNeighborhoods(Function):
         coords, err = resolve_coords_or_result(session, adata, {})
         if err:
             return err
+        library_key = library_key or separate_regions_key(adata, coords)
 
         def mutate(ad):
             from ._vendor.cn_compute import cellular_neighborhoods_adata

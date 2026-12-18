@@ -45,8 +45,10 @@ cell_type_key
 coords
     obsm key holding the coordinates (default: spatial).
 library_key
-    Categorical obs column of sample/section ids; if set, labels are permuted
-    within each sample rather than globally.
+    Categorical obs column of sample/section ids; if set, each cell's nearest
+    neighbor is sought, and labels are permuted, within its own sample only. On a
+    table of separately acquired samples with no shared coordinates (steinbock),
+    blank means the table's own sample column.
 n_perm
     Number of label permutations for the null. Larger values are more precise
     but slower — the permutation loop reruns the full pairwise nearest-neighbor
@@ -64,7 +66,8 @@ key_added
         ParamSpec("coords", {"type": "string", "default": "spatial"}, "obsm_key", None,
                   required=False, tooltip="obsm key of the coordinates"),
         ParamSpec("library_key", {"type": "string"}, "obs_categorical", None,
-                  required=False, tooltip="sample/section id column; permute labels within each sample"),
+                  required=False, tooltip="sample/section id column (blank = single sample, or each separately acquired "
+                  "sample); nearest neighbors and permutations stay within a sample"),
         ParamSpec("n_perm", {"type": "integer", "default": 500}, "number", None,
                   required=False, tooltip="number of label permutations (larger = slower, more precise)"),
         ParamSpec("stat", {"type": "string", "enum": ["median", "mean"], "default": "median"},
@@ -75,6 +78,8 @@ key_added
     ]
 
     def execute(self, params: dict, session) -> CallResult:
+        from ...sessions.transform import separate_regions_key
+
         cell_type_key = params.get("cell_type_key")
         library_key = params.get("library_key") or None
         key_added = (params.get("key_added") or "proximity").strip()
@@ -90,6 +95,7 @@ key_added
         coords, err = resolve_coords_or_result(session, adata, params)
         if err:
             return err
+        library_key = library_key or separate_regions_key(adata, coords)
 
         def mutate(ad):
             from ._vendor import proximity_compute

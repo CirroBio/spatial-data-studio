@@ -3553,8 +3553,74 @@ def _write_steinbock_outs(path, samples, markers, side, cells_per_side):
                     var=pd.DataFrame(index=markers)).write_h5ad(os.path.join(path, "cells.h5ad"))
 
 
+def run_separate_regions_spatial_compute(client, sid):
+    """Spatial computations on a table of separately acquired samples stay within each
+    sample.
+
+    steinbock's samples each sit in their own coordinate system with nothing relating
+    one to another, so there are no stitched coordinates to move to and
+    `obsm['spatial']` puts every sample on the same origin: the fixture's samples share
+    one layout, so each position holds one cell from every sample. The first sample is
+    all type A, the second all type B, the third alternates. Over the stacked
+    coordinates every first-sample window takes in second-sample B cells, and every A
+    cell has a B cell at distance zero; kept within each sample, the first two
+    samples' windows are pure and the only A->B distances are the third sample's."""
+    import numpy as np
+    import pandas as pd
+
+    from app.deps import MANAGER
+    from app.registry.custom._vendor.cn_compute import cellular_neighborhoods_adata
+    from app.registry.custom._vendor.proximity_compute import proximity_adata
+    from app.sessions import transform
+
+    sess = MANAGER.get(sid)
+    table = sess.active_table()
+    region_key = table.uns["spatialdata_attrs"]["region_key"]
+    regions = transform.region_names(table)
+    assert len(regions) == 3 and transform.coordinates_key(sess.sdata, table) == "spatial", \
+        "fixture no longer exercises samples with no shared coordinate system"
+    rows = np.asarray(table.obs[region_key].astype(str))
+    within = np.zeros(len(rows), dtype=int)
+    for r in regions:
+        within[rows == r] = np.arange((rows == r).sum())
+    types = np.where(rows == regions[0], "A",
+                     np.where(rows == regions[1], "B", np.where(within % 2 == 0, "A", "B")))
+    table.obs["cell_type"] = pd.Categorical(types)
+
+    stacked = table.copy()
+    cellular_neighborhoods_adata(stacked, "cell_type", spatial_key="spatial", key_added="cn")
+    proximity_adata(stacked, "cell_type", spatial_key="spatial", n_perm=5, key_added="prox")
+    assert (stacked.obsm["cn_composition"][rows == regions[0]].max(axis=1) < 1).all() \
+        and stacked.uns["prox"]["observed"].loc["A", "B"] == 0, \
+        "fixture no longer stacks samples in obsm['spatial']; the checks below prove nothing"
+
+    def run_job(function, params):
+        client.post(f"/api/sessions/{sid}/jobs",
+                    json={"namespace": "custom", "function": function, "params": params})
+        st = poll(client, sid, lambda s: hist_status(s, function)[0] in ("completed", "failed"))
+        assert hist_status(st, function)[0] == "completed", f"custom.{function} failed"
+
+    run_job("cellular_neighborhoods", {"cell_type_key": "cell_type"})
+    table = MANAGER.get(sid).active_table()
+    composition = np.asarray(table.obsm["cellular_neighborhood_composition"])
+    pure = np.isin(rows, regions[:2])
+    assert (composition[pure].max(axis=1) == 1).all(), \
+        "neighborhood windows mix cells from different samples"
+    print(f"[ok] cellular neighborhoods on {len(regions)} steinbock samples with no shared "
+          f"coordinates build every window within its own sample")
+
+    run_job("proximity_test", {"cell_type_key": "cell_type", "n_perm": 20})
+    stored = MANAGER.get(sid).active_table().uns["proximity"]
+    observed = pd.DataFrame(stored["observed"], index=stored["categories"], columns=stored["categories"])
+    assert observed.loc["A", "B"] > 0, \
+        "A->B nearest-neighbor distances reach into other samples (distance 0 on the shared origin)"
+    print(f"[ok] proximity test seeks nearest neighbors within each sample "
+          f"(median A->B {observed.loc['A', 'B']:.0f} px, not 0)")
+
+
 def run_steinbock_channel_names_flow(client):
-    """A steinbock image's channels carry its markers' names.
+    """A steinbock image's channels carry its markers' names, and spatial computations
+    keep its samples apart (`run_separate_regions_spatial_compute`).
 
     spatialdata-io's steinbock reader drops the OME channel names, so every image
     arrived with channels 0..n-1 and the channel picker showed numbers instead of
@@ -3565,7 +3631,8 @@ def run_steinbock_channel_names_flow(client):
 
     from app.deps import MANAGER
 
-    samples, markers = ["Patient1_001", "Patient1_002"], ["CD3", "LAG3 / LAG33", "DNA1"]
+    samples = ["Patient1_001", "Patient1_002", "Patient1_003"]
+    markers = ["CD3", "LAG3 / LAG33", "DNA1"]
     staging = tempfile.mkdtemp(dir=str(config.DATA_DIR))  # sessions only read under DATA_DIR
     try:
         outs = os.path.join(staging, "steinbock")
@@ -3583,6 +3650,8 @@ def run_steinbock_channel_names_flow(client):
             assert list(get_channel_names(image)) == markers, \
                 f"{name}'s channels are {list(get_channel_names(image))}, expected {markers}"
         print(f"[ok] {len(samples)} steinbock images carry their {len(markers)} markers' names")
+
+        run_separate_regions_spatial_compute(client, sid)
 
         assert client.delete(f"/api/sessions/{sid}").status_code == 200
     finally:
