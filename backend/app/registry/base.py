@@ -395,6 +395,16 @@ def resolve_obsm_or_result(adata, params: dict, param: str = "coords",
         return None, CallResult(status="failed", error=f"obsm['{e.args[0]}'] does not exist")
 
 
+def resolve_coords_or_result(session, adata, params: dict) -> tuple:
+    """`resolve_obsm_or_result` for the cell-coordinates param (`coords`, default
+    `'spatial'`): `'spatial'` resolves to the coordinates the canvas draws, which on a
+    multi-region table are not `obsm['spatial']` (`sessions/transform.coordinates_key`)."""
+    from ..sessions.transform import coordinates_key
+
+    key, err = resolve_obsm_or_result(adata, params)
+    return (None, err) if err else (coordinates_key(session.sdata, adata, key), None)
+
+
 def keyset(adata, sdata) -> dict:
     """Per-key identity snapshot. `id()` of the stored object lets the diff catch
     keys that were *overwritten in place* (e.g. re-running clustering replaces

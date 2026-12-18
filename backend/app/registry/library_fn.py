@@ -17,6 +17,7 @@ from .base import Function, ParamSpec, CallResult, structural_diff
 from .dictionary import DICTIONARY
 from .reader_paths import classify_path_param, primary_path_param
 from . import kernel, library_meta
+from ..sessions.transform import coordinates_key
 
 # Session-held types filled by injection (DESIGN §4.6 step 2), matched on the
 # annotation's string form so we never depend on import identity. Only the FIRST
@@ -130,6 +131,14 @@ class LibraryFunction(Function):
         for p in self.params:
             if p.required and p.name not in bound:
                 raise ValueError(f"missing required parameter: {p.name}")
+        if adata is not None:
+            # A coordinate key asked for, or left to default to, 'spatial' (squidpy's
+            # `spatial_key`) reads the cells where the canvas draws them.
+            for p in self.params:
+                if p.bound_to == "obsm" and bound.get(p.name, p.schema.get("default")) == "spatial":
+                    key = coordinates_key(session.sdata, adata, "spatial")
+                    if key != "spatial":
+                        bound[p.name] = key
         return bound
 
     @staticmethod

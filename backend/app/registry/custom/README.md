@@ -85,6 +85,11 @@ sets how finely the compositions are split, so the number of niches follows from
 the data instead of being fixed up front. The plot step shows the neighborhood
 map, an enrichment heatmap, and composition bars.
 
+Windows are built where the viewer draws the cells. On a section imaged as many
+fields of view (CosMx), each cell's position within its own field is not where it
+sits on the slide, so the windows use the stitched slide coordinates instead and
+reach across field edges as the tissue does.
+
 **Citation:** Schürch et al., *Coordinated Cellular Neighborhoods Orchestrate
 Antitumoral Immunity at the Colorectal Cancer Invasive Front*, Cell
 182:1341–1359 (2020). The paper clusters the window compositions with k-means;

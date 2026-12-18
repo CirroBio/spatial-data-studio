@@ -2,7 +2,7 @@
 cell with the core it falls in."""
 from __future__ import annotations
 
-from ..base import Function, ParamSpec, CallResult, run_compute, resolve_obsm_or_result
+from ..base import Function, ParamSpec, CallResult, run_compute, resolve_coords_or_result
 from ._docs import custom_doc
 from .tma_detect import assign_cores, NAMING_SCHEMES
 
@@ -73,7 +73,7 @@ class IdentifyTMAs(Function):
         key_added = (params.get("key_added") or "tma_core").strip()
 
         adata = session.active_table()
-        coords_key, err = resolve_obsm_or_result(adata, params)
+        coords_key, err = resolve_coords_or_result(session, adata, params)
         if err:
             return err
 

@@ -2,7 +2,7 @@
 write the cluster index to a user-named obs column."""
 from __future__ import annotations
 
-from ..base import Function, ParamSpec, CallResult, run_compute, resolve_obsm_or_result
+from ..base import Function, ParamSpec, CallResult, run_compute, resolve_coords_or_result
 from ._docs import custom_doc
 from ._leiden import leiden_labels, resolve_connectivities
 
@@ -66,7 +66,7 @@ class IdentifyRegionsLeiden(Function):
         random_state = int(params.get("random_state") or 0)
 
         adata = session.active_table()
-        coords, err = resolve_obsm_or_result(adata, params)
+        coords, err = resolve_coords_or_result(session, adata, params)
         if err:
             return err
 

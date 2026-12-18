@@ -3390,6 +3390,55 @@ def _add_cosmx_boundaries(sdata):
         transformations={"global": Scale([_COSMX_BOUNDARY_SCALE] * 2, axes=("x", "y"))})
 
 
+def run_multiregion_spatial_compute(client, sid, fov_origins):
+    """Spatial computations on a multi-region table see the cells where the canvas draws
+    them, not stacked on one origin.
+
+    The fixture's FOVs share one local layout, so in `obsm['spatial']` every position
+    holds one cell from each FOV. Half the FOVs are one cell type and half another: built
+    over the region-local key, every neighborhood window is a 50/50 mix (a real CosMx
+    section's ~30 FOVs collapsed into one or two neighborhoods this way), while over the
+    stitched key each FOV's windows hold only its own type. squidpy's spatial graph,
+    whose `spatial_key` defaults to 'spatial', must likewise keep each FOV's cells apart."""
+    import numpy as np
+    import pandas as pd
+
+    from app.deps import MANAGER
+    from app.registry.custom._vendor.cn_compute import cellular_neighborhoods_adata
+
+    table = MANAGER.get(sid).active_table()
+    rows = np.asarray(table.obs["fov_labels"].astype(str))
+    type_a = {f"{fov}_labels" for fov in list(fov_origins)[::3]}
+    table.obs["cell_type"] = pd.Categorical(np.where(np.isin(rows, list(type_a)), "A", "B"))
+
+    local = table.copy()
+    cellular_neighborhoods_adata(local, "cell_type", spatial_key="spatial", key_added="cn")
+    assert (local.obsm["cn_composition"].max(axis=1) < 1).all(), \
+        "fixture no longer stacks FOVs in obsm['spatial']; the check below proves nothing"
+
+    def run_job(namespace, function, params):
+        client.post(f"/api/sessions/{sid}/jobs",
+                    json={"namespace": namespace, "function": function, "params": params})
+        st = poll(client, sid, lambda s: hist_status(s, function)[0] in ("completed", "failed"))
+        assert hist_status(st, function)[0] == "completed", f"{namespace}.{function} failed"
+
+    run_job("custom", "cellular_neighborhoods", {"cell_type_key": "cell_type"})
+    table = MANAGER.get(sid).active_table()
+    composition = np.asarray(table.obsm["cellular_neighborhood_composition"])
+    assert (composition.max(axis=1) == 1).all(), \
+        "neighborhood windows mix cell types from different FOVs — built on region-local coordinates"
+    labels = table.obs["cellular_neighborhood"].astype(str)
+    assert (labels.groupby(rows).nunique() == 1).all(), "an FOV of one cell type split across neighborhoods"
+    print(f"[ok] cellular neighborhoods on a {len(fov_origins)}-FOV table use the stitched "
+          f"coordinates (every window stays within its own FOV)")
+
+    run_job("gr", "spatial_neighbors", {})
+    graph = table.obsp["spatial_connectivities"].tocoo()
+    crossing = int((rows[graph.row] != rows[graph.col]).sum())
+    assert graph.nnz and crossing == 0, f"{crossing} spatial-graph edges join cells of different FOVs"
+    print(f"[ok] squidpy spatial graph built on the stitched coordinates ({graph.nnz} edges, none across FOVs)")
+
+
 def run_cosmx_multiregion_flow(client):
     """A table whose rows span several region elements plots, places and selects right.
 
@@ -3468,6 +3517,7 @@ def run_cosmx_multiregion_flow(client):
         assert n == per_fov, f"lasso over one FOV selected {n} cells, expected {per_fov}"
         print(f"[ok] lasso over one FOV selected its {n} cells, not the whole section")
 
+        run_multiregion_spatial_compute(client, sid, fov_origins)
         run_multiregion_boundary_placement(client, sid, staging)
 
         assert client.delete(f"/api/sessions/{sid}").status_code == 200
