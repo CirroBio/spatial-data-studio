@@ -34,8 +34,9 @@ resolution
     sit well below the 1.0 customary for clustering cells: the 0.1 default lands
     around ten neighborhoods on a typical slide.
 n_neighbors
-    Neighborhood size of the kNN graph Leiden runs on, built over the window
-    composition vectors.
+    Neighborhood size of the kNN graph Leiden runs on, built over the distinct
+    window composition vectors. Cells with identical windows, common on Visium,
+    share one node of the graph and so always one neighborhood.
 n_iterations
     Number of Leiden refinement iterations over that graph.
 random_state

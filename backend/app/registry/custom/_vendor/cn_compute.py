@@ -276,6 +276,16 @@ def cluster_neighborhoods(
         resolutions sit well below the 1.0 that is customary for clustering cells:
         the 0.1 default lands around ten niches on a typical slide.
 
+        The graph is built over the *distinct* composition vectors, not over
+        cells. On grid platforms such as Visium many spots share an identical
+        vector, and a set of more than `n_neighbors` identical vectors would pick
+        only each other as neighbors: a disconnected component that Leiden cannot
+        merge at any resolution, so it surfaces as a tiny niche of its own. Each
+        distinct vector is one node, an edge between two of them is weighted by
+        the product of their cell counts (the edges the cell-level graph would
+        have if every copy linked to every copy of its neighbor), and every cell
+        takes its vector's label. Without ties this is the cell-level graph.
+
     Parameters
     ----------
     composition   (n_cells, n_types) window compositions.
@@ -290,17 +300,32 @@ def cluster_neighborhoods(
     """
     from .._leiden import leiden_labels                     # shared graspologic-native Leiden core
 
-    n = composition.shape[0]                                # n = number of cells
-    graph = kneighbors_graph(                               # graph = binary kNN graph over compositions
-        composition,
-        n_neighbors=min(n_neighbors, n - 1),               # cap for inputs smaller than the graph size
-        mode="connectivity",                               # unweighted: many cells tie on distance
+    unique, first, inverse, counts = np.unique(             # distinct vectors + which one each cell has
+        composition, axis=0, return_index=True, return_inverse=True, return_counts=True
+    )
+    # Leiden's result depends on node and edge order, so keep the distinct vectors in
+    # order of first appearance and scale edge weights in place (a sparse product would
+    # re-sort each row): without ties the graph is then exactly the cell-level one.
+    order = np.argsort(first)                               # order = sorted-unique index -> appearance rank
+    rank = np.empty_like(order)
+    rank[order] = np.arange(order.size)
+    unique, counts, inverse = unique[order], counts[order], rank[inverse]
+    m = unique.shape[0]                                     # m = number of distinct compositions
+    if m == 1:                                              # every cell has the same surroundings
+        return np.zeros(composition.shape[0], dtype=int)
+
+    graph = kneighbors_graph(                               # graph = binary kNN graph over distinct compositions
+        unique,
+        n_neighbors=min(n_neighbors, m - 1),               # cap for inputs smaller than the graph size
+        mode="connectivity",                               # unweighted: many vectors tie on distance
         include_self=False,
     )
+    rows = np.repeat(np.arange(m), np.diff(graph.indptr))   # rows = source node of each stored edge
+    graph.data *= counts[rows] * counts[graph.indices]      # edge weight = cells_i * cells_j
     partition = leiden_labels(                              # partition = Categorical of string cluster ids
         graph, resolution=resolution, random_state=random_state, n_iterations=n_iterations
     )
-    return np.asarray(partition.codes, dtype=int)           # codes = CN id per cell, contiguous from 0
+    return np.asarray(partition.codes, dtype=int)[inverse]  # CN id per cell, contiguous from 0
 
 
 # --------------------------------------------------------------------------- #
