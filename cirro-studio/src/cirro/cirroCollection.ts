@@ -31,10 +31,11 @@ const PURPOSE: Record<PipelinePurpose, RegExp> = {
 // Pipelines whose names match a purpose but which build a reference rather than process data.
 const REFERENCE_BUILDER = /reference|mkref/i;
 // The data types each stage's data is uploaded as, read the same way. Anything can also be
-// uploaded as plain files, which is how spatial data is uploaded.
-const UPLOAD: Record<Exclude<UploadStage, 'spatial'>, RegExp> = {
+// uploaded as plain files.
+const UPLOAD: Record<UploadStage, RegExp> = {
   images: /image|ome-?tiff|codex|qptiff/i,
   runs: /xenium|visium|space ?ranger|cosmx|merscope|curio|steinbock|mcmicro/i,
+  spatial: /spatialdata/i,
 };
 
 // Which datasets could hold anything the app shows, judged by the process that made them
@@ -359,7 +360,7 @@ export class CirroCollection implements Collection {
     const files = processes.get(FILES_PROCESS);
     // Refused the process list, the Files type is still the one every Cirro has.
     if (this.processesRefused) return [{ id: FILES_PROCESS, name: 'Files', requirements: null }];
-    const specific = stage === 'spatial' ? [] : [...processes.values()]
+    const specific = [...processes.values()]
       .filter((p) => this.usable(p) && p.executor === 'INGEST' && p.id !== FILES_PROCESS && UPLOAD[stage].test(`${p.id} ${p.name}`))
       // The shortest name first: the most general type (Images before CODEX Images (raw)).
       .sort((a, b) => a.name.length - b.name.length || a.name.localeCompare(b.name));
