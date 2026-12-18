@@ -130,6 +130,23 @@ describe('stack editor on a real checkpoint', () => {
     expect(draft.deleted.has('tables/table/obs/leiden/')).toBe(true);
   });
 
+  it('writes a text column as a string array the viewer reads', async () => {
+    const draft = new MemoryLayer();
+    const store = new LayeredStore(demoStore(), [draft]);
+    const editor = new StackEditor(store, draft);
+    const n = ((await editor.node('tables/table/obs/_index'))!.shape as number[])[0];
+    const values = Array.from({ length: n }, (_, i) => (i === 1 ? '' : `note ${i}`));
+    const change = await editor.setObs('table', 'comment', { kind: 'text', values });
+    expect(change).toMatchObject({ op: 'set-obs', column: 'comment', kind: 'text' });
+
+    const node = decodeJson((await store.get('/tables/table/obs/comment/zarr.json'))!);
+    expect(node.attributes).toEqual({ 'encoding-type': 'string-array', 'encoding-version': '0.2.0' });
+    const read = await readArray(store, 'tables/table/obs/comment');
+    expect(Array.from(read.data as ArrayLike<string>).slice(0, 3)).toEqual(['note 0', '', 'note 2']);
+    const handle = await openCheckpointStore(store, 'test-text');
+    expect(handle.fields.obs.map((f) => f.name)).toContain('comment');
+  });
+
   it('writes uns strings and dataframes, creating the dicts on the way', async () => {
     const draft = new MemoryLayer();
     const store = new LayeredStore(demoStore(), [draft]);

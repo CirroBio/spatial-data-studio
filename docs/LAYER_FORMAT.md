@@ -59,7 +59,11 @@ has meaning over the layers below it.
   the new ones show.
 - **`changes`** is the readable summary the app's history shows. The objects themselves
   are the record. The ops are `set-obs`, `delete-obs`, `set-obsm`, `set-uns`,
-  `delete-uns`, `set-figure` and `delete-figure`.
+  `delete-uns`, `set-figure` and `delete-figure`. A `set-obs` names the column's `kind`:
+  `categorical` (a `categorical` group), `numeric` (an `array`) or `text` (a
+  `string-array`, one string per cell, with a missing value written as the empty
+  string). Its optional `note` says how it was made, such as `from cells.csv` for a
+  column imported from a file.
 
 ## References
 

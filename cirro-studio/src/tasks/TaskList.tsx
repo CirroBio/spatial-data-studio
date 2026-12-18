@@ -24,6 +24,7 @@ export interface TaskDef {
 export const TASKS: TaskDef[] = [
   { id: 'annotations', group: 'closer', label: 'Cell annotations', about: 'Every grouping and value the cells carry', needs: 'cells', panel: lazy(() => import('./AnnotationsTask')) },
   { id: 'label', group: 'new', label: 'Label cells', about: 'Draw around cells and name them', needs: 'cells', panel: lazy(() => import('./LabelTask')) },
+  { id: 'import', group: 'new', label: 'Import annotations', about: 'Add columns from a CSV or TSV with a row per cell', needs: 'cells', panel: lazy(() => import('./ImportTask')) },
   { id: 'cluster', group: 'new', label: 'Find clusters', about: 'Group cells by expression (Leiden)', needs: 'genes', panel: lazy(() => import('./ClusterTask')), report: 'clusters' },
   { id: 'compare', group: 'new', label: 'Compare groups', about: 'The genes that differ between two groups', needs: 'genes', panel: lazy(() => import('./CompareTask')), report: 'compare' },
   { id: 'markers', group: 'new', label: 'Marker genes', about: 'What sets each group apart', needs: 'genes', panel: lazy(() => import('./MarkersTask')), report: 'markers' },

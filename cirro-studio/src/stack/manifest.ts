@@ -19,7 +19,7 @@ export const RESULTS = 'results';
 // What a version changed, in the words the history shows. The objects themselves are the
 // record of truth; this is the readable summary of them.
 export const Change = z.discriminatedUnion('op', [
-  z.object({ op: z.literal('set-obs'), table: z.string(), column: z.string(), kind: z.enum(['categorical', 'numeric']), note: z.string().optional() }),
+  z.object({ op: z.literal('set-obs'), table: z.string(), column: z.string(), kind: z.enum(['categorical', 'numeric', 'text']), note: z.string().optional() }),
   z.object({ op: z.literal('delete-obs'), table: z.string(), column: z.string() }),
   z.object({ op: z.literal('set-obsm'), table: z.string(), key: z.string(), note: z.string().optional() }),
   z.object({ op: z.literal('set-uns'), table: z.string(), path: z.array(z.string()), note: z.string().optional() }),

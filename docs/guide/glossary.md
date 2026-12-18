@@ -13,7 +13,8 @@ your own computer with Docker. [Analysis Workspaces](analysis-workspaces.md).
 ## Annotation
 
 A column of a store's table with one value per cell: a grouping, such as clusters, cell
-types or the areas you labelled, or a number, such as a quality metric. You color the
+types or the areas you labelled, a number, such as a quality metric, or free text, such
+as a note per cell from an imported table. You color the
 cells by an annotation, and an analysis that works on groups takes a grouping of 2 to 100
 groups. In SpatialData it is a column of the table's `obs`.
 
