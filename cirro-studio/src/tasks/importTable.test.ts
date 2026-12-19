@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { buildColumn, countMatches, inferKind, matchRows } from './importTable';
+import { parseDelimited } from '../reports/csv';
+import { buildColumn, cellTableCsv, coordinateHeaders, countMatches, float32Text, inferKind, matchRows } from './importTable';
 
 describe('inferKind', () => {
   it('reads numbers, with missing values among them, as numeric', () => {
@@ -57,5 +58,46 @@ describe('buildColumn', () => {
   it('keeps text as text, a missing value as empty', () => {
     const col = buildColumn([' left edge ', 'NA', 'fold'], rowOfCell, 'text');
     expect(col).toEqual({ kind: 'text', values: ['fold', 'left edge', '', ''] });
+  });
+});
+
+describe('cellTableCsv', () => {
+  it('writes a table Import annotations reads back unchanged', () => {
+    const scores = Float32Array.from([0.1, NaN, 2.5]);
+    const csv = cellTableCsv(['a-1', 'b,2', 'c-3'], 'spot_id', [
+      { header: 'cluster', values: { kind: 'categorical', codes: Int32Array.from([1, -1, 0]), categories: ['0', '1'] } },
+      { header: 'score', values: { kind: 'numeric', values: scores } },
+    ]);
+    expect(csv).toBe('spot_id,cluster,score\r\na-1,1,0.1\r\n"b,2",,\r\nc-3,0,2.5\r\n');
+    const table = parseDelimited(csv);
+    const match = matchRows(['c-3', 'a-1', 'b,2'], table.columns[0]);
+    expect(match.matched).toBe(3);
+    const score = buildColumn(table.columns[2], match.rowOfCell, inferKind(table.columns[2]));
+    // "0.1" reads as the float64 0.1, which a float32 can't hold, so the import keeps
+    // float64; as float32 it is the value that was written out.
+    if (score.kind !== 'numeric') throw new Error('score should import as numbers');
+    expect(Float32Array.from(score.values)).toEqual(Float32Array.from([scores[2], scores[0], NaN]));
+    const cluster = buildColumn(table.columns[1], match.rowOfCell, 'categorical');
+    expect(cluster).toEqual({ kind: 'categorical', categories: ['0', '1'], codes: Int32Array.from([0, 1, -1]) });
+  });
+});
+
+describe('float32Text', () => {
+  it('gives the shortest text that reads back as the same float32', () => {
+    for (const v of [0.1, 1 / 3, 1234.5678, -2.5e-8, 3.4e38]) {
+      const f = Math.fround(v);
+      const text = float32Text(f);
+      expect(Math.fround(Number(text))).toBe(f);
+      expect(text.length).toBeLessThanOrEqual(String(f).length);
+    }
+    expect(float32Text(Math.fround(0.1))).toBe('0.1');
+    expect(float32Text(7)).toBe('7');
+    expect(float32Text(NaN)).toBe('');
+  });
+});
+
+describe('coordinateHeaders', () => {
+  it('names the x and y after the coordinate field', () => {
+    expect(coordinateHeaders('obsm:spatial')).toEqual(['spatial_x', 'spatial_y']);
   });
 });

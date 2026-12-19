@@ -1,7 +1,9 @@
 // A table of cells from elsewhere (a CSV or TSV with a row per cell) joined onto the
 // store's cells by a key column, and each of its other columns turned into an obs column:
 // numbers, groups (a categorical) or free text.
+import { toCsv } from '../reports/csv';
 import type { ObsColumn } from '../stack/editor';
+import type { ObsValues } from './data';
 
 export type ImportKind = ObsColumn['kind'];
 
@@ -113,3 +115,38 @@ export function buildColumn(values: readonly string[], rowOfCell: Int32Array, ki
 
 // "2" before "10", so numbered groups (cluster labels) list in order.
 const naturalCompare = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+
+/** The column headers a cell table gives the positions in coordinate field `coords`
+ * (`obsm:spatial` -> `spatial_x`, `spatial_y`). */
+export function coordinateHeaders(coords: string): [string, string] {
+  const key = coords.slice(coords.indexOf(':') + 1).replace(/[^A-Za-z0-9_.-]+/g, '_');
+  return [`${key}_x`, `${key}_y`];
+}
+
+/** The shortest decimal that reads back as the same float32, so a value written out and
+ * imported again is the value it was, not a float64 expansion of it. */
+export function float32Text(v: number): string {
+  if (Number.isNaN(v)) return '';
+  if (Number.isInteger(v)) return String(v);
+  for (let digits = 1; digits < 9; digits++) {
+    const text = v.toPrecision(digits);
+    if (Math.fround(Number(text)) === v) return String(Number(text));
+  }
+  return String(Number(v.toPrecision(9)));
+}
+
+export interface CellTableColumn { header: string; values: ObsValues }
+
+/** The store's cells as CSV, a row per cell: its name under `idHeader`, then each column,
+ * a missing value left empty. What Import annotations reads back unchanged. */
+export function cellTableCsv(ids: readonly string[], idHeader: string, columns: readonly CellTableColumn[]): string {
+  const text = columns.map(({ values }) => (values.kind === 'numeric'
+    ? (cell: number) => float32Text(values.values[cell])
+    : (cell: number) => (values.codes[cell] < 0 ? '' : values.categories[values.codes[cell]])));
+  const rows = ids.map((id, cell) => {
+    const row: Record<string, string> = { [idHeader]: id };
+    columns.forEach((c, j) => { row[c.header] = text[j](cell); });
+    return row;
+  });
+  return toCsv(rows, [idHeader, ...columns.map((c) => c.header)].map((h) => ({ key: h, label: h })));
+}
