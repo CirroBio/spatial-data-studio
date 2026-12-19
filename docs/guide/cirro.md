@@ -85,7 +85,10 @@ page that sets out both for each [stage](find-a-dataset.md#four-stages-of-data):
   `cirro upload` into this project. Cirro checks the files against the data type before
   anything is uploaded, and the first upload asks you to log in in your browser. Upload an
   instrument run's output folder whole; for spatial data, upload the folder that holds the
-  store (a `.zarr` folder or `.zarr.zip`), not the store itself.
+  store (a `.zarr` folder or `.zarr.zip`), not the store itself. Where the Cirro offers the
+  **SpatialData (Zarr)** data type, spatial data is uploaded as that: Cirro then checks
+  that the folder holds at least one store, and the dataset is offered to Spatial Data
+  Studio's workflow as an input.
 - **Run a pipeline in Cirro.** The pipelines this project can run that make that stage's
   data: converting a slide to OME-TIFF (images); counting a Visium run, re-segmenting a
   Xenium run or MCMICRO (instrument runs); Spatial Data Studio's workflow, nf-core/sopa,

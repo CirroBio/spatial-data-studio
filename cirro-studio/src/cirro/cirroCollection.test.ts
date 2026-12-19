@@ -60,6 +60,7 @@ const PROCESSES = [
   process('codex_raw', 'CODEX Images (raw)', { executor: Executor.Ingest }),
   process('images', 'Images', { executor: Executor.Ingest }),
   process('custom_dataset', 'Files', { executor: Executor.Ingest }),
+  process('spatialdata_zarr', 'SpatialData (Zarr)', { executor: Executor.Ingest }),
   process('paired_dnaseq', 'Paired DNAseq (FASTQ)', { executor: Executor.Ingest }),
 ];
 
@@ -95,7 +96,7 @@ describe('CirroCollection, adding data', () => {
     ]);
     // The general type comes before the specific ones.
     expect((await collection().uploadTypes('images')).map((t) => t.id)).toEqual(['images', 'codex_raw', 'custom_dataset']);
-    expect((await collection().uploadTypes('spatial')).map((t) => t.id)).toEqual(['custom_dataset']);
+    expect((await collection().uploadTypes('spatial')).map((t) => t.id)).toEqual(['spatialdata_zarr', 'custom_dataset']);
   });
 });
 
