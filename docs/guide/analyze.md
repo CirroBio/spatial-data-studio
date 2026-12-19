@@ -20,11 +20,16 @@ compute it. What it makes is kept with the data: in the
   **Groups** or **Text**: numbers when every value is one, groups when values repeat,
   text otherwise, and you can change each one, rename it, or leave it out. A cell the
   file doesn't name, or whose value is blank, gets no value. A column with the name of
-  one the cells already have replaces it in the next version. A file that names a cell
+  one the cells already have, and the position columns of a downloaded table, start
+  left out; tick one to add it, and an annotation of the same name is replaced in the
+  next version. A file that names a cell
   on more than one row can't be imported. Text is free text, such as a note per cell,
   kept with the cells. It is listed under Color by like a grouping, but with a different
   value on nearly every cell it gives each cell its own color, so the tissue stays colored
-  by the first column imported as numbers or groups.
+  by the first column imported as numbers or groups. To start a file from the cells' own names,
+  **Download the cell table** (the spot table, for spots) in the same panel: a row per
+  cell with its name, position and every annotation it has, from the version you're
+  looking at, unsaved changes included. Add columns to it and load it back.
 - **Find clusters**: Leiden clustering the way scanpy does it by default. Counts are
   normalized and log-transformed, the most variable genes go into a PCA, and Leiden
   works on the cells' nearest-neighbor graph. Resolution is yours to set. The report
@@ -66,6 +71,13 @@ Each column is written to `obs`: numbers as a `float32` array, or `float64` when
 order (`2` before `10`); text as a plain string array, a missing value as the empty
 string, as anndata writes a string column whose values don't repeat. Each is recorded
 in the version with the note *from* and the file's name.
+
+The downloaded table is a comma-separated file named after the store and its cells
+(`<store>-spots.csv`). Its first column, `spot_name` or `cell_name` (with `_2` added
+when the cells already have an annotation of that name), is the `obs` index; then the
+position as `<key>_x` and `<key>_y` from the `obsm` field the tissue view draws, such as
+`spatial_x` and `spatial_y`; then every `obs` column, groups and text as their values
+and numbers to `float32` precision, a missing value empty. Gene expression is not in it.
 
 </details>
 
