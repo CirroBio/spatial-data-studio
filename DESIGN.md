@@ -751,7 +751,12 @@ rule through `coordinates_key`: a custom function's `coords` param, the cellular
 neighborhoods windows, and a reflected function's `obsm`-bound param (squidpy's
 `spatial_key`) asked for, or defaulting to, `'spatial'` read `world_key` instead, so a
 kNN window or spatial graph on a CosMx section does not pair cells from different FOVs
-stacked on one origin. A row whose `region_key` value names
+stacked on one origin. A table whose regions share no system (steinbock: each sample a
+separate acquisition) has no `world_key` to move to, so `coordinates_key` leaves it on
+`obsm['spatial']` with every sample on one origin; there `separate_regions_key` names the
+`region_key` column, and cellular neighborhoods and the proximity test use it as their
+`library_key` when none is given, so windows and nearest-neighbor searches stay within a
+sample. A row whose `region_key` value names
 no declared region raises rather than silently going unplaced: nothing can position it,
 and leaving it undefined made the key match miss and fell the whole section back onto one
 FOV's origin. Two consequences: `get_affine6` is identity for such a table (taking `region[0]`

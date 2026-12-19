@@ -90,6 +90,13 @@ fields of view (CosMx), each cell's position within its own field is not where i
 sits on the slide, so the windows use the stitched slide coordinates instead and
 reach across field edges as the tissue does.
 
+Windows never cross from one sample into another. Give a sample column and each
+sample is windowed on its own. Leave it blank on a table of separately acquired
+samples that share no coordinates (steinbock, where every image has its own origin
+and nothing places one beside another), and each of those samples is windowed on
+its own anyway; otherwise all of them would sit on top of one another and every
+window would mix cells from different samples.
+
 **Citation:** Schürch et al., *Coordinated Cellular Neighborhoods Orchestrate
 Antitumoral Immunity at the Colorectal Cancer Invasive Front*, Cell
 182:1341–1359 (2020). The paper clusters the window compositions with k-means;
@@ -128,6 +135,13 @@ one type to the other against a label-permutation null, yielding a z-score for
 attraction (closer than chance) or avoidance (farther than chance). Distinct
 from squidpy's distance-binned `co_occurrence`. The plot step renders the
 pairwise z-score heatmap. Original method of this repo.
+
+Given a sample column, each cell's nearest neighbour is looked for only within its
+own sample, and the labels are shuffled only within each sample. Leaving it blank
+on a table of separately acquired samples that share no coordinates (steinbock)
+uses the table's own sample column, since those samples would otherwise sit on
+top of one another and a cell's nearest neighbour could be a cell from another
+sample at distance zero.
 
 **Citation:** Original permutation-based proximity/avoidance test implemented in
 this repository.

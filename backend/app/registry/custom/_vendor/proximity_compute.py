@@ -25,7 +25,10 @@ farther than chance" effect per ordered cell-type pair.
 COMPUTATIONAL APPROACH
 ------------------------------------------------------------------------------
   1. For each ordered pair (A -> B), compute the summary (median by default) of the
-     distance from every A cell to its nearest B cell, using a KD-tree per type.
+     distance from every A cell to its nearest B cell, using a KD-tree per type
+     (and per sample if a batch key is given: distances between cells of different
+     samples mean nothing, and on separately acquired samples that share one origin
+     they come out near zero).
   2. Build a null by permuting the cell-type labels many times (WITHIN each sample
      if a batch key is given) and recomputing the same statistic.
   3. Report a z-score (observed - null mean) / null sd and an empirical two-sided
@@ -67,31 +70,43 @@ class ProximityResult:
 # --------------------------------------------------------------------------- #
 # Nearest-neighbor distance statistic
 # --------------------------------------------------------------------------- #
-def _pair_statistic(coords, labels, categories, stat="median"):
+def _pair_statistic(coords, labels, categories, stat="median", batch=None):
     """(T, T) matrix of A->nearest-B distance summaries plus raw A->B distances.
 
     COMPUTATIONAL APPROACH
-        One KD-tree per cell type; for each source type A, query every A cell for
-        its nearest B cell (k=2 and drop self when A == B). Summarize with median
-        or mean.
+        One KD-tree per cell type (per sample if `batch` is given); for each source
+        type A, query every A cell for its nearest B cell in its own sample (k=2 and
+        drop self when A == B). An A cell whose sample holds no other B cell has no
+        distance for the pair. Summarize with median or mean.
     """
     T = len(categories)                                   # T = number of cell types
+    groups = ([np.ones(len(labels), dtype=bool)] if batch is None
+              else [batch == s for s in np.unique(batch)])  # groups = row mask per sample
+    pieces = {}                                           # pieces = per-sample distances per (A, B)
+    for rows in groups:                                   # rows = cells of one sample
+        xy, lab = coords[rows], labels[rows]              # xy, lab = that sample's cells
+        trees = {                                         # trees = KD-tree per type present here
+            c: cKDTree(xy[lab == c])
+            for c in categories if np.any(lab == c)
+        }
+        for a in categories:                              # a = source type name
+            A = xy[lab == a]                              # A = coordinates of type-A cells
+            if A.shape[0] == 0:                           # skip absent source type
+                continue
+            for b, tree in trees.items():                 # b, tree = target type and its index
+                if a == b and tree.n < 2:                 # no other cell of this type to reach
+                    continue
+                kq = 2 if a == b else 1                   # query 2 NNs for self-pairs (to drop self)
+                d, _ = tree.query(A, k=kq)                # d = nearest-B distance(s) for each A cell
+                d = d[:, 1] if a == b else np.asarray(d).ravel()  # drop self column when A == B
+                pieces.setdefault((a, b), []).append(d)
     mat = np.full((T, T), np.nan)                         # mat = (T, T) statistic matrix
     dist_store = {}                                       # dist_store = raw distances per (A, B)
-    trees = {                                             # trees = KD-tree per non-empty type
-        c: cKDTree(coords[labels == c])
-        for c in categories if np.any(labels == c)
-    }
     for i, a in enumerate(categories):                    # i, a = source type index/name
-        A = coords[labels == a]                           # A = coordinates of type-A cells
-        if A.shape[0] == 0:                               # skip absent source type
-            continue
         for j, b in enumerate(categories):                # j, b = target type index/name
-            if b not in trees:                            # skip absent target type
+            if (a, b) not in pieces:                      # no sample holds both types
                 continue
-            kq = 2 if a == b else 1                        # query 2 NNs for self-pairs (to drop self)
-            d, _ = trees[b].query(A, k=kq)                # d = nearest-B distance(s) for each A cell
-            d = d[:, 1] if a == b else np.asarray(d).ravel()  # drop self column when A == B
+            d = np.concatenate(pieces[(a, b)])            # d = every A cell's nearest-B distance
             mat[i, j] = np.median(d) if stat == "median" else np.mean(d)  # summarize
             dist_store[(a, b)] = d                        # keep raw distances for plotting
     return mat, dist_store
@@ -115,8 +130,8 @@ def proximity_test(
         For every ordered pair (A -> B), test whether A cells sit closer to /
         farther from B cells than random labeling would produce.
     COMPUTATIONAL APPROACH
-        Observed statistic vs. a label-permutation null (permuted within `batch`
-        if given). z-score and empirical two-sided p-value per pair.
+        Observed statistic vs. a label-permutation null, both within each `batch`
+        sample if given. z-score and empirical two-sided p-value per pair.
 
     Parameters
     ----------
@@ -124,7 +139,8 @@ def proximity_test(
     labels        (n_cells,) cell-type labels.
     n_perm        number of label permutations for the null.
     stat          "median" (robust) or "mean".
-    batch         (n_cells,) sample ids; labels are permuted within each sample.
+    batch         (n_cells,) sample ids; nearest neighbors are sought, and labels
+                  permuted, within each sample.
     random_state  seed.
     """
     coords = np.asarray(coords, dtype=float)              # coords = spatial coordinates
@@ -133,7 +149,7 @@ def proximity_test(
     rng = np.random.default_rng(random_state)             # rng = seeded RNG for permutations
     batch = None if batch is None else np.asarray(batch)  # batch = sample id per cell (or None)
 
-    observed, dist_store = _pair_statistic(coords, labels, categories, stat)  # observed statistic
+    observed, dist_store = _pair_statistic(coords, labels, categories, stat, batch)  # observed statistic
 
     T = len(categories)                                   # T = number of cell types
     null = np.full((n_perm, T, T), np.nan)                # null = permutation statistics
@@ -145,7 +161,7 @@ def proximity_test(
             for s in np.unique(batch):                    # s = one sample id
                 m = batch == s                            # m = cells in sample s
                 perm[m] = rng.permutation(labels[m])      # shuffle labels only within the sample
-        null[p], _ = _pair_statistic(coords, perm, categories, stat)  # null statistic for this perm
+        null[p], _ = _pair_statistic(coords, perm, categories, stat, batch)  # null statistic for this perm
 
     null_mean = np.nanmean(null, axis=0)                  # null_mean = mean statistic under null
     null_std = np.nanstd(null, axis=0) + 1e-12            # null_std = sd under null (guarded)
@@ -187,7 +203,7 @@ def proximity_adata(
 
     COMPUTATIONAL APPROACH
         Pull coordinates from ``adata.obsm[spatial_key]`` and labels from
-        ``adata.obs``; permute within ``library_key`` if given; write z-score and
+        ``adata.obs``; search and permute within ``library_key`` if given; write z-score and
         p-value DataFrames to ``adata.uns[key_added]``.
     """
     coords = np.asarray(adata.obsm[spatial_key])          # coords = spatial coordinates

@@ -121,7 +121,8 @@ backend/    FastAPI app
                   path (raster_base_url, zarr_group_path, contrast_limits, is_rgb)
   app/sessions/transform.py  which obsm key holds world coordinates and the points->world
                   affine (world_space/world_key/world_xy), and the key compute steps read
-                  for 'spatial' (coordinates_key) — change coordinate handling here,
+                  for 'spatial' (coordinates_key) or the column keeping separately
+                  acquired regions apart (separate_regions_key) — change coordinate handling here,
                   not at the call sites, so every consumer keeps agreeing
   app/rasters.py  ingest-time re-tiling into a tile-chunked pyramid; the resulting
                   per-session on-disk zarr store is also served raw (see the raster route)
