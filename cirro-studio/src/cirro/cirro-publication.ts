@@ -46,7 +46,7 @@ import {
 } from "@cirrobio/api-client";
 import { ApiError, DataService, DownloadableFile, FileService, GetSignedUrlOptions, ProjectFileAccessContext } from "@cirrobio/sdk";
 
-export const SHIM_VERSION = 4;
+export const SHIM_VERSION = 5;
 
 // ---------------------------------------------------------------------------------------------
 // Data sources: what an app constructs instead of DataService and FileService.
@@ -92,11 +92,14 @@ export class PassThroughFileService extends FileService {
  * Percent-encodes each path segment of a file URL joined from raw manifest paths, as the SDK's
  * ManifestParser joins `${domain}/${path}`. S3 reads a literal "+" in a path as a space, so a
  * file named "IgM+" is unreadable unless encoded. The base URL itself must not be percent-encoded.
+ * A "." or ".." segment is refused: the browser would resolve it, leaving the dataset.
  */
 export function encodeFileUrl(url: string): string {
   const match = /^([a-z][a-z0-9+.-]*:\/\/[^/]*)(\/.*)?$/i.exec(url);
   const [origin, path] = match ? [match[1], match[2] ?? ""] : ["", url];
-  return origin + path.split("/").map(encodeURIComponent).join("/");
+  const segments = path.split("/");
+  if (segments.some(isDotSegment)) throw new Error(`A file path may not hold "." or ".." segments: ${url}`);
+  return origin + segments.map(encodeURIComponent).join("/");
 }
 
 const API_BASE_PATH = "/api";
@@ -322,6 +325,14 @@ const DEFAULT_MANIFEST_LIMIT = 20000;
 // Publication format version 2: one project per publication root (see SPEC.md).
 const V2 = "v2";
 const SEGMENT = "([^/:]+)";
+/**
+ * Every ID in a route, checked after decoding. Cirro's IDs are UUIDs or names like
+ * "process-nf-core-rnaseq-3_8"; this also keeps an encoded "..", "/" or "%" out of document addresses.
+ */
+export const PUBLICATION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+// Every segment of a key within a publication: no "." or "..", nothing that needs encoding.
+const KEY_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const EMPTY_PAGE = { data: [], nextToken: null };
 
 /**
  * A fetch that serves Cirro API read routes from a publication; every other route is a 404. A
@@ -332,7 +343,12 @@ export function createPublicationFetch(options: PublicationOptions): FetchAPI {
   const baseUrl = stripTrailing(options.baseUrl, "/");
   const fetchDocument = options.fetch ?? ((input, init) => fetch(input, init));
 
-  const resolve = (rel: string) => `${baseUrl}/${rel}`;
+  /** The URL of a key within the publication; `rel` may come from a document, so each segment is checked. */
+  function resolve(rel: string): string {
+    if (typeof rel !== "string") throw new HttpError(502, "A publication document lacks a key it should hold");
+    if (!rel.split("/").every(segment => KEY_SEGMENT.test(segment))) throw new HttpError(404, `Not a key within the publication: ${rel}`);
+    return `${baseUrl}/${rel}`;
+  }
 
   async function document(rel: string): Promise<any> {
     const response = await fetchDocument(resolve(rel));
@@ -444,11 +460,31 @@ export function createPublicationFetch(options: PublicationOptions): FetchAPI {
     ["GET", route(`/projects/${SEGMENT}/dashboards/${SEGMENT}`), ({ params: [, id] }) => document(`${V2}/dashboards/${id}.json`)],
     ["GET", /^\/processes$/, () => optionalIndex(`${V2}/processes/index.json`, [])],
     ["GET", route(`/processes/${SEGMENT}`), processDetail],
+    // Read routes for objects a publication never holds (SPEC.md, "Not published") answer as an
+    // empty Cirro project does, so an app that lists them at start-up still opens.
+    ["GET", route(`/projects/${SEGMENT}/shares`), async () => []],
+    ["GET", route(`/projects/${SEGMENT}/samples`), async () => EMPTY_PAGE],
+    ["GET", route(`/projects/${SEGMENT}/files`), async () => ({ ...EMPTY_PAGE, totalCount: 0 })],
+    ["GET", route(`/projects/${SEGMENT}/execution`), async () => ({})],
+    ["GET", route(`/projects/${SEGMENT}/workspaces`), async () => []],
+    ["GET", route(`/projects/${SEGMENT}/references`), async () => []],
+    ["GET", route(`/projects/${SEGMENT}/sheets/${SEGMENT}/jobs`), async () => []],
+    ["GET", route(`/projects/${SEGMENT}/sheets/${SEGMENT}/mappings`), async () => []],
+    ["GET", /^\/reference-types$/, async () => []],
+    ["GET", /^\/workspace-environments$/, async () => []],
   ];
 
   return async (input, init) => {
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, "http://publication.invalid");
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    // URL parsing resolves "..", "%2e%2e" and "\" in a path, and drops tabs and line breaks (so
+    // ".\t." becomes ".."), which would turn a request for an ID of ".." into a request for another
+    // route; refuse those before parsing. The SDK passes strings. A URL or Request has resolved its
+    // dot segments already, so only the ID and key checks below apply to one.
+    if (/[\t\n\r]/.test(href) || rawPath(href).split(/[/\\]/).some(isEncodedDotSegment)) {
+      return jsonResponse(404, { message: `Not a publication route: ${href}` });
+    }
+    const url = new URL(href, "http://publication.invalid");
     if (!url.pathname.startsWith(API_BASE_PATH)) {
       return jsonResponse(404, { message: `Not an API request: ${url.pathname}` });
     }
@@ -458,7 +494,7 @@ export function createPublicationFetch(options: PublicationOptions): FetchAPI {
       if (!match) continue;
       try {
         const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-        const params = match.slice(1).map(decodeURIComponent);
+        const params = match.slice(1).map(decodeId);
         return jsonResponse(200, await handler({ params, query: url.searchParams, body }));
       } catch (e) {
         if (e instanceof HttpError) return jsonResponse(e.status, { message: e.message });
@@ -472,6 +508,32 @@ export function createPublicationFetch(options: PublicationOptions): FetchAPI {
 
 function route(pattern: string): RegExp {
   return new RegExp(`^${pattern}$`);
+}
+
+/** Decodes a route parameter and checks it against PUBLICATION_ID; anything else is a 404. */
+function decodeId(param: string): string {
+  let id: string;
+  try {
+    id = decodeURIComponent(param);
+  } catch {
+    throw new HttpError(404, `Not a valid ID: ${param}`);
+  }
+  if (!PUBLICATION_ID.test(id)) throw new HttpError(404, `Not a valid ID: ${id}`);
+  return id;
+}
+
+/** The path of a URL or path-only reference, as written: before any resolution of dot segments. */
+function rawPath(href: string): string {
+  return href.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/\\]*/i, "").split(/[?#]/, 1)[0];
+}
+
+function isDotSegment(segment: string): boolean {
+  return segment === "." || segment === "..";
+}
+
+/** "." or "..", also percent-encoded, as URL parsing recognizes them. */
+function isEncodedDotSegment(segment: string): boolean {
+  return /^(\.|%2e){1,2}$/i.test(segment);
 }
 
 function jsonResponse(status: number, body: unknown): Response {
