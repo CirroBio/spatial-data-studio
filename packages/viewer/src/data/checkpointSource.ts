@@ -316,6 +316,9 @@ export interface CheckpointHandle {
   // lists it; empty when the store has none. Separate from the open so that a damaged
   // element costs the annotations, not the whole checkpoint.
   readShapeAnnotations(): Promise<ShapeAnnotation[]>;
+  // Each cell's name (the obs index), or with `column`, that obs column's values as text:
+  // what a table of cells from elsewhere is matched against.
+  readCellLabels(column?: string): Promise<string[]>;
   // The `tables/<key>` the source reads, so a host can point another AnnData reader
   // at the same table.
   tableKey: string;
@@ -676,7 +679,15 @@ export async function openCheckpointStore(
     return decode(bytes);
   }
 
-  return { source, appState, figures: sidecar.figures ?? {}, fields, readShapeAnnotations, tableKey: table };
+  async function readCellLabels(column?: string): Promise<string[]> {
+    if (column === undefined) {
+      const indexName = (await readGroupAttrs(root, `tables/${table}/obs`))?._index as string ?? '_index';
+      return readStringColumn(root, `tables/${table}/obs/${indexName}`);
+    }
+    return (await readObsValues(root, table, column)).map(String);
+  }
+
+  return { source, appState, figures: sidecar.figures ?? {}, fields, readShapeAnnotations, readCellLabels, tableKey: table };
 }
 
 // The inventory the Color By / obsm pickers read, in the shape `GET /api/sessions/{id}`

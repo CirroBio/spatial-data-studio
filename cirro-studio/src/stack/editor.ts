@@ -15,9 +15,13 @@ const ARRAY_ATTRS = { 'encoding-type': 'array', 'encoding-version': '0.2.0' };
 const STRING_ARRAY_ATTRS = { 'encoding-type': 'string-array', 'encoding-version': '0.2.0' };
 const DICT_ATTRS = { 'encoding-type': 'dict', 'encoding-version': '0.1.0' };
 
+// `text` is free text, one string per cell, written as a plain `string-array`: what
+// anndata writes for a string column whose values don't repeat. A missing value is the
+// empty string, since a string-array has no mask.
 export type ObsColumn =
   | { kind: 'categorical'; categories: string[]; codes: Int32Array }
-  | { kind: 'numeric'; values: Float32Array | Float64Array };
+  | { kind: 'numeric'; values: Float32Array | Float64Array }
+  | { kind: 'text'; values: string[] };
 
 export type DataFrameColumn = NumericArray | string[];
 
@@ -163,6 +167,8 @@ export class StackEditor {
         objects.set(`${path}/zarr.json`, encodeJson(groupDoc(attrs)));
         add(`${path}/codes`, await numericArray(`${path}/codes`, narrowCodes(column.codes, column.categories.length), [n], ARRAY_ATTRS));
         add(`${path}/categories`, await stringArray(`${path}/categories`, column.categories, [column.categories.length], STRING_ARRAY_ATTRS));
+      } else if (column.kind === 'text') {
+        add(path, await stringArray(path, column.values, [n], STRING_ARRAY_ATTRS));
       } else {
         add(path, await numericArray(path, column.values, [n], ARRAY_ATTRS));
       }

@@ -34,6 +34,8 @@ print(json.dumps({
   "label": [str(v) for v in t.obs["browser_label"].iloc[:4]],
   "categories": list(t.obs["browser_label"].cat.categories),
   "score": float(t.obs["browser_score"].iloc[5]),
+  "note": [str(v) for v in t.obs["browser_note"].iloc[:2]],
+  "flat_note": str(flat.obs["browser_note"].iloc[0]),
   "has_leiden": "leiden" in t.obs.columns,
   "umap2": t.obsm["X_browser"].shape[1],
   "figure": json.loads(t.uns["spatial_data_studio"]["figures"]["f1"])["title"],
@@ -67,7 +69,7 @@ describe.skipIf(!existsSync(PYTHON))('versions read from Python', () => {
       write(join(root, 'v1/data', f.name), f.bytes);
     }
 
-    // Version 2 on top: a numeric column, a figure, and a deleted column from the base.
+    // Version 2 on top: a numeric column, a text column, a figure, and a deleted column from the base.
     const v2 = new MemoryLayer();
     const saved1 = new MemoryLayer();
     saved1.put(v1.objects);
@@ -75,6 +77,7 @@ describe.skipIf(!existsSync(PYTHON))('versions read from Python', () => {
     const e2 = new StackEditor(store2, v2);
     const changes2 = [
       await e2.setObs('table', 'browser_score', { kind: 'numeric', values: Float32Array.from({ length: n }, (_, i) => i / 2) }),
+      await e2.setObs('table', 'browser_note', { kind: 'text', values: Array.from({ length: n }, (_, i) => (i === 1 ? '' : `cell ${i} – fold`)) }),
       await e2.setUns('table', ['spatial_data_studio', 'figures', 'f1'], { kind: 'string', value: JSON.stringify({ title: 'Tissue' }) }),
       await e2.deleteObs('table', 'leiden'),
     ];
@@ -87,7 +90,7 @@ describe.skipIf(!existsSync(PYTHON))('versions read from Python', () => {
     });
     const result = JSON.parse(out.trim().split('\n').pop()!);
     expect(result).toEqual({
-      n, label: ['in', 'out', 'in', 'out'], categories: ['in', 'out'], score: 2.5, has_leiden: false,
+      n, label: ['in', 'out', 'in', 'out'], categories: ['in', 'out'], score: 2.5, note: ['cell 0 – fold', ''], flat_note: 'cell 0 – fold', has_leiden: false,
       umap2: 2, figure: 'Tissue', flat_label: ['in', 'out', 'in', 'out'], versions: 2,
     });
   }, 120_000);

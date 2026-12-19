@@ -21,7 +21,9 @@ instead of embedding the whole app in an iframe. **One source of truth for the c
   saved SVG/PDF/PNG figures without a backend.
   `readShapeAnnotations()` on the same handle returns the store's drawn shape
   annotations as `ShapeAnnotation`s (empty without an `annotations` element), ready for
-  the host's `annotations.shapeAnnotations`.
+  the host's `annotations.shapeAnnotations`. `readCellLabels(column?)` returns each
+  cell's name (the `obs` index), or an `obs` column's values as text, for a host that
+  matches a table of cells from elsewhere to the store's cells.
   A host that assembles the zarrita store itself — the web app stacks saved versions
   over a base store — opens it with `openCheckpointStore(store, id)` instead;
   `openZarrStore(target, refreshUrl, folder)` is the store `openCheckpoint` would have

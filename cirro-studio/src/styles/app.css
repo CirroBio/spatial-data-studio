@@ -418,6 +418,8 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 .field-list { list-style: none; margin: 0; padding: 0; display: grid; }
 .field-row { display: grid; grid-template-columns: 1fr auto; gap: 2px var(--sds-space-2); padding: 6px 0; border-bottom: 1px solid var(--sds-color-border); font-size: var(--sds-text-sm); }
 .field-name { font-weight: var(--sds-weight-medium); overflow-wrap: anywhere; }
+.import-row .check { display: flex; align-items: center; gap: var(--sds-space-2); }
+.import-row .input { min-width: 0; }
 .field-actions { grid-column: 1 / -1; display: flex; gap: var(--sds-space-3); }
 .result-table { width: 100%; border-collapse: collapse; font-size: var(--sds-text-sm); font-variant-numeric: tabular-nums; }
 .result-table th, .result-table td { padding: 3px 6px; text-align: right; border-bottom: 1px solid var(--sds-color-border); white-space: nowrap; }

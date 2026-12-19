@@ -12,6 +12,19 @@ compute it. What it makes is kept with the data: in the
   name another) or one you have. With the lasso, drag around the cells (each loop adds to
   the selection when you let go) or click point by point; or drag a circle, ellipse, square
   or rectangle. While you draw, hold Space and drag to pan.
+- **Import annotations**: add columns from a table made elsewhere, such as cell types
+  from another tool or a pathologist's review, as a CSV or tab-separated file with a row
+  per cell. One column names the cell; the app finds which one, and whether it matches
+  the cells' names or another of their annotations, and says how many cells matched and
+  how many rows name no cell in the store. Every other column is added as **Numbers**,
+  **Groups** or **Text**: numbers when every value is one, groups when values repeat,
+  text otherwise, and you can change each one, rename it, or leave it out. A cell the
+  file doesn't name, or whose value is blank, gets no value. A column with the name of
+  one the cells already have replaces it in the next version. A file that names a cell
+  on more than one row can't be imported. Text is free text, such as a note per cell,
+  kept with the cells. It is listed under Color by like a grouping, but with a different
+  value on nearly every cell it gives each cell its own color, so the tissue stays colored
+  by the first column imported as numbers or groups.
 - **Find clusters**: Leiden clustering the way scanpy does it by default. Counts are
   normalized and log-transformed, the most variable genes go into a PCA, and Leiden
   works on the cells' nearest-neighbor graph. Resolution is yours to set. The report
@@ -36,6 +49,25 @@ compute it. What it makes is kept with the data: in the
 
 An analysis that works on groups starts on the column the tissue is colored by, when
 that column has groups (at least two, and no more than 100); choose another as you like.
+
+<details>
+<summary>What Import annotations reads and writes</summary>
+
+The file is a `.csv`, `.tsv` or `.txt`, its first line the column names. It is
+tab-separated when that line holds a tab, comma-separated otherwise; quoted values may
+hold commas, quotes (doubled) and line breaks. A blank value, `NA`, `NaN`, `N/A`, `null`,
+`None` or `<NA>` (in any case) is missing. A column becomes groups when it has at most
+1,000 different values and they repeat (no more than half as many as the values
+present). The key is matched exactly, after trimming spaces at either end, against the
+table's `obs` index or the `obs` column you choose.
+
+Each column is written to `obs`: numbers as a `float32` array, or `float64` when
+`float32` would round a value; groups as a pandas Categorical, its categories in natural
+order (`2` before `10`); text as a plain string array, a missing value as the empty
+string, as anndata writes a string column whose values don't repeat. Each is recorded
+in the version with the note *from* and the file's name.
+
+</details>
 
 The gene analyses need the store's expression matrix. Stores saved without one still
 offer labelling, neighborhoods, niches and figures, and the drawer names the analyses they
