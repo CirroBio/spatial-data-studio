@@ -173,7 +173,22 @@ annotations that persist with the dataset are drawn from the left panel's
 *Switch to cell-boundary rendering to draw each cell as its actual segmentation
 shape rather than a point — pick the shape set (here `cell_boundaries`) and choose
 whether each boundary is a filled shape or an outline (with an adjustable line
-width), colored by the cell's value either way.*
+width), colored by the cell's value either way. A CosMx export holds its
+segmentation only as an image of masks for each field of view, so reading one traces
+each cell's mask into its outline. Steinbock and MCMICRO results hold masks the same
+way and are not traced, so they stay points.*
+
+<details>
+<summary>How CosMx outlines are traced</summary>
+
+Each FOV's `CellLabels` mask becomes polygons placed by that FOV's own transform onto
+the stitched slide, all in one `cell_boundaries` shapes element for the section. Each
+polygon is named after its cell (`<cell_ID>_<fov>`, the table's cell names), since
+`cell_ID` alone repeats in every FOV. A mask with no cell in the table gets no polygon;
+a cell that a filter later removes keeps its polygon, drawn with no cell's color, as
+Xenium's are.
+
+</details>
 
 ### Annotate
 

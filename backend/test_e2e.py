@@ -1125,23 +1125,9 @@ def run_multiregion_boundary_placement(client, sid, staging):
     polygons at half their true coordinates, stacked on the first FOV rather than spread
     over the section. The round trip against `/geoarrow` then pins that the browser's
     numbers and the live route's agree."""
-    import zipfile as _zip
-
-    import geopandas as gpd
-    import zarr
-
-    from app.persistence.store import VIEWER_GROUP
     from app.sessions import transform
 
-    out = os.path.join(staging, "cosmx_boundaries.zarr.zip")
-    sv = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()
-    assert wait_job(client, sid, sv["job_id"], timeout=300)["status"] == "completed", sv
-    with tempfile.TemporaryDirectory() as tmp:
-        with _zip.ZipFile(out) as zf:
-            zf.extractall(tmp)
-        sidecar = dict(zarr.open_group(tmp, mode="r")[VIEWER_GROUP].attrs)
-        gdf = gpd.read_parquet(os.path.join(tmp, "shapes", "cell_boundaries", "shapes.parquet"))
-
+    sidecar, gdf = _save_boundaries(client, sid, os.path.join(staging, "cosmx_boundaries.zarr.zip"))
     table_key = sidecar["table_keys"][0]
     assert transform.is_identity(sidecar["coords_transform"][table_key]), \
         "fixture no longer exercises the divergence: the table has a region affine"
@@ -1151,6 +1137,26 @@ def run_multiregion_boundary_placement(client, sid, staging):
     print(f"[ok] multi-region boundaries are baked with their own {scale:g}x transform, "
           f"not the table's identity coords_transform")
     run_shape_placement_check(client, sid, sidecar, gdf)
+
+
+def _save_boundaries(client, sid, out):
+    """Save the session to `out` and read back the viewer sidecar's attrs and the
+    `cell_boundaries` parquet as written."""
+    import zipfile as _zip
+
+    import geopandas as gpd
+    import zarr
+
+    from app.persistence.store import VIEWER_GROUP
+
+    sv = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()
+    assert wait_job(client, sid, sv["job_id"], timeout=300)["status"] == "completed", sv
+    with tempfile.TemporaryDirectory() as tmp:
+        with _zip.ZipFile(out) as zf:
+            zf.extractall(tmp)
+        sidecar = dict(zarr.open_group(tmp, mode="r")[VIEWER_GROUP].attrs)
+        gdf = gpd.read_parquet(os.path.join(tmp, "shapes", "cell_boundaries", "shapes.parquet"))
+    return sidecar, gdf
 
 
 def run_shape_placement_check(client, sid, sidecar, gdf):
@@ -3323,7 +3329,13 @@ def _write_cosmx_outs(path, dataset_id, fov_origins, fov_px, per_fov, empty_fovs
     `spatialdata_io.cosmx` reader it yields the multi-*region* store no test-data fixture
     has: one labels element per FOV, each with its own transform, and a table whose
     `obsm['spatial']` is FOV-local. Every cell of an FOV in `empty_fovs` has zero
-    counts, like a failed FOV in a real export."""
+    counts, like a failed FOV in a real export.
+
+    Each label image holds a 12 px square per cell, stored upside down: the reader flips
+    every CellLabels image vertically (`da.flip(axis=0)`) so that its rows run the way
+    the local pixel coordinates do, and only a mask stored the other way round lands on
+    its cell. Each also holds one mask, value `per_fov + 1`, with no row in the
+    metadata or counts, like a segmented object the export did not keep as a cell."""
     import numpy as np
     import pandas as pd
     from PIL import Image
@@ -3358,7 +3370,9 @@ def _write_cosmx_outs(path, dataset_id, fov_origins, fov_px, per_fov, empty_fovs
         for i in range(per_fov):
             x, y = int(lx[i]), int(ly[i])
             lab[max(0, y - 6):y + 6, max(0, x - 6):x + 6] = i + 1
-        Image.fromarray(lab).save(os.path.join(path, "CellLabels", f"{dataset_id}_F{fov:03d}.tif"))
+        lab[2:8, 2:8] = per_fov + 1
+        Image.fromarray(np.flipud(lab)).save(
+            os.path.join(path, "CellLabels", f"{dataset_id}_F{fov:03d}.tif"))
 
 
 # How much larger the stitched slide is than the space the synthetic CosMx boundaries
@@ -3581,6 +3595,87 @@ def run_cosmx_empty_fov_save_flow(client):
             assert client.delete(f"/api/sessions/{s}").status_code == 200
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+
+def run_cosmx_cell_outlines_flow(client):
+    """A CosMx read traces each cell's mask into a polygon that sits on its own cell.
+
+    spatialdata-io's cosmx reader loads segmentation only as one labels raster per FOV,
+    and the outline layer draws polygons, so a CosMx section stayed dots at every zoom.
+    The read now traces the masks into one `cell_boundaries` element over the whole
+    section (registry/reader_fixes.py). Every FOV numbers its cells from 1, so a polygon
+    keyed by its mask value would match the first FOV's cell of that number; this checks
+    each one lands on, and maps to, the cell of its own FOV. FOV 3's cells all have zero
+    counts, so after the cell filter its outlines must map to no row rather than to
+    another FOV's cell with the same number."""
+    import numpy as np
+    import shapely
+
+    from app.deps import MANAGER
+    from app.registry.reader_fixes import CELL_OUTLINES
+    from app.sessions import transform
+    from app.transport import geometry
+
+    dataset_id, fov_px, per_fov, empty = "sdscosmxoutlines", 256, 9, 3
+    fov_origins = {1: (0, 0), 2: (2000, 0), 3: (0, 2000), 4: (2000, 2000)}
+    staging = tempfile.mkdtemp(dir=str(config.DATA_DIR))  # sessions only read under DATA_DIR
+    try:
+        outs = os.path.join(staging, "outs")
+        _write_cosmx_outs(outs, dataset_id, fov_origins, fov_px, per_fov, empty_fovs=(empty,))
+        r = client.post("/api/sessions", json={"source": {
+            "kind": "read", "namespace": "io", "function": "cosmx",
+            "params": {"path": outs, "transcripts": False}}})
+        assert r.status_code == 200, r.text
+        sid = r.json()["id"]
+        st = poll(client, sid, lambda s: s["summary"]["status"] in ("ready", "errored"))
+        assert st["summary"]["status"] == "ready", f"cosmx read errored: {st['summary']}"
+
+        sess = MANAGER.get(sid)
+        table = sess.active_table()
+        gdf = sess.sdata.shapes[CELL_OUTLINES]
+        assert geometry.is_polygonal(gdf), f"'{CELL_OUTLINES}' is not polygonal"
+        assert sorted(gdf.index) == sorted(table.obs_names), \
+            "outlines are not one per table row (a stray mask or a missing cell)"
+
+        cells = geometry.cell_index(table, list(gdf.index))
+        assert (cells >= 0).all(), "an outline maps to no row"
+        assert list(table.obs_names[cells]) == list(gdf.index), \
+            "an outline maps to another cell's row (keyed by the per-FOV cell_ID?)"
+
+        m = geometry.element_to_world(sess.sdata, table, CELL_OUTLINES, gdf)
+        centroids = shapely.get_coordinates(shapely.centroid(gdf.geometry.to_numpy()))
+        placed = transform.apply_affine6_xy(transform.affine6(m), centroids)
+        offset = np.hypot(*(placed - transform.world_xy(sess.sdata, table)[cells]).T)
+        rows = table.obs["fov_labels"].astype(str).to_numpy()[cells]
+        assert len(set(rows)) == len(fov_origins), "outlines do not cover every FOV"
+        # The fixture's squares are drawn at whole pixels around a fractional centre.
+        assert offset.max() < 1.0, \
+            f"outline centroids sit up to {offset.max():.2f} px from their cells"
+        print(f"[ok] {len(gdf)} CosMx outlines over {len(fov_origins)} FOVs each map to "
+              f"their own cell and sit within {offset.max():.2f} px of it")
+
+        job = client.post(f"/api/sessions/{sid}/jobs", json={
+            "namespace": "sc.pp", "function": "filter_cells", "params": {"min_counts": 1}}).json()
+        assert wait_job(client, sid, job["job_id"])["status"] == "completed", \
+            "filter_cells did not complete"
+        sess = MANAGER.get(sid)
+        table = sess.active_table()
+        gdf = sess.sdata.shapes[CELL_OUTLINES]
+        cells = geometry.cell_index(table, list(gdf.index))
+        dropped = gdf.index.str.endswith(f"_{empty}")
+        assert (cells[dropped] == -1).all(), "a filtered-out cell's outline maps to a row"
+        assert (cells[~dropped] >= 0).all() and \
+            list(table.obs_names[cells[~dropped]]) == list(gdf.index[~dropped]), \
+            "a kept cell's outline lost or changed its row after the filter"
+        print(f"[ok] after the cell filter, FOV {empty}'s {int(dropped.sum())} outlines map "
+              f"to no row and the other {int((~dropped).sum())} keep their cells")
+
+        sidecar, saved = _save_boundaries(client, sid, os.path.join(staging, "cosmx_outlines.zarr.zip"))
+        run_shape_placement_check(client, sid, sidecar, saved)
+
+        assert client.delete(f"/api/sessions/{sid}").status_code == 200
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
 
 def _write_steinbock_outs(path, samples, markers, side, cells_per_side):
     """A minimal steinbock output folder: `cells.h5ad`, one OME-TIFF per sample under
@@ -4362,6 +4457,7 @@ def main():
         run_subset_coordinate_space_flow(client)
         run_cosmx_multiregion_flow(client)
         run_cosmx_empty_fov_save_flow(client)
+        run_cosmx_cell_outlines_flow(client)
         run_steinbock_channel_names_flow(client)
         if have_fixture(XENIUM, "subset coordinate-space flow"):
             run_xenium_subset_space_flow(client)
