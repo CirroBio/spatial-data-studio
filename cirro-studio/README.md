@@ -306,22 +306,34 @@ What changes inside the gallery:
   files: no inline scripts, no `eval` or `new Function`, and no code from a `blob:` or
   `data:` address. The app's two workers (`src/analysis/worker.ts` and the viewer's
   `matrixWorker.ts`) load from files in the build. OME-TIFF images decode on the main
-  thread, with no geotiff decoder `Pool`. Three dependencies bundle code that breaks
-  these rules, but the app never reaches it:
-  - `@geoarrow/deck.gl-layers` 0.3 builds its earcut worker from a blob, through
-    threads.js. It does that only when `earcutWorkerUrl` is set, and the app's one polygon
-    layer sets it to `null` (`usePolygonBbox.ts` in `packages/viewer`).
-  - loaders.gl's `WorkerThread` wraps a worker's address in a blob. The app uses no
-    loader that runs on a worker.
-  - apache-arrow 18's `createIsValidFunction` calls `new Function`. Only builders made
-    from JavaScript values (`vectorFromArray`, `makeBuilder`) call it. The app builds its
-    tables from typed arrays (`makeTable`, `makeData`), which use no builder.
+  thread, with no geotiff decoder `Pool`.
+  - **zstd.** zarrita (its own copy and Viv's) reads zstd chunks with numcodecs' zstd, an
+    Emscripten build that makes functions with the `Function` constructor. The Studio
+    writes its checkpoints' images with zstd. So the gallery build points
+    `numcodecs/zstd` at `src/cirro/zstd.ts` (`vite.config.ts`), which decodes the same
+    chunks with fzstd in plain JavaScript. The standalone build keeps numcodecs' zstd.
+  - **Blosc and LZ4 still break the rules.** numcodecs' blosc and lz4 are the same kind of
+    build, and there is no plain-JavaScript replacement for them. A Zarr store compressed
+    with either one, such as a Zarr v2 store written with zarr-python's default Blosc
+    compressor, fails to load in the gallery.
+  - **Unreached.** Three more dependencies bundle code that breaks the rules, but the app
+    never reaches it:
+    - `@geoarrow/deck.gl-layers` 0.3 builds its earcut worker from a blob, through
+      threads.js. It does that only when `earcutWorkerUrl` is set, and the app's one
+      polygon layer sets it to `null` (`usePolygonBbox.ts` in `packages/viewer`).
+    - loaders.gl's `WorkerThread` wraps a worker's address in a blob. The app uses no
+      loader that runs on a worker.
+    - apache-arrow 18's `createIsValidFunction` calls `new Function`. Only builders made
+      from JavaScript values (`vectorFromArray`, `makeBuilder`) call it. The app builds
+      its tables from typed arrays (`makeTable`, `makeData`), which use no builder.
 
   A dependency upgrade, or a new use of any of these, can bring that code back into use.
-  Search the gallery build for `createObjectURL`, `new Function` and `importScripts` to
-  find it again. Before each release, open the build in the gallery in Chrome and check
-  the console for content-security-policy errors. The built-in browser in Claude's
-  desktop app can't run the gallery's service worker.
+  To find it again, search the gallery build for `createObjectURL`, `new Function`,
+  `=Function` (Emscripten's form) and `importScripts`. Before each release, open the build
+  in the gallery in Chrome, load a checkpoint's image, and check the console for
+  content-security-policy errors. The gallery's `npm run headless` can run the build
+  without a Cirro account, but its stand-in tenant has no spatial data. The built-in
+  browser in Claude's desktop app can't run the gallery's service worker.
 
 `src/cirro/cirro-gallery-sdk.ts`, `cirro-gallery.js` and `cirro-gallery-types/` are
 copies from the gallery's repository (`client/sdk/` and the built `client/dist/`); as with

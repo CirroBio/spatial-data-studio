@@ -33,6 +33,7 @@
     "apache-arrow": "^18.0.0",
     "d3-hierarchy": "^3.1.2",
     "d3-scale": "^4.0.2",
+    "fzstd": "0.1.1",
     "jspdf": "4.2.1",
     "oidc-client-ts": "3.5.0",
     "react": "^19.2.8",
