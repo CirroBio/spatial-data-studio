@@ -117,6 +117,13 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
+      - name: Check vendored packages
+        # vendor/ against its lock (offline), then the lock against cirro-gallery-packages.
+        # Both on the clean checkout, before npm ci (tools/vendor-packages.mjs).
+        run: |
+          node tools/vendor-packages.mjs check
+          node tools/vendor-packages.mjs verify
+
       - name: Install, lint, typecheck, build
         # One npm workspace: packages/viewer (@cirrobio/spatial-viewer), frontend, and
         # the Cirro app (cirro-studio), whose tests include reading a version it wrote

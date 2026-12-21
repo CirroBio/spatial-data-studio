@@ -15,6 +15,7 @@
     "@cirrobio/sdk": "0.13.39",
     "@cirrobio/spatial-viewer": "*",
     "@cirrobio/studio-ui": "*",
+    "@cirrobio/zarr-codecs-js": "file:../vendor/zarr-codecs-js",
     "@radix-ui/react-slider": "^1.4.5",
     "@radix-ui/react-tabs": "^1.1.0",
     "@deck.gl/core": "^9.0.0",
