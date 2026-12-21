@@ -46,6 +46,8 @@ export default defineConfig(({ mode }) => ({
       '@cirrobio/spatial-viewer': resolve(__dirname, '../packages/viewer/src/index.ts'),
       // The Studio's own display settings, so the two apps show the same panel.
       '@cirrobio/studio-ui': resolve(__dirname, '../packages/studio-ui/src/index.ts'),
+      // The gallery's script rules refuse numcodecs' zstd (src/cirro/zstd.ts says why).
+      ...(mode === GALLERY_MODE ? { 'numcodecs/zstd': resolve(__dirname, 'src/cirro/zstd.ts') } : {}),
     },
   },
   optimizeDeps: { include: ['@vivjs/loaders', '@vivjs/layers'] },
