@@ -46,7 +46,7 @@ import {
 } from "@cirrobio/api-client";
 import { ApiError, DataService, DownloadableFile, FileService, GetSignedUrlOptions, ProjectFileAccessContext } from "@cirrobio/sdk";
 
-export const SHIM_VERSION = 5;
+export const SHIM_VERSION = 6;
 
 // ---------------------------------------------------------------------------------------------
 // Data sources: what an app constructs instead of DataService and FileService.
@@ -558,16 +558,22 @@ const MAX_IN_VALUES = 1000;
 
 const ROW_ID_COLUMN = "_row_id";
 
-const SINGLE_VALUE_OPERATORS: Partial<Record<FilterOperator, string>> = {
-  [FilterOperator.Equals]: "=",
-  [FilterOperator.NotEquals]: "!=",
-  [FilterOperator.GreaterThan]: ">",
-  [FilterOperator.GreaterThanOrEquals]: ">=",
-  [FilterOperator.LessThan]: "<",
-  [FilterOperator.LessThanOrEquals]: "<=",
-  [FilterOperator.Like]: "LIKE",
-  [FilterOperator.NotLike]: "NOT LIKE",
-};
+// Request bodies are parsed JSON from the caller, so every value that reaches SQL other than as a
+// quoted literal or identifier is checked against a fixed list here, whatever its declared type.
+const SORT_ORDERS = new Set(["ASC", "DESC"]);
+const LOGICAL_OPERATORS = new Set(["AND", "OR"]);
+
+// Maps, not object literals: a lookup on an object also finds inherited keys such as "constructor".
+const SINGLE_VALUE_OPERATORS = new Map<string, string>([
+  [FilterOperator.Equals, "="],
+  [FilterOperator.NotEquals, "!="],
+  [FilterOperator.GreaterThan, ">"],
+  [FilterOperator.GreaterThanOrEquals, ">="],
+  [FilterOperator.LessThan, "<"],
+  [FilterOperator.LessThanOrEquals, "<="],
+  [FilterOperator.Like, "LIKE"],
+  [FilterOperator.NotLike, "NOT LIKE"],
+]);
 
 export class SheetQueryError extends Error {}
 
@@ -578,8 +584,21 @@ function quoteIdentifier(name: string): string {
 function sqlLiteral(value: FilterValuesInner | null): string {
   if (value === null) return "NULL";
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
-  if (typeof value === "number") return String(value);
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
+  if (typeof value !== "string") throw new SheetQueryError(`Invalid filter value: ${JSON.stringify(value)}`);
   return `'${value.split("'").join("''")}'`;
+}
+
+/** An upper-cased keyword from `allowed`, accepted in any case. */
+function keyword(value: unknown, allowed: Set<string>, what: string): string {
+  const upper = typeof value === "string" ? value.toUpperCase() : "";
+  if (!allowed.has(upper)) throw new SheetQueryError(`Invalid ${what}: ${JSON.stringify(value)}`);
+  return upper;
+}
+
+function checkPaging(limit: unknown, page: unknown) {
+  if (!Number.isInteger(limit) || (limit as number) < 1) throw new SheetQueryError("limit must be an integer >= 1");
+  if (!Number.isInteger(page) || (page as number) < 1) throw new SheetQueryError("page must be an integer >= 1");
 }
 
 /** Translates a sheet filter tree to a SQL condition, following the Cirro backend's FilterSqlBuilder. */
@@ -592,14 +611,18 @@ export function filterToSql(filter: Filter, columns: Set<string>, depth = 0): st
   if (isGroup && isLeaf) throw new SheetQueryError("Filter node cannot be both a group and a leaf condition");
   if (isGroup) {
     if (!filter.logicalOperator) throw new SheetQueryError("Filter group must have a logicalOperator");
-    if (!filter.conditions?.length) throw new SheetQueryError("Filter group must have at least one condition");
-    return `(${filter.conditions.map(c => filterToSql(c, columns, depth + 1)).join(` ${filter.logicalOperator} `)})`;
+    const operator = keyword(filter.logicalOperator, LOGICAL_OPERATORS, "logicalOperator");
+    if (!Array.isArray(filter.conditions) || !filter.conditions.length) {
+      throw new SheetQueryError("Filter group must have at least one condition");
+    }
+    return `(${filter.conditions.map(c => filterToSql(c, columns, depth + 1)).join(` ${operator} `)})`;
   }
   if (!isLeaf || !filter.column || !filter.operator) {
     throw new SheetQueryError("Leaf filter must have column and operator");
   }
   const column = resolveColumn(filter.column, columns);
   const values = filter.values ?? [];
+  if (!Array.isArray(values)) throw new SheetQueryError(`Filter on ${filter.column} must have a values list`);
   switch (filter.operator) {
     case FilterOperator.IsNull:
       return `${column} IS NULL`;
@@ -618,7 +641,9 @@ export function filterToSql(filter: Filter, columns: Set<string>, depth = 0): st
       if (values.length !== 1) {
         throw new SheetQueryError(`Filter on ${filter.column} with operator ${filter.operator} requires exactly one value`);
       }
-      return `${column} ${SINGLE_VALUE_OPERATORS[filter.operator]} ${sqlLiteral(values[0])}`;
+      const operator = SINGLE_VALUE_OPERATORS.get(filter.operator);
+      if (!operator) throw new SheetQueryError(`Unknown filter operator: ${JSON.stringify(filter.operator)}`);
+      return `${column} ${operator} ${sqlLiteral(values[0])}`;
   }
 }
 
@@ -631,14 +656,13 @@ function resolveColumn(name: string, columns: Set<string>): string {
 export function buildSheetQuery(parquetUrl: string, columnNames: string[], request: SheetDataRequest) {
   const limit = request.limit ?? DEFAULT_LIMIT;
   const page = request.page ?? DEFAULT_PAGE;
-  if (limit < 1) throw new SheetQueryError("limit must be >= 1");
-  if (page < 1) throw new SheetQueryError("page must be >= 1");
+  checkPaging(limit, page);
   const columns = new Set([ROW_ID_COLUMN, ...columnNames]);
   const selectList = [ROW_ID_COLUMN, ...columnNames].map(quoteIdentifier).join(", ");
   const source = `(SELECT row_number() OVER () AS ${ROW_ID_COLUMN}, * FROM read_parquet(${sqlLiteral(parquetUrl)}))`;
   const where = request.filter ? ` WHERE ${filterToSql(request.filter, columns)}` : "";
   const orderBy = request.sort?.orderBy
-    ? ` ORDER BY ${resolveColumn(request.sort.orderBy, columns)} ${request.sort.order ?? "ASC"}`
+    ? ` ORDER BY ${resolveColumn(request.sort.orderBy, columns)} ${keyword(request.sort.order ?? "ASC", SORT_ORDERS, "sort order")}`
     : "";
   return {
     pageSql: `SELECT ${selectList} FROM ${source}${where}${orderBy} LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
@@ -648,8 +672,8 @@ export function buildSheetQuery(parquetUrl: string, columnNames: string[], reque
 
 /** The page and count queries for a raw SQL query, wrapped as the Cirro backend wraps it. */
 export function buildRawQuery(query: string, limit = DEFAULT_LIMIT, page = DEFAULT_PAGE) {
-  if (limit < 1) throw new SheetQueryError("limit must be >= 1");
-  if (page < 1) throw new SheetQueryError("page must be >= 1");
+  if (typeof query !== "string") throw new SheetQueryError("query must be a string");
+  checkPaging(limit, page);
   const inner = stripTrailing(query, "; \t\r\n").trim();
   return {
     pageSql: `SELECT * FROM (${inner}) LIMIT ${limit} OFFSET ${(page - 1) * limit}`,
@@ -658,29 +682,29 @@ export function buildRawQuery(query: string, limit = DEFAULT_LIMIT, page = DEFAU
   };
 }
 
-const DUCKDB_TYPES: Record<string, ColumnDataType> = {
-  TINYINT: ColumnDataType.Integer,
-  SMALLINT: ColumnDataType.Integer,
-  INTEGER: ColumnDataType.Integer,
-  UTINYINT: ColumnDataType.Integer,
-  USMALLINT: ColumnDataType.Integer,
-  UINTEGER: ColumnDataType.Bigint,
-  BIGINT: ColumnDataType.Bigint,
-  UBIGINT: ColumnDataType.Bigint,
-  HUGEINT: ColumnDataType.Bigint,
-  UHUGEINT: ColumnDataType.Bigint,
-  FLOAT: ColumnDataType.Float,
-  DOUBLE: ColumnDataType.Double,
-  BOOLEAN: ColumnDataType.Boolean,
-  DATE: ColumnDataType.Date,
-};
+const DUCKDB_TYPES = new Map<string, ColumnDataType>([
+  ["TINYINT", ColumnDataType.Integer],
+  ["SMALLINT", ColumnDataType.Integer],
+  ["INTEGER", ColumnDataType.Integer],
+  ["UTINYINT", ColumnDataType.Integer],
+  ["USMALLINT", ColumnDataType.Integer],
+  ["UINTEGER", ColumnDataType.Bigint],
+  ["BIGINT", ColumnDataType.Bigint],
+  ["UBIGINT", ColumnDataType.Bigint],
+  ["HUGEINT", ColumnDataType.Bigint],
+  ["UHUGEINT", ColumnDataType.Bigint],
+  ["FLOAT", ColumnDataType.Float],
+  ["DOUBLE", ColumnDataType.Double],
+  ["BOOLEAN", ColumnDataType.Boolean],
+  ["DATE", ColumnDataType.Date],
+]);
 
 /** Maps a DuckDB column type to the sheet column type the Cirro API reports; unmapped types are STRING. */
 export function toColumnDataType(duckDbType: string): ColumnDataType {
   const type = duckDbType.toUpperCase();
   if (type.startsWith("DECIMAL")) return ColumnDataType.Double;
   if (type.startsWith("TIMESTAMP")) return ColumnDataType.Timestamp;
-  return DUCKDB_TYPES[type] ?? ColumnDataType.String;
+  return DUCKDB_TYPES.get(type) ?? ColumnDataType.String;
 }
 
 /** Converts a value from the SQL runner to the JSON value the Cirro API returns for that column type. */
