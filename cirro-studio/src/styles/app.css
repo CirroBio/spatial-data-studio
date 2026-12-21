@@ -256,7 +256,9 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 /* ---- An item's picture ------------------------------------------------------------------ */
 
 /* An opened item fades in over the tint of the bubble it grew from (StageView). */
-.picture { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; animation: fade-in 0.35s ease both; }
+/* minmax(0, 1fr): the implicit auto column would grow to the facts line's min-content (a
+   nowrap credit), pushing the frame and its Display drawer past the right edge. */
+.picture { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; overflow: hidden; animation: fade-in 0.35s ease both; }
 .facts { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sds-space-1) var(--sds-space-3); padding: var(--sds-space-2) var(--sds-space-6); font-size: var(--sds-text-sm); }
 .facts-back { font: inherit; font-size: var(--sds-text-sm); display: inline-flex; align-items: center; gap: 2px; padding: 2px var(--sds-space-2) 2px 2px; margin-left: calc(-1 * var(--sds-space-2)); border: 0; border-radius: var(--sds-radius-md); background: none; color: var(--sds-color-text-muted); cursor: pointer; }
 .facts-back:hover { background: var(--sds-color-surface); color: var(--sds-color-text); }
