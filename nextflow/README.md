@@ -45,6 +45,10 @@ the tissue:
 | `--neighborhood_key` (`cellular_neighborhood`) | Xenium, MERSCOPE, CosMx, Steinbock, MCMICRO | Cell resolution: the recurring niches are what the spatial view is for, and the clusters are one click away. |
 | `--cluster_key` (`leiden`) | Visium, Visium HD, Curio | A spot or bead is already a mixture of cells, so its cluster *is* the tissue domain. |
 
+CosMx carries its segmentation only as one mask image per FOV, so reading it traces the
+masks into outlines (`cell_boundaries`). Steinbock and MCMICRO carry masks the same way
+and are not traced yet, so they stay markers at every zoom.
+
 Rename either column and the display follows it — the catalog names the parameter, not
 the column. With `--preprocess false` the boundaries still come on but the colouring is
 left as read, since neither column exists without the recipes that write them. A

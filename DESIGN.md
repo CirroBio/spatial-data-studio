@@ -767,6 +767,19 @@ the regions share no system at all (steinbock's samples are separate acquisition
 spatial relationship) there is nothing to resolve, and the plotted key stays
 `obsm['spatial']`.
 
+CosMx segmentation arrives only as those per-FOV labels rasters, and the outline layer
+draws polygons, so the read traces them (`registry/reader_fixes.py:cosmx_cell_outlines`,
+called from `kernel.py` right after the reader, in the read's child process). Each FOV's
+masks are vectorized (`spatialdata.to_polygons`), simplified to a 1 px tolerance, and
+pushed through that FOV's own transform into the resolved world system, then written as
+one `cell_boundaries` element declaring identity into that system, so
+`geometry.element_to_world` takes its multi-region shortcut and the sidecar bakes an
+identity `shapes_transform`. One element rather than one per FOV, because the canvas
+draws a single shapes element. Polygons are indexed by obs name (`<cell_ID>_<fov>`),
+never by mask value, because `cell_ID` is the table's `instance_key` and restarts in
+every FOV, so `cell_index`'s instance-key fallback would map each outline onto the first
+FOV's cell of that number.
+
 **Ingest-time raster normalization (`backend/app/rasters.py`).** The tile server
 assumes each raster is a multiscale pyramid with tile-sized *store* chunks, but a
 reader or an older checkpoint may hand us a single scale or huge chunks (Xenium

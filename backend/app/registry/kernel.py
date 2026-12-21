@@ -203,6 +203,8 @@ def _child_library_call(library, path, effect_class, injected_order, bound, adat
             ret = fn(*injected, **bound)
             if (library, path) == ("spatialdata_io", "steinbock"):
                 ret = reader_fixes.name_steinbock_channels(ret)
+            elif (library, path) == ("spatialdata_io", "cosmx"):
+                ret = reader_fixes.cosmx_cell_outlines(ret)
         except Exception as e:
             return _failure_envelope(buf, e)
         log = buf.getvalue()
