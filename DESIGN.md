@@ -1561,16 +1561,20 @@ Details that make it work:
   a nonzero takes 8 bytes on the page and 8 more in the analysis worker. The public
   AtlasXomics stomach sections (38,957 spots x 24,919 ArchR gene scores, dense, about 950M
   nonzeros) would need some 15 GB. `getDenseMatrixLayout` gives a dense `X`'s genes per
-  chunk and its nonzeros, estimated from eight chunks. Above 2^27 of them the web app
-  (`cirro-studio/src/tasks/data.ts`) plans blocks of whole chunks, about 2^24 values each,
-  and `analysis/blocks.ts` reads and tests four at once, a worker each, then adjusts the
-  p-values over every gene. A test that ranks each gene alone (Wilcoxon, Moran's I) gives
-  exactly its whole-matrix result this way. Counts need each cell's total over every gene
-  first, which takes a pass of its own. Reports read only the genes they draw. Clustering
-  and gene-set scores need the matrix whole and refuse. Two clusters of that store
-  compare in 58 s on a ~50 MB/s link, with the tab's process at 2.7 GB at most; one block
-  at a time took over three minutes, since ranking a gene with a value in every cell is
-  slower than reading it.
+  chunk, and when it has more than 2^27 values `estimateDenseNonzeros` samples eight chunks,
+  spread over cells and genes, in the matrix worker. With more than 2^27 nonzeros the web
+  app (`cirro-studio/src/tasks/data.ts`) plans blocks of whole chunks, about 2^24 values
+  each, and `analysis/blocks.ts` reads and tests up to four at once, a worker each, then
+  adjusts the p-values over every gene. Wider chunks make larger blocks and fewer at once,
+  down to one, to keep about 2^26 values in the tab. A test that takes each gene alone
+  (Wilcoxon, Moran's I) gives its whole-matrix result this way. Counts need each cell's
+  total over every gene first, which takes a pass of its own. Reports read only the genes
+  they draw, each chunk once, and keep them. Clustering and gene-set scores need the matrix
+  whole and refuse. A dense matrix that is mostly zeros fits, and is unpacked at most 2^26
+  values at a time on its way to being held. Two clusters of the stomach store compare in
+  about a minute on a fast connection, with the tab's process under 3 GB; one block at a
+  time took over three minutes, since ranking a gene with a value in every cell is slower
+  than reading it.
 - The image is Viv's own `loadOmeZarrFromStore` over a prefix view of the zip store,
   so the native `MultiscaleImageLayer` path (§9.4) — tiling, cache budget, prefetch,
   channel shader uniforms — is shared verbatim.

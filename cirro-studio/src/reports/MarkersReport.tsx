@@ -49,7 +49,7 @@ function MarkersCard({ wb, handle, column, label, size, total, color, tests, sig
   const shown = nearest.slice(0, SHOWN_MARKERS);
   return (
     <GroupCard label={label} color={color} size={size} share={`${((100 * size) / Math.max(total, 1)).toFixed(1)}%`} unit={unit}
-      tissue={tissue} paint={paint} thumbLabel={gene ? `${gene} on the tissue` : undefined} caption={gene ? `${gene}, log1p` : undefined}
+      tissue={tissue} paint={paint} thumbLabel={values ? `${gene} on the tissue` : undefined} caption={values ? `${gene}, log1p` : undefined}
       detail={(
         <table className="marker-mini">
           <thead><tr><th>Gene</th><th>log2FC</th><th>Here · others</th></tr></thead>

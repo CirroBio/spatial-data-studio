@@ -12,6 +12,10 @@ const GENES = 50;
 const BLOCK = 8;
 const { matrix: counts, types } = simulatedTypes(3, N, GENES, 5, 1);
 const lognormal = logNormalize(counts);
+// Whether each gene was seen at all, as binarized ATAC data has it: whole numbers, but no counts.
+const binary = { ...counts, data: counts.data.map(() => 1) };
+// Whole numbers in the first block, and not after it.
+const mixed = { ...counts, data: counts.data.map((v, p) => (p < counts.indptr[BLOCK] ? v : v + 0.5)) };
 const xy = Float32Array.from({ length: 2 * N }, (_, i) => (i % 2 ? Math.floor(i / 40) : (i >> 1) % 20));
 
 /** `m` in blocks of BLOCK genes, listing each block read in `reads`. */
@@ -20,6 +24,7 @@ function inBlocks(m: ExpressionMatrix, reads: number[] = []): GeneBlocks {
     nCells: m.nCells,
     genes: m.genes,
     count: Math.ceil(m.genes.length / BLOCK),
+    atOnce: 4,
     read: async (b) => {
       reads.push(b);
       const indptr = m.indptr.slice(b * BLOCK, (b + 1) * BLOCK + 1);
@@ -45,7 +50,7 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
-describe.each([['counts', counts], ['log-normalized values', lognormal]])('runInBlocks over %s', (_, m) => {
+describe.each([['counts', counts], ['log-normalized values', lognormal], ['0/1 values', binary], ['values not all whole', mixed]])('runInBlocks over %s', (_, m) => {
   it('compares two groups as over the whole matrix', async () => {
     const membership = Uint8Array.from(types, (t) => (t === 0 ? 1 : t === 1 ? 2 : 0));
     const whole = ops.compareGroups({ matrix: copy(m), membership }, silent);
@@ -92,5 +97,36 @@ describe('runInBlocks', () => {
     const blocks = inBlocks(lognormal);
     const failing = { ...blocks, read: (b: number) => (b === 2 ? Promise.reject(new Error('range GET failed: 403')) : blocks.read(b)) };
     await expect(runInBlocks('compareGroups', failing, { membership })).rejects.toThrow('403');
+    // The tests under way are stopped with it.
+    expect(FakeWorker.instances.every((w) => w.terminated)).toBe(true);
+  });
+
+  it('stops the tests under way when cancelled', async () => {
+    FakeWorker.respond = false;
+    const controller = new AbortController();
+    const run = runInBlocks('compareGroups', inBlocks(lognormal), { membership }, { signal: controller.signal });
+    await vi.waitFor(() => expect(FakeWorker.instances).toHaveLength(4));
+    controller.abort();
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+    expect(FakeWorker.instances.every((w) => w.terminated)).toBe(true);
+  });
+
+  it('tests no more blocks side by side than it is told to', async () => {
+    let reading = 0;
+    let most = 0;
+    const blocks = inBlocks(lognormal);
+    const counted = {
+      ...blocks,
+      atOnce: 2,
+      read: async (b: number) => {
+        most = Math.max(most, ++reading);
+        const m = await blocks.read(b);
+        await new Promise((resolve) => setTimeout(resolve));
+        reading--;
+        return m;
+      },
+    };
+    await runInBlocks('compareGroups', counted, { membership });
+    expect(most).toBe(2);
   });
 });

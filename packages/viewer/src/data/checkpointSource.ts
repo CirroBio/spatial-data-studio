@@ -30,7 +30,7 @@ import type { ShapeAnnotation } from '../schemas/annotations';
 import type { FileMetaData } from 'hyparquet';
 import type { ShapeIndexEntry, ShapeReader } from './parquetShapes';
 import type { DataSource, ElementInventory, ImageLoader, LocalCategorical } from './types';
-import { readDenseMatrixLayout, readMatrixThrough } from './expressionMatrix';
+import { estimateNonzerosThrough, readDenseMatrixLayout, readMatrixThrough, type Port } from './expressionMatrix';
 import { type FolderAccess, HostSignedFolderStore } from './folderStore';
 import { readGroupAttrs, readTyped, type Root } from './zarrRead';
 import { ZipRangeStore, type RangeReadOptions } from './zipStore';
@@ -652,18 +652,12 @@ export async function openCheckpointStore(
 
     async getExpressionMatrix(onProgress, range) {
       const genes = await varNamesOnce();
-      const worker = new Worker(new URL('./matrixWorker.ts', import.meta.url), { type: 'module' });
-      const failed = new Promise<never>((_, reject) => {
-        worker.onerror = (event) => reject(new Error(event.message || 'The expression matrix reader failed to start.'));
-      });
-      try {
-        return await Promise.race([readMatrixThrough(worker, store, table, genes, onProgress, range), failed]);
-      } finally {
-        worker.terminate();
-      }
+      return inMatrixWorker((worker) => readMatrixThrough(worker, store, table, genes, onProgress, range));
     },
 
     getDenseMatrixLayout: () => readDenseMatrixLayout(root, table),
+
+    estimateDenseNonzeros: () => inMatrixWorker((worker) => estimateNonzerosThrough(worker, store, table)),
 
     async searchVarNames(query: string, limit = 50): Promise<string[]> {
       // Same ranking as `GET /var-names`: prefix hits first, then substring hits.
@@ -870,6 +864,18 @@ async function readObsValues(root: Root, table: string, key: string): Promise<(s
     return globalThis.Array.from(column.getChild('code')?.toArray() as Int32Array, (code) => levels[code]);
   }
   return globalThis.Array.from(column.getChild('value')?.toArray() as Float64Array);
+}
+
+async function inMatrixWorker<T>(ask: (worker: Port) => Promise<T>): Promise<T> {
+  const worker = new Worker(new URL('./matrixWorker.ts', import.meta.url), { type: 'module' });
+  const failed = new Promise<never>((_, reject) => {
+    worker.onerror = (event) => reject(new Error(event.message || 'The expression matrix reader failed to start.'));
+  });
+  try {
+    return await Promise.race([ask(worker), failed]);
+  } finally {
+    worker.terminate();
+  }
 }
 
 // One gene's column as a dense float32 `value` column, matching `_gene_batch`.

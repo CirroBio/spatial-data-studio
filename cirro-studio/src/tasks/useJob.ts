@@ -20,7 +20,19 @@ export interface Job {
   run: <O extends OpName>(op: O, args: OpArgs<O>) => Promise<OpResult<O> | null>;
   /** `run` for a test of each gene, over the matrix whole or a block of genes at a time. */
   testGenes: <O extends GeneTestOp>(op: O, expression: ExpressionMatrix | GeneBlocks, args: BlockArgs<O>) => Promise<OpResult<O> | null>;
+  /** Shows the job as running while the page does `work`. Null when it fails, as the job's
+   * error, or is cancelled. */
+  work: <R>(work: (options: RunOptions) => Promise<R>) => Promise<R | null>;
   cancel: () => void;
+}
+
+/** `promise`, failing as soon as `signal` aborts: a read under way can't be stopped, but
+ * nobody need wait for it. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    promise.then(resolve, reject);
+  });
 }
 
 const IDLE = { running: false, progress: 0, message: '', error: null as string | null };
@@ -48,7 +60,7 @@ export function useJob(): Job {
   const prepareProgress = useCallback((progress: number) => {
     if (preparing.current && !cancelled.current) setState((s) => ({ ...s, progress }));
   }, []);
-  const start = useCallback(async <R,>(work: (options: RunOptions) => Promise<R>): Promise<R | null> => {
+  const work = useCallback(async <R,>(steps: (options: RunOptions) => Promise<R>): Promise<R | null> => {
     const stopped = preparing.current && cancelled.current;
     preparing.current = false;
     cancelled.current = false;
@@ -63,12 +75,12 @@ export function useJob(): Job {
     const current = () => abort.current === controller;
     setState({ running: true, progress: 0, message: 'Starting', error: null });
     try {
-      const result = await work({
+      const result = await untilAborted(steps({
         signal: controller.signal,
         onProgress: (progress, message) => {
           if (current()) setState((s) => ({ ...s, progress, message }));
         },
-      });
+      }), controller.signal);
       if (current()) setState({ running: false, progress: 1, message: '', error: null });
       return result;
     } catch (e) {
@@ -76,12 +88,12 @@ export function useJob(): Job {
       return null;
     }
   }, []);
-  const run = useCallback(<O extends OpName>(op: O, args: OpArgs<O>) => start((options) => runInWorker(op, args, options)), [start]);
+  const run = useCallback(<O extends OpName>(op: O, args: OpArgs<O>) => work((options) => runInWorker(op, args, options)), [work]);
   const testGenes = useCallback(<O extends GeneTestOp>(op: O, expression: ExpressionMatrix | GeneBlocks, args: BlockArgs<O>) => (
-    start((options) => ('read' in expression
+    work((options) => ('read' in expression
       ? runInBlocks(op, expression, args, options)
       : runInWorker(op, { ...args, matrix: expression } as OpArgs<O>, options)))
-  ), [start]);
+  ), [work]);
   const cancel = useCallback(() => {
     if (preparing.current) {
       cancelled.current = true;
@@ -89,5 +101,5 @@ export function useJob(): Job {
     }
     abort.current?.abort();
   }, []);
-  return { ...state, prepare, prepareProgress, run, testGenes, cancel };
+  return { ...state, prepare, prepareProgress, run, testGenes, work, cancel };
 }

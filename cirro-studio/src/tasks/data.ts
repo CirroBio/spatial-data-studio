@@ -2,6 +2,7 @@
 import { arrowToColorSource, type CheckpointHandle, type ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import type { GeneBlocks } from '../analysis/blocks';
 import { formatCount } from '../app/ui';
+import { mapLimit } from '../lib/async';
 import { baseOf } from '../workbench/workbench';
 
 export type ObsValues =
@@ -41,10 +42,17 @@ export async function readCoords(handle: CheckpointHandle, field: string): Promi
 // The most nonzeros a matrix is held whole with. Each takes 8 bytes on the page and 8
 // more in the analysis worker, so this is about 2 GB in the tab.
 const MAX_HELD_NONZEROS = 2 ** 27;
-// About how many values a block of genes holds.
+// About how many values a block of genes holds, and how many the blocks tested side by
+// side hold together: about 1 GB in the tab when every value is nonzero. One chunk of
+// genes can hold more than either, and is then a block tested alone.
 const BLOCK_VALUES = 2 ** 24;
+const VALUES_AT_ONCE = 2 ** 26;
 
-interface Blocks extends GeneBlocks { nonzeros: number }
+interface Blocks extends GeneBlocks {
+  nonzeros: number;
+  // Each gene's stored values, a value per cell, kept once read.
+  columns: (genes: string[]) => Promise<Float32Array[]>;
+}
 
 const blocksOf = new Map<string, Promise<Blocks | null>>();
 
@@ -62,16 +70,60 @@ function geneBlocks(key: string, handle: CheckpointHandle): Promise<Blocks | nul
 
 async function planBlocks({ source }: CheckpointHandle): Promise<Blocks | null> {
   const layout = await source.getDenseMatrixLayout?.();
-  if (!layout || layout.nonzeros <= MAX_HELD_NONZEROS) return null;
-  const { nCells, genesPerChunk, nonzeros } = layout;
+  if (!layout) return null;
+  const { nCells, genesPerChunk } = layout;
   const genes = await source.searchVarNames('', Infinity);
+  if (nCells * genes.length <= MAX_HELD_NONZEROS) return null;
+  const nonzeros = await source.estimateDenseNonzeros!();
+  if (nonzeros <= MAX_HELD_NONZEROS) return null;
+  const readFrom = (start: number, size: number) => source.getExpressionMatrix!(undefined, [start, Math.min(genes.length, start + size)]);
   // Whole chunks, so none is read for two blocks.
   const size = Math.max(1, Math.floor(BLOCK_VALUES / (nCells * genesPerChunk))) * genesPerChunk;
+  const atOnce = Math.max(1, Math.min(VALUES_AT_ONCE / BLOCK_VALUES, Math.floor(VALUES_AT_ONCE / (nCells * size))));
   return {
-    nCells, genes, nonzeros,
+    nCells, genes, nonzeros, atOnce,
     count: Math.ceil(genes.length / size),
-    read: (b) => source.getExpressionMatrix!(undefined, [b * size, Math.min(genes.length, (b + 1) * size)]),
+    read: (b) => readFrom(b * size, size),
+    columns: columnReader(genes, genesPerChunk, atOnce, readFrom),
   };
+}
+
+/** Reads genes' columns, each chunk of genes once however many of its genes are asked for. */
+function columnReader(
+  genes: string[], genesPerChunk: number, atOnce: number, readFrom: (start: number, size: number) => Promise<ExpressionMatrix>,
+): Blocks['columns'] {
+  // Of genes that share a name, the first, as `geneIndex` finds.
+  const indexOf = new Map(genes.map((gene, g) => [gene, g] as const).reverse());
+  const kept = new Map<number, Promise<Float32Array>>();
+  return async (wanted) => {
+    const at = wanted.map((gene) => {
+      const g = indexOf.get(gene);
+      if (g === undefined) throw new Error(`gene not found: ${gene}`);
+      return g;
+    });
+    // The genes to read, by the first gene of their chunk.
+    const chunks = new Map<number, number[]>();
+    for (const g of new Set(at.filter((i) => !kept.has(i)))) {
+      const start = g - (g % genesPerChunk);
+      chunks.set(start, [...(chunks.get(start) ?? []), g]);
+    }
+    const reading = mapLimit([...chunks], atOnce, async ([start, inChunk]) => {
+      const m = await readFrom(start, genesPerChunk);
+      return inChunk.map((g) => [g, denseColumn(m, g - start)] as const);
+    }).then((read) => new Map(read.flat()));
+    for (const g of [...chunks.values()].flat()) {
+      const column = reading.then((columns) => columns.get(g)!);
+      kept.set(g, column);
+      column.catch(() => kept.delete(g));
+    }
+    return Promise.all(at.map((g) => kept.get(g)!));
+  };
+}
+
+function denseColumn(m: ExpressionMatrix, gene: number): Float32Array {
+  const column = new Float32Array(m.nCells);
+  for (let p = m.indptr[gene]; p < m.indptr[gene + 1]; p++) column[m.indices[p]] = m.data[p];
+  return column;
 }
 
 /** The expression matrix for a test of each gene on its own (`job.testGenes`): whole, or in
@@ -88,11 +140,10 @@ export async function readGenes(key: string, handle: CheckpointHandle, genes: st
   const { nCells } = blocks;
   const indices = new Int32Array(genes.length * nCells);
   const data = new Float32Array(genes.length * nCells);
-  await Promise.all(genes.map(async (gene, g) => {
-    const table = await handle.source.getFieldData(`X:${gene}`);
-    data.set(table.getChild('value')!.toArray() as Float32Array, g * nCells);
+  (await blocks.columns(genes)).forEach((column, g) => {
+    data.set(column, g * nCells);
     for (let c = 0; c < nCells; c++) indices[g * nCells + c] = c;
-  }));
+  });
   return { nCells, genes, indptr: Float64Array.from({ length: genes.length + 1 }, (_, g) => g * nCells), indices, data };
 }
 

@@ -2,6 +2,7 @@
 // a few blocks of genes at a time are read, tested and dropped. Only the correction for
 // multiple tests needs every gene, and it is made here once all are in.
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
+import { mapLimit } from '../lib/async';
 import { runInWorker, type RunOptions } from './client';
 import { addCellTotals, largestCount } from './matrix';
 import type { OpArgs, OpResult } from './ops';
@@ -12,6 +13,8 @@ export interface GeneBlocks {
   nCells: number;
   genes: string[];
   count: number;
+  // How many blocks are read and tested side by side.
+  atOnce: number;
   read: (block: number) => Promise<ExpressionMatrix>;
 }
 
@@ -35,9 +38,6 @@ const POOL: { [O in GeneTestOp]: (blocks: OpResult<O>[]) => OpResult<O> } = {
 
 export type BlockArgs<O extends GeneTestOp> = Omit<OpArgs<O>, 'matrix' | 'cellTotals'>;
 
-// Blocks read and tested side by side: ranking a gene with a value in every cell takes
-// longer than reading it on a fast connection.
-const BLOCKS_AT_ONCE = 4;
 const TESTING = 'Reading and testing the genes';
 
 /** Each cell's total over every gene when the matrix holds counts, null when it doesn't.
@@ -62,26 +62,27 @@ async function countTotals(blocks: GeneBlocks, first: ExpressionMatrix, { signal
 export async function runInBlocks<O extends GeneTestOp>(op: O, blocks: GeneBlocks, args: BlockArgs<O>, options: RunOptions = {}): Promise<OpResult<O>> {
   const { signal, onProgress } = options;
   onProgress?.(0, TESTING);
-  const first = await blocks.read(0);
+  let first: ExpressionMatrix | null = await blocks.read(0);
   const cellTotals = await countTotals(blocks, first, options);
-  const results: OpResult<O>[] = [];
-  let next = 0;
+  // Stops the blocks under way when the run is cancelled, or when one of them fails.
+  const stop = new AbortController();
+  const cancel = () => stop.abort();
   let tested = 0;
-  const testBlocks = async () => {
-    while (next < blocks.count) {
-      signal?.throwIfAborted();
-      const b = next++;
-      const matrix = b === 0 ? first : await blocks.read(b);
-      results[b] = await runInWorker(op, { ...args, matrix, cellTotals } as OpArgs<O>, { signal });
-      onProgress?.(++tested / blocks.count, TESTING);
-    }
+  const testBlock = async (b: number) => {
+    const matrix = first ?? await blocks.read(b);
+    first = null;
+    const result = await runInWorker(op, { ...args, matrix, cellTotals } as OpArgs<O>, { signal: stop.signal });
+    onProgress?.(++tested / blocks.count, TESTING);
+    return result;
   };
+  signal?.addEventListener('abort', cancel);
   try {
-    await Promise.all(Array.from({ length: BLOCKS_AT_ONCE }, testBlocks));
-  } catch (e) {
-    // The other blocks under way are the last.
-    next = blocks.count;
-    throw e;
+    signal?.throwIfAborted();
+    const results = await mapLimit(Array.from({ length: blocks.count }, (_, b) => b), blocks.atOnce, testBlock, stop.signal);
+    signal?.throwIfAborted();
+    return POOL[op](results);
+  } finally {
+    stop.abort();
+    signal?.removeEventListener('abort', cancel);
   }
-  return POOL[op](results);
 }

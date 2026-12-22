@@ -3,7 +3,9 @@
 import type { AbsolutePath, RangeQuery } from '@zarrita/storage';
 import { describe, expect, it } from 'vitest';
 import * as zarr from 'zarrita';
-import { answerMatrixReads, readDenseMatrixLayout, readExpressionMatrix, readMatrixThrough } from './expressionMatrix';
+import {
+  answerMatrixReads, estimateDenseNonzeros, estimateNonzerosThrough, readDenseMatrixLayout, readExpressionMatrix, readMatrixThrough,
+} from './expressionMatrix';
 
 // 4 cells x 3 genes:  [1 0 2]
 //                     [0 3 0]
@@ -85,14 +87,57 @@ describe('a range of genes', () => {
   });
 });
 
+/** A dense X of `nCells` by `nGenes` in chunks of `chunk`, its values from `value`. */
+async function denseStore(nCells: number, nGenes: number, chunk: [number, number], value: (cell: number, gene: number) => number) {
+  const store = new Map<string, Uint8Array>();
+  const x = await zarr.create(zarr.root(store).resolve('tables/table/X'), { shape: [nCells, nGenes], chunkShape: chunk, dtype: 'float32' });
+  const data = Float32Array.from({ length: nCells * nGenes }, (_, i) => value(Math.floor(i / nGenes), i % nGenes));
+  await zarr.set(x, null, { data, shape: [nCells, nGenes], stride: [nGenes, 1] });
+  return pageStore(store);
+}
+
+describe('a dense X read in parts', () => {
+  // Chunks of 5 cells by 3 genes, the last of each cut short.
+  const value = (cell: number, gene: number) => ((cell + gene) % 3 ? cell * 10 + gene + 1 : 0);
+  const root = async () => zarr.root(await denseStore(7, 11, [5, 3], value));
+
+  it.each([undefined, [2, 10]] as const)('is the same as read at once, for genes %j', async (range) => {
+    const once = await readExpressionMatrix(await root(), 'table', 11, () => {}, range && [...range]);
+    const fractions: number[] = [];
+    // Room for one chunk of genes a part.
+    const parts = await readExpressionMatrix(await root(), 'table', 11, (f) => fractions.push(f), range && [...range], 1);
+    expect(plain(parts)).toEqual(plain(once));
+    expect(last(fractions)).toBe(1);
+    expect(fractions).toEqual([...fractions].sort((a, b) => a - b));
+  });
+});
+
 describe('readDenseMatrixLayout', () => {
-  it('counts the nonzeros of a dense X, leaving out the padding of its edge chunks', async () => {
-    expect(await readDenseMatrixLayout(zarr.root(pageStore(await storeWith('dense'))), 'table'))
-      .toEqual({ nCells: 4, genesPerChunk: CHUNK, nonzeros: 6 });
+  it('gives the cells and the genes a chunk holds', async () => {
+    expect(await readDenseMatrixLayout(zarr.root(await denseStore(7, 11, [5, 3], () => 1)), 'table')).toEqual({ nCells: 7, genesPerChunk: 3 });
   });
 
   it('is null for a sparse X', async () => {
     expect(await readDenseMatrixLayout(zarr.root(pageStore(await storeWith('mirror'))), 'table')).toBeNull();
+  });
+});
+
+describe('estimateDenseNonzeros', () => {
+  it('leaves out the padding of edge chunks', async () => {
+    expect(await estimateDenseNonzeros(zarr.root(await denseStore(7, 11, [5, 3], () => 1)), 'table')).toBe(77);
+  });
+
+  it('samples genes throughout when the chunks of cells are a multiple of its samples', async () => {
+    // Over a 16 x 8 grid of chunks, each chunk of ten genes has one fewer that is ever nonzero.
+    const root = zarr.root(await denseStore(64, 80, [4, 10], (_, gene) => (gene % 10 < 10 - Math.floor(gene / 10) ? 1 : 0)));
+    expect(await estimateDenseNonzeros(root, 'table')).toBe(64 * (10 + 9 + 8 + 7 + 6 + 5 + 4 + 3));
+  });
+
+  it('runs through the page and worker split', async () => {
+    const { port1: page, port2: worker } = new MessageChannel();
+    answerMatrixReads(worker);
+    expect(await estimateNonzerosThrough(page, await denseStore(7, 11, [5, 3], () => 1), 'table')).toBe(77);
+    page.close();
   });
 });
 

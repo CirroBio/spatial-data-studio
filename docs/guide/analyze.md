@@ -93,8 +93,9 @@ half a minute for 200,000.
 Some matrices are too large for a browser to hold, such as the gene scores of a spatial
 ATAC-seq section, which have a value for nearly every gene in every cell. **Compare
 groups**, **Marker genes** and **Spatially variable genes** still run on them, reading a
-few hundred genes at a time, and give the same results. Each run reads the matrix again,
-so expect a minute or more: 3.4 GB for the public AtlasXomics stomach sections.
+few hundred genes at a time, and give the same results. Each run reads the matrix again
+(twice, if it holds counts), so expect a minute or more: 3.4 GB for the public AtlasXomics
+stomach sections.
 **Find clusters** and **Score** need every gene at once, and say that they can't run.
 
 <details>

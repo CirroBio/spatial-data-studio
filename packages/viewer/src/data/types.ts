@@ -47,8 +47,6 @@ export interface ExpressionMatrix {
 export interface DenseMatrixLayout {
   nCells: number;
   genesPerChunk: number;
-  // Estimated from a sample of its chunks.
-  nonzeros: number;
 }
 
 export interface DataSource {
@@ -97,6 +95,9 @@ export interface DataSource {
   // How the table's `X` is stored if it is dense, null if it is sparse. A dense matrix
   // can hold too many nonzeros to read whole, and is then read a range of genes at a time.
   getDenseMatrixLayout?(): Promise<DenseMatrixLayout | null>;
+
+  // About how many values of a dense `X` are nonzero, from a sample of its chunks.
+  estimateDenseNonzeros?(): Promise<number>;
 
   // A drawn plot's rendered figure, as a blob typed for the format. The live session
   // serves it from the render (or the checkpoint it was loaded from); a checkpoint

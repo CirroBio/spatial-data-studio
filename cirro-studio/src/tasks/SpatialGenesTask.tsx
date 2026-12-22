@@ -35,7 +35,11 @@ export default function SpatialGenesTask({ wb, unit }: TaskProps) {
       // `rows` come highest I first.
       const strongest = rows.filter((r) => r.padj < SIGNIFICANCE.padj && r.I > 0).slice(0, PATTERN_GENES);
       const genes = strongest.map((r) => r.gene);
-      const matrix = await readGenes(wb.key, handle, genes);
+      const matrix = await job.work(({ onProgress }) => {
+        onProgress?.(0, 'Reading the strongest genes');
+        return readGenes(wb.key, handle, genes);
+      });
+      if (!matrix) return;
       const labels = spatialPatterns(matrix, geneIndex(matrix, genes), tissueOf(xy));
       const summary: MoranSummary = {
         coordinates: coords,
