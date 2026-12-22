@@ -504,6 +504,7 @@ Per-element report in the sidecar attrs — schema
 | `footer_bytes` | lets a reader fetch the footer in **one** exactly-sized request instead of a speculative 512 KiB tail |
 | `bounds` | `[x0, y0, x1, y1]` in the element's **intrinsic** space (the space the covering statistics are in) — a viewport that misses this costs zero requests |
 | `selectivity` | median fraction of the extent one row group covers. Ideal is `1/row_groups`; near 1.0 means the rows are not sorted and pruning will not pay. This is the regression signal if a writer upgrade ever drops the sort |
+| `label_column` | the parquet column `cell_index` (below) was matched by, `null` for a RangeIndex. **Absent** from checkpoints written before 1.18.1 |
 
 **`shapes_transform[element][table_key]`** — the affine taking that element's
 **intrinsic** vertices (the space `bounds` and the `covering` statistics are in) into
@@ -531,12 +532,19 @@ belong. Checkpoints at `sidecar_version` 1 carry no `shapes_transform` at all �
 **`viewer/shapes/<element>/<table_key>/cell_index`** — an int32 array, one entry per
 parquet row **in file order**, giving that shape's row position in `table_key`'s
 `obs` (`-1` if unmatched). This is what a client gathers per-cell colors from. It is
-baked because the mapping is by index *label* (`cell_boundaries` is keyed by cell
-name, an instance-keyed set like `nucleus_boundaries` by the table's
-`instance_key` column), so deriving it client-side would mean downloading the
-element's whole label column and the table's whole `obs` index just to align two
-orderings. Chunked at the file's row-group length, so reading one surviving row
-group's slice is one chunk.
+baked because the mapping is by *label*, so deriving it client-side would mean
+downloading the element's whole label column and the table's whole `obs` index just
+to align two orderings. A shape's label is its `cell_id` column where the element has
+one, else its index; it matches the `obs` index first, then the table's `instance_key`
+column. Chunked at the file's row-group length, so reading one surviving row group's
+slice is one chunk.
+
+Xenium 2.0+ `nucleus_boundaries` is why the column comes first: its index numbers the
+nuclei, which are not one per cell, and `instance_key` holds cell numbers over the same
+range. Checkpoints written before 1.18.1 matched that index, so their `cell_index` for
+such an element points at other cells. A reader should ignore the array when
+`label_column` is absent and the parquet has a `cell_id` column, and derive the mapping
+from that column instead, as this app's own reader does.
 
 The whole `viewer/shapes/` group is rebuilt on every save, so what it holds is
 exactly the elements listed in the `shapes` index report crossed with the store's

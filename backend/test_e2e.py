@@ -3677,6 +3677,108 @@ def run_cosmx_cell_outlines_flow(client):
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def run_nucleus_outlines_flow(client):
+    """Nuclei numbered on their own take the color of the cell they name.
+
+    Xenium 2.0+ `nucleus_boundaries` is indexed by nucleus, with the cell in a `cell_id`
+    column, because a cell can hold several nuclei or none. The table's `instance_key`
+    holds cell numbers over the same range, so matching a nucleus by its index found some
+    other cell and drew it in that cell's color. The fixture has a cell with no nucleus,
+    one with two, and one missing from the table as a filter leaves it."""
+    import zipfile as _zip
+
+    import anndata
+    import geoarrow.pyarrow as ga
+    import geopandas as gpd
+    import numpy as np
+    import pandas as pd
+    import spatialdata as sd
+    import zarr
+    from shapely import box
+    from spatialdata.models import ShapesModel, TableModel
+
+    from app import snapshots
+    from app.deps import MANAGER
+    from app.persistence import store
+    from app.transport import geometry
+
+    side, no_nucleus, two_nuclei, filtered = 6, 2, 11, 20
+    n = side * side
+    names = np.array([f"cell{i:02d}-1" for i in range(n)])
+    xy = np.column_stack(np.divmod(np.arange(n), side)).astype(float) * 10
+    nuclei = [i for i in range(n) if i != no_nucleus for _ in range(1 + (i == two_nuclei))]
+
+    def squares(at, half):
+        return [box(x - half, y - half, x + half, y + half) for x, y in xy[at]]
+
+    kept = np.delete(np.arange(n), filtered)
+    table = anndata.AnnData(
+        np.ones((len(kept), 3), "float32"),
+        obs=pd.DataFrame({"cell_id": names[kept], "cell_labels": kept + 1,
+                          "region": pd.Categorical(["cell_boundaries"] * len(kept))}, index=names[kept]),
+        obsm={"spatial": xy[kept]})
+    sdata = sd.SpatialData(
+        shapes={
+            "nucleus_boundaries": ShapesModel.parse(gpd.GeoDataFrame(
+                {"cell_id": names[nuclei]}, geometry=squares(nuclei, 1),
+                index=np.arange(1, len(nuclei) + 1))),
+            "cell_boundaries": ShapesModel.parse(gpd.GeoDataFrame(
+                geometry=squares(np.arange(n), 4), index=names))},
+        tables={"table": TableModel.parse(
+            table, region="cell_boundaries", region_key="region", instance_key="cell_labels")})
+
+    staging = tempfile.mkdtemp(dir=str(config.DATA_DIR))  # sessions only read under DATA_DIR
+    try:
+        path = os.path.join(staging, "nuclei.zarr")
+        sdata.write(path)
+        sid = new_session(client, path)
+        obs_names = MANAGER.get(sid).active_table().obs_names
+
+        def check(gdf, cells, source):
+            expected = [name if name != names[filtered] else None for name in gdf["cell_id"]]
+            assert [obs_names[c] if c >= 0 else None for c in cells] == expected, \
+                f"{source}: a nucleus maps to a cell other than the one it names"
+
+        session = MANAGER.get(sid)
+        gdf = session.sdata.shapes["nucleus_boundaries"]
+        assert not np.array_equal(geometry.cell_index(session.active_table(), list(gdf.index)),
+                                  geometry.cell_index(session.active_table(), list(gdf["cell_id"]))), \
+            "fixture no longer tells a nucleus number from the cell sharing it"
+        served = client.get(f"/api/sessions/{sid}/shapes/nucleus_boundaries/geoarrow",
+                            params={"bbox": "-100,-100,1000,1000"})
+        tbl = ipc.open_stream(io.BytesIO(served.content)).read_all()
+        assert tbl.num_rows == len(nuclei), (tbl.num_rows, len(nuclei))
+        centroids = ga.to_geopandas(tbl.column("geometry")).centroid
+        cells = np.asarray(tbl.column("cell_index"))
+        on = cells >= 0
+        assert np.allclose(np.column_stack([centroids.x, centroids.y])[on], xy[kept][cells[on]]), \
+            "/geoarrow gives a nucleus a cell somewhere else on the section"
+        assert (~on).sum() == 1, "only the filtered-out cell's nucleus should map to no row"
+
+        assert snapshots._shapes_element(session, {}) == "cell_boundaries"
+        assert snapshots._shapes_element(session, {"shapes_layer": "nucleus_boundaries"}) \
+            == "nucleus_boundaries"
+
+        out = os.path.join(staging, "nuclei.zarr.zip")
+        sv = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()
+        assert wait_job(client, sid, sv["job_id"], timeout=300)["status"] == "completed", sv
+        with tempfile.TemporaryDirectory() as tmp:
+            with _zip.ZipFile(out) as zf:
+                zf.extractall(tmp)
+            viewer = zarr.open_group(tmp, mode="r")[store.VIEWER_GROUP]
+            columns = {name: entry["label_column"] for name, entry in viewer.attrs["shapes"].items()}
+            assert columns["nucleus_boundaries"] == "cell_id" != columns["cell_boundaries"], columns
+            table_key = viewer.attrs["table_keys"][0]
+            check(gpd.read_parquet(os.path.join(tmp, "shapes", "nucleus_boundaries", "shapes.parquet")),
+                  viewer[f"shapes/nucleus_boundaries/{table_key}/cell_index"][:], "saved cell_index")
+        print(f"[ok] {len(nuclei)} nuclei over {n - 1} cells map to the cells they name, live and "
+              f"saved, and cell outlines are the default")
+
+        assert client.delete(f"/api/sessions/{sid}").status_code == 200
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def _write_steinbock_outs(path, samples, markers, side, cells_per_side):
     """A minimal steinbock output folder: `cells.h5ad`, one OME-TIFF per sample under
     `ome/` with a channel per marker, and its DeepCell mask under `masks_deepcell/`, named
@@ -4458,6 +4560,7 @@ def main():
         run_cosmx_multiregion_flow(client)
         run_cosmx_empty_fov_save_flow(client)
         run_cosmx_cell_outlines_flow(client)
+        run_nucleus_outlines_flow(client)
         run_steinbock_channel_names_flow(client)
         if have_fixture(XENIUM, "subset coordinate-space flow"):
             run_xenium_subset_space_flow(client)

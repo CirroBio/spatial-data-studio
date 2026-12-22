@@ -35,6 +35,11 @@ _log = logging.getLogger(__name__)
 
 _POLYGON_GEOM_TYPES = {"Polygon", "MultiPolygon"}
 
+# The column naming each shape's cell in an element whose index counts something else.
+# spatialdata-io numbers Xenium 2.0+ `nucleus_boundaries` by nucleus and keeps the cell
+# here, since a cell can hold several nuclei or none.
+CELL_ID_COLUMN = "cell_id"
+
 # Boundary coordinates are world-space micron/pixel units, so 2 decimals is far
 # below on-screen resolution but zeros the low float64 mantissa bits, which is
 # what lets the gzip transport actually compress the geometry stream (raw float64
@@ -52,13 +57,26 @@ def is_polygonal(gdf) -> bool:
     return bool(set(str(g) for g in gdf.geom_type.unique()) & _POLYGON_GEOM_TYPES)
 
 
-def cell_index(table, index_labels) -> np.ndarray:
-    """Map each shape's index label to its row position in the active table, so the
-    frontend can gather the already-loaded per-cell color. Label-based, never
-    positional: `cell_boundaries` is keyed by the cell name (== the table's obs
-    index), while boundary sets keyed by the SpatialData instance id (e.g.
-    `nucleus_boundaries`) match the table's `instance_key` column. Unmatched shapes
-    get -1.
+def draws_nuclei(element: str) -> bool:
+    """True for a boundary set named for nuclei, which a canvas defaults to only when
+    there are no cell outlines. Mirrors `shapeAnnotations.ts:boundarySets`."""
+    return "nucle" in element.lower()
+
+
+def cell_labels(gdf) -> list:
+    """The label `cell_index` matches each shape by: its `CELL_ID_COLUMN` where the
+    element has one, else its index. A nucleus number must not reach `cell_index`: the
+    table's `instance_key` holds cell numbers from the same range, so it would match a
+    different cell instead of none."""
+    return list(gdf[CELL_ID_COLUMN] if CELL_ID_COLUMN in gdf.columns else gdf.index)
+
+
+def cell_index(table, labels) -> np.ndarray:
+    """Map each shape's label (`cell_labels`) to its row position in the active table, so
+    the frontend can gather the already-loaded per-cell color. Label-based, never
+    positional: a label naming a cell (== the table's obs index) wins, else one matching
+    the table's `instance_key` column, for sets keyed by the SpatialData instance id.
+    Unmatched shapes get -1.
 
     Shared with the checkpoint writer, which bakes the same mapping into the viewer
     sidecar for the serverless reader (`persistence.store._write_shape_cell_index`). A
@@ -71,8 +89,8 @@ def cell_index(table, index_labels) -> np.ndarray:
     if instance_key and instance_key in obs.columns:
         for i, v in enumerate(obs[instance_key].to_numpy()):
             inst_to_pos.setdefault(v, i)
-    out = np.full(len(index_labels), -1, dtype="int32")
-    for k, label in enumerate(index_labels):
+    out = np.full(len(labels), -1, dtype="int32")
+    for k, label in enumerate(labels):
         pos = name_to_pos.get(label)
         if pos is None:
             pos = inst_to_pos.get(label)
@@ -208,7 +226,7 @@ def clipped_polygons(sdata, table, element: str, bbox, limit: int | None = None)
     sub = gdf.iloc[hits]
     aff = transform.shapely_affine(m)
     geoms = [affine_transform(g, aff) for g in sub.geometry.to_numpy()]
-    return geoms, cell_index(table, list(sub.index))
+    return geoms, cell_index(table, cell_labels(sub))
 
 
 def polygons_geoarrow(sdata, table, element: str, bbox, limit: int | None = None) -> bytes:

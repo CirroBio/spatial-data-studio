@@ -238,7 +238,8 @@ def view_frame(session, display: dict):
 def _shapes_element(session, enc: dict) -> str | None:
     """The polygonal shapes element the cell-boundary overlay would use: the
     encoding's `shapes_layer` if it still exists and is polygonal, else the first
-    available polygonal shapes element (mirrors SpatialCanvas' `shapesElement`).
+    available polygonal shapes element, cells before nuclei (mirrors SpatialCanvas'
+    `shapesElement`).
 
     The shape-annotation element is polygonal (every drawn arrow/box/label is stored as
     a Polygon) but is not segmentation, so it is excluded: otherwise a session with no
@@ -253,7 +254,7 @@ def _shapes_element(session, enc: dict) -> str | None:
     chosen = enc.get("shapes_layer")
     if chosen and chosen in polygonal:
         return chosen
-    return polygonal[0] if polygonal else None
+    return min(polygonal, key=geometry.draws_nuclei, default=None)
 
 
 def viewport_window(target, zoom, width_px, height_px):

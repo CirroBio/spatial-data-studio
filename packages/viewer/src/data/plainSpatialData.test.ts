@@ -13,6 +13,7 @@ import {
   multiply, reconcileImage, transformToAffine, UnrenderableStoreError, type Affine3, type Contents,
 } from './plainSpatialData';
 import { openCheckpoint } from './checkpointSource';
+import { hasMismatchedCellIndex } from './parquetShapes';
 
 const PX_PER_UM = 4.7;
 const xy = (name: string) => ({ name, axes: [{ name: 'x' }, { name: 'y' }] });
@@ -24,6 +25,11 @@ const xy = (name: string) => ({ name, axes: [{ name: 'x' }, { name: 'y' }] });
 //                          box(465.3, 465.3, 474.7, 474.7)]).to_parquet("nuclei.parquet")
 // `cells` is the table's region, in microns and keyed by the obs index; `nuclei` is in
 // pixels with a RangeIndex, matched through the `cell_id` instance column.
+//   GeoDataFrame({"cell_id": ["cell-b", "cell-a"]}, index=pd.Index([0, 1]),
+//                geometry=[box(465.3, 465.3, 474.7, 474.7),
+//                          box(-4.7, -4.7, 4.7, 4.7)]).to_parquet("numbered_nuclei.parquet")
+// `numbered_nuclei` is `nuclei` as Xenium 2.0+ has it: numbered on its own, so nucleus 0
+// is not cell 0, and naming its cell in a column.
 const fixture = (name: string) => new Uint8Array(readFileSync(join(__dirname, '__fixtures__', name)));
 
 // A Zarr v3 string array, chunk and all: zarrita reads `vlen-utf8` but cannot encode it.
@@ -274,6 +280,35 @@ describe('autoDisplays', () => {
   });
 });
 
+describe('hasMismatchedCellIndex', () => {
+  it('is true only of an older checkpoint\'s element that names its cells in a column', async () => {
+    const { store, root, raw, contents, rootAttrs } = await plainStore();
+    store.set('/shapes/nuclei/shapes.parquet', fixture('numbered_nuclei.parquet'));
+    const { shapes, shape_footers: footers } = await deriveSidecar(root, raw, contents, rootAttrs);
+    expect(hasMismatchedCellIndex(shapes.nuclei, footers.nuclei)).toBe(true);
+    expect(hasMismatchedCellIndex({ ...shapes.nuclei, label_column: 'cell_id' }, footers.nuclei)).toBe(false);
+    expect(hasMismatchedCellIndex(shapes.cells, footers.cells)).toBe(false);
+  });
+});
+
+/** Serve the store's objects over signed URLs that honour Range, as S3 does. */
+function serveRanges(store: Map<string, Uint8Array>) {
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const bytes = store.get(`/${url.slice('https://signed/'.length)}`);
+    if (!bytes) return new Response(null, { status: 404 });
+    const range = new Headers(init?.headers).get('Range')?.match(/^bytes=(\d*)-(\d*)$/);
+    if (!range) return new Response(new Uint8Array(bytes));
+    const [start, end] = range[1] === ''
+      ? [Math.max(0, bytes.length - Number(range[2])), bytes.length]
+      : [Number(range[1]), Number(range[2]) + 1];
+    return new Response(new Uint8Array(bytes.slice(start, end)), { status: 206 });
+  });
+  return {
+    listKeys: async () => [...store.keys()].map((k) => k.slice(1)),
+    signKeys: async (keys: readonly string[]) => keys.map((k) => `https://signed/${k}`),
+  };
+}
+
 describe('openCheckpoint on a host-signed .zarr folder', () => {
   afterEach(() => vi.unstubAllGlobals());
 
@@ -300,21 +335,7 @@ describe('openCheckpoint on a host-signed .zarr folder', () => {
 
   it('draws a plain store\'s boundaries with their cells\' colors, from both kinds of label', async () => {
     const { store } = await plainStore();
-    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
-      const bytes = store.get(`/${url.slice('https://signed/'.length)}`);
-      if (!bytes) return new Response(null, { status: 404 });
-      const range = new Headers(init?.headers).get('Range')?.match(/^bytes=(\d*)-(\d*)$/);
-      if (!range) return new Response(new Uint8Array(bytes));
-      const [start, end] = range[1] === ''
-        ? [Math.max(0, bytes.length - Number(range[2])), bytes.length]
-        : [Number(range[1]), Number(range[2]) + 1];
-      return new Response(new Uint8Array(bytes.slice(start, end)), { status: 206 });
-    });
-    const access = {
-      listKeys: async () => [...store.keys()].map((k) => k.slice(1)),
-      signKeys: async (keys: readonly string[]) => keys.map((k) => `https://signed/${k}`),
-    };
-    const { source } = await openCheckpoint('https://bucket.example/sample.zarr/', undefined, access);
+    const { source } = await openCheckpoint('https://bucket.example/sample.zarr/', undefined, serveRanges(store));
     const elements = await source.getElements!();
     expect(elements.shapes.map((s) => s.name).sort()).toEqual(['cells', 'nuclei']);
 
@@ -326,6 +347,16 @@ describe('openCheckpoint on a host-signed .zarr folder', () => {
     const nuclei = await source.getShapesGeoArrow!('nuclei', [-1.5, -1.5, 1.5, 1.5]);
     expect(Array.from(nuclei.getChild('cell_index')!.toArray())).toEqual([0]);
     expect((await source.getShapesGeoArrow!('nuclei', [3, 3, 4, 4])).numRows).toBe(0);
+  });
+
+  it('colors a nucleus by the cell its own column names, not the cell sharing its number', async () => {
+    const { store } = await plainStore();
+    store.set('/shapes/nuclei/shapes.parquet', fixture('numbered_nuclei.parquet'));
+    const { source } = await openCheckpoint('https://bucket.example/sample.zarr/', undefined, serveRanges(store));
+    const over = async (bbox: [number, number, number, number]) => Array.from(
+      (await source.getShapesGeoArrow!('nuclei', bbox)).getChild('cell_index')!.toArray());
+    expect(await over([-1.5, -1.5, 1.5, 1.5])).toEqual([0]);
+    expect(await over([98, 98, 102, 102])).toEqual([1]);
   });
 
   it('opens an image-only plain store with a display over the image and no cells', async () => {

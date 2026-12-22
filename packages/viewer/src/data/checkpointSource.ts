@@ -477,11 +477,12 @@ export async function openCheckpointStore(
       + 'again to get them back.', sidecar.sidecar_version, table);
   }
 
-  // A plain store has no baked `cell_index` mirror. Its mapping is computed whole, once
-  // per element, on the first viewport that draws the element.
-  const plainCellIndexes = new Map<string, Promise<Int32Array>>();
-  const plainCellIndex = (element: string, footer: FileMetaData): Promise<Int32Array> => {
-    let pending = plainCellIndexes.get(element);
+  // A plain store has no baked `cell_index` mirror, and an older checkpoint's can be
+  // mismatched (`hasMismatchedCellIndex`). The mapping is then computed whole, once per
+  // element, on the first viewport that draws the element.
+  const computedCellIndexes = new Map<string, Promise<Int32Array>>();
+  const computedCellIndex = (element: string, footer: FileMetaData): Promise<Int32Array> => {
+    let pending = computedCellIndexes.get(element);
     if (!pending) {
       pending = (async () => {
         const { readRowLabels } = await import('./parquetShapes');
@@ -498,8 +499,8 @@ export async function openCheckpointStore(
         ]);
         return cellIndexOf(labels, names, instances);
       })();
-      plainCellIndexes.set(element, pending);
-      pending.catch(() => plainCellIndexes.delete(element));
+      computedCellIndexes.set(element, pending);
+      pending.catch(() => computedCellIndexes.delete(element));
     }
     return pending;
   };
@@ -512,13 +513,13 @@ export async function openCheckpointStore(
     if (!shapesOnce) {
       // Reads the parquet as a plain zip entry, so it takes `rawStore` rather than the
       // consolidated-metadata wrapper.
-      shapesOnce = import('./parquetShapes').then(({ createShapeReader }) => createShapeReader(
+      shapesOnce = import('./parquetShapes').then(({ createShapeReader, hasMismatchedCellIndex }) => createShapeReader(
         rawStore, shapeIndex, shapeAffines,
-        derived
-          ? async (element, start, stop) => (
-            await plainCellIndex(element, derived.shape_footers[element])).slice(start, stop)
-          : async (element, start, stop) => Int32Array.from(
-            await readSpan(root, `viewer/shapes/${element}/${table}/cell_index`, start, stop)),
+        async (element, start, stop, footer) => (
+          derived || hasMismatchedCellIndex(shapeIndex[element], footer)
+            ? (await computedCellIndex(element, footer)).slice(start, stop)
+            : Int32Array.from(
+              await readSpan(root, `viewer/shapes/${element}/${table}/cell_index`, start, stop))),
         derived?.shape_footers,
       ));
     }
