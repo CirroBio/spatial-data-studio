@@ -107,7 +107,7 @@ Without a frame, one script and one element put the section straight into a page
 
 ```html
 <script type="module"
-  src="https://cdn.jsdelivr.net/npm/@cirrobio/spatial-viewer@1.18.0/dist/element/cirro-spatial-viewer.js"></script>
+  src="https://cdn.jsdelivr.net/npm/@cirrobio/spatial-viewer@1.18.1/dist/element/cirro-spatial-viewer.js"></script>
 
 <cirro-spatial-viewer url="https://example.org/run.sdata.zarr.zip" style="height: 600px"></cirro-spatial-viewer>
 ```
