@@ -1557,6 +1557,20 @@ Details that make it work:
   to 12 s in nine range GETs on a ~10 MB/s link, and on the Xenium Prime 5K melanoma
   (110k cells x 5,004 genes, 33M non-zeros, 97 MB) from 18 s to 8.6 s in seven, each
   byte fetched once.
+- **A dense matrix too large to hold is read a range of genes at a time.** Held gene-major,
+  a nonzero takes 8 bytes on the page and 8 more in the analysis worker. The public
+  AtlasXomics stomach sections (38,957 spots x 24,919 ArchR gene scores, dense, about 950M
+  nonzeros) would need some 15 GB. `getDenseMatrixLayout` gives a dense `X`'s genes per
+  chunk and its nonzeros, estimated from eight chunks. Above 2^27 of them the web app
+  (`cirro-studio/src/tasks/data.ts`) plans blocks of whole chunks, about 2^24 values each,
+  and `analysis/blocks.ts` reads and tests four at once, a worker each, then adjusts the
+  p-values over every gene. A test that ranks each gene alone (Wilcoxon, Moran's I) gives
+  exactly its whole-matrix result this way. Counts need each cell's total over every gene
+  first, which takes a pass of its own. Reports read only the genes they draw. Clustering
+  and gene-set scores need the matrix whole and refuse. Two clusters of that store
+  compare in 58 s on a ~50 MB/s link, with the tab's process at 2.7 GB at most; one block
+  at a time took over three minutes, since ranking a gene with a value in every cell is
+  slower than reading it.
 - The image is Viv's own `loadOmeZarrFromStore` over a prefix view of the zip store,
   so the native `MultiscaleImageLayer` path (§9.4) — tiling, cache budget, prefetch,
   channel shader uniforms — is shared verbatim.

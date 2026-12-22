@@ -6,10 +6,13 @@
 import type { AbsolutePath, AsyncReadable, RangeQuery } from '@zarrita/storage';
 import * as zarr from 'zarrita';
 import { afterThisTask } from '../lib/afterThisTask';
-import type { ExpressionMatrix } from './types';
+import type { DenseMatrixLayout, ExpressionMatrix } from './types';
 import { asTyped, readGroupAttrs, type NumericArray, type NumericArrayType, type Root } from './zarrRead';
 
 export type MatrixArrays = Omit<ExpressionMatrix, 'genes'>;
+
+/** The genes from `start` up to, not including, `stop`. */
+export type GeneRange = [start: number, stop: number];
 
 /** How far a read has got, from 0 to 1. */
 export type Progress = (fraction: number) => void;
@@ -25,7 +28,7 @@ interface ByteRequest { id: number; key: AbsolutePath; range?: RangeQuery }
 type ByteReply = { id: number; bytes: Uint8Array | undefined } | { id: number; error: string };
 
 type PageMessage =
-  | { kind: 'read'; table: string; nGenes: number }
+  | { kind: 'read'; table: string; nGenes: number; range?: GeneRange }
   | { kind: 'bytes'; replies: ByteReply[] };
 
 type WorkerMessage =
@@ -37,9 +40,10 @@ type WorkerMessage =
 const describe = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
 /** The page's half: answers the worker's byte requests from `store` (requests arrive in
- * batches, so a zip's reads of one array coalesce) and resolves with the matrix. */
+ * batches, so a zip's reads of one array coalesce) and resolves with the matrix, or with
+ * the genes in `range` alone. */
 export function readMatrixThrough(
-  port: Port, store: Required<AsyncReadable>, table: string, genes: string[], onProgress?: Progress,
+  port: Port, store: Required<AsyncReadable>, table: string, genes: string[], onProgress?: Progress, range?: GeneRange,
 ): Promise<ExpressionMatrix> {
   return new Promise((resolve, reject) => {
     let replies: ByteReply[] = [];
@@ -60,13 +64,13 @@ export function readMatrixThrough(
           onProgress?.(data.fraction);
           return;
         case 'done':
-          resolve({ ...data.matrix, genes });
+          resolve({ ...data.matrix, genes: range ? genes.slice(...range) : genes });
           return;
         case 'error':
           reject(new Error(data.message));
       }
     };
-    const start: PageMessage = { kind: 'read', table, nGenes: genes.length };
+    const start: PageMessage = { kind: 'read', table, nGenes: genes.length, range };
     port.postMessage(start);
   });
 }
@@ -104,14 +108,52 @@ export function answerMatrixReads(port: Port): void {
       reported = fraction;
       post({ kind: 'progress', fraction });
     };
-    readExpressionMatrix(zarr.root(store), data.table, data.nGenes, progress).then(
+    readExpressionMatrix(zarr.root(store), data.table, data.nGenes, progress, data.range).then(
       (matrix) => post({ kind: 'done', matrix }, [matrix.indptr.buffer, matrix.indices.buffer, matrix.data.buffer]),
       (err: unknown) => post({ kind: 'error', message: describe(err) }),
     );
   };
 }
 
-export async function readExpressionMatrix(root: Root, table: string, nGenes: number, onProgress: Progress): Promise<MatrixArrays> {
+async function openDenseMatrix(root: Root, table: string): Promise<zarr.Array<zarr.DataType, AsyncReadable> | null> {
+  const node = await zarr.open.v3(root.resolve(`tables/${table}/X`));
+  return node.kind === 'array' ? node : null;
+}
+
+// Chunks read to estimate how much of a dense matrix is nonzero.
+const DENSITY_SAMPLE_CHUNKS = 8;
+
+/** How a dense `X` is laid out, or null when it is sparse. */
+export async function readDenseMatrixLayout(root: Root, table: string): Promise<DenseMatrixLayout | null> {
+  const x = await openDenseMatrix(root, table);
+  if (!x) return null;
+  const [nCells, nGenes] = x.shape;
+  const grid = x.shape.map((length, axis) => Math.ceil(length / x.chunks[axis]));
+  const nChunks = grid[0] * grid[1];
+  const sampled = Math.min(DENSITY_SAMPLE_CHUNKS, nChunks);
+  // The middle chunk of each of `sampled` equal runs of them.
+  const at = Array.from({ length: sampled }, (_, i) => Math.floor(((i + 0.5) * nChunks) / sampled));
+  let stored = 0;
+  let nonzero = 0;
+  await Promise.all(at.map(async (chunk) => {
+    const coords = [Math.floor(chunk / grid[1]), chunk % grid[1]];
+    const { data } = await x.getChunk(coords);
+    const inside = coords.map((c, axis) => Math.min(x.chunks[axis], x.shape[axis] - c * x.chunks[axis]));
+    stored += inside[0] * inside[1];
+    for (const v of data as Iterable<number>) if (Number(v) !== 0) nonzero++;
+  }));
+  return { nCells, genesPerChunk: x.chunks[1], nonzeros: stored ? Math.round((nonzero / stored) * nCells * nGenes) : 0 };
+}
+
+export async function readExpressionMatrix(
+  root: Root, table: string, nGenes: number, onProgress: Progress, range?: GeneRange,
+): Promise<MatrixArrays> {
+  if (range) {
+    const x = await openDenseMatrix(root, table);
+    if (!x) throw new Error(`"tables/${table}/X" is sparse; only a dense matrix is read a range of genes at a time.`);
+    const [data] = await readWhole([x], onProgress, [null, zarr.slice(...range)]);
+    return cscFromDense(x.shape[0], range[1] - range[0], data as ArrayLike<number>);
+  }
   const mirrorBase = `viewer/tables/${table}/X_csc`;
   const mirrorAttrs = await readGroupAttrs(root, mirrorBase);
   if (mirrorAttrs) return readCsc(root, mirrorBase, (mirrorAttrs.shape as [number, number])[0], onProgress);
@@ -120,20 +162,7 @@ export async function readExpressionMatrix(root: Root, table: string, nGenes: nu
   const node = await zarr.open.v3(root.resolve(path));
   if (node.kind === 'array') {
     const [data] = await readWhole([node], onProgress);
-    const [nCells, nCols] = node.shape as [number, number];
-    const dense = data as ArrayLike<number>;
-    // Row-major dense: walk it as CSR with every row nnz-filtered.
-    const rowPtr = new Float64Array(nCells + 1);
-    const cols: number[] = [];
-    const vals: number[] = [];
-    for (let cell = 0; cell < nCells; cell++) {
-      for (let g = 0; g < nCols; g++) {
-        const v = Number(dense[cell * nCols + g]);
-        if (v !== 0) { cols.push(g); vals.push(v); }
-      }
-      rowPtr[cell + 1] = cols.length;
-    }
-    return cscFromCsr(nCells, nGenes, rowPtr, Int32Array.from(cols), Float32Array.from(vals));
+    return cscFromDense(node.shape[0], nGenes, data as ArrayLike<number>);
   }
   const attrs = (await node.attrs) as Record<string, unknown>;
   const [nCells] = attrs.shape as [number, number];
@@ -160,8 +189,16 @@ async function readSparse(root: Root, base: string, onProgress: Progress): Promi
 
 // Whole arrays read at once — every chunk requested together, so a zip's reads coalesce
 // into a few large GETs — with progress over all their chunks.
-async function readWhole(arrays: zarr.Array<zarr.DataType, AsyncReadable>[], onProgress: Progress): Promise<unknown[]> {
-  const total = arrays.reduce((n, a) => n + a.shape.reduce((c, length, i) => c * Math.ceil(length / a.chunks[i]), 1), 0);
+// `selection` reads that part of each array instead.
+async function readWhole(
+  arrays: zarr.Array<zarr.DataType, AsyncReadable>[], onProgress: Progress, selection: (null | zarr.Slice)[] | null = null,
+): Promise<unknown[]> {
+  const chunksAlong = (a: zarr.Array<zarr.DataType, AsyncReadable>, axis: number) => {
+    const part = selection?.[axis];
+    const [start, stop] = part ? [part.start ?? 0, part.stop ?? a.shape[axis]] : [0, a.shape[axis]];
+    return Math.ceil(stop / a.chunks[axis]) - Math.floor(start / a.chunks[axis]);
+  };
+  const total = arrays.reduce((n, a) => n + a.shape.reduce((c, _, i) => c * chunksAlong(a, i), 1), 0);
   let landed = 0;
   const counted: zarr.GetOptions = {
     createQueue: () => {
@@ -172,7 +209,29 @@ async function readWhole(arrays: zarr.Array<zarr.DataType, AsyncReadable>[], onP
       };
     },
   };
-  return Promise.all(arrays.map(async (a) => (await zarr.get(a, null, counted)).data));
+  return Promise.all(arrays.map(async (a) => (await zarr.get(a, selection, counted)).data));
+}
+
+/** Gene-major copy of the nonzeros of a dense row-major (cells x genes) matrix. */
+function cscFromDense(nCells: number, nGenes: number, dense: ArrayLike<number>): MatrixArrays {
+  const indptr = new Float64Array(nGenes + 1);
+  for (let cell = 0, i = 0; cell < nCells; cell++) {
+    for (let g = 0; g < nGenes; g++, i++) if (Number(dense[i]) !== 0) indptr[g + 1] += 1;
+  }
+  for (let g = 0; g < nGenes; g++) indptr[g + 1] += indptr[g];
+  const next = Float64Array.from(indptr.subarray(0, nGenes));
+  const indices = new Int32Array(indptr[nGenes]);
+  const data = new Float32Array(indptr[nGenes]);
+  for (let cell = 0, i = 0; cell < nCells; cell++) {
+    for (let g = 0; g < nGenes; g++, i++) {
+      const v = Number(dense[i]);
+      if (v === 0) continue;
+      const at = next[g]++;
+      indices[at] = cell;
+      data[at] = v;
+    }
+  }
+  return { nCells, indptr, indices, data };
 }
 
 /** Gene-major copy of a row-major matrix given as per-cell spans (CSR) — a counting

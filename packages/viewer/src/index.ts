@@ -18,7 +18,7 @@ export {
 
 // ---- Where the data comes from ----------------------------------------------
 export { DataSourceProvider, useDataSource } from './data/context';
-export type { DataSource, ElementInventory, ExpressionMatrix, ImageLoader, LocalCategorical } from './data/types';
+export type { DataSource, DenseMatrixLayout, ElementInventory, ExpressionMatrix, ImageLoader, LocalCategorical } from './data/types';
 export {
   isFolderUrl, openCheckpoint, openCheckpointStore, openZarrStore, RangeGetReader,
   type CheckpointHandle, type CheckpointUrlRefresher,

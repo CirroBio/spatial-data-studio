@@ -30,7 +30,7 @@ import type { ShapeAnnotation } from '../schemas/annotations';
 import type { FileMetaData } from 'hyparquet';
 import type { ShapeIndexEntry, ShapeReader } from './parquetShapes';
 import type { DataSource, ElementInventory, ImageLoader, LocalCategorical } from './types';
-import { readMatrixThrough } from './expressionMatrix';
+import { readDenseMatrixLayout, readMatrixThrough } from './expressionMatrix';
 import { type FolderAccess, HostSignedFolderStore } from './folderStore';
 import { readGroupAttrs, readTyped, type Root } from './zarrRead';
 import { ZipRangeStore, type RangeReadOptions } from './zipStore';
@@ -650,18 +650,20 @@ export async function openCheckpointStore(
       return new Blob([body], { type: FIGURE_MEDIA_TYPES[format] });
     },
 
-    async getExpressionMatrix(onProgress) {
+    async getExpressionMatrix(onProgress, range) {
       const genes = await varNamesOnce();
       const worker = new Worker(new URL('./matrixWorker.ts', import.meta.url), { type: 'module' });
       const failed = new Promise<never>((_, reject) => {
         worker.onerror = (event) => reject(new Error(event.message || 'The expression matrix reader failed to start.'));
       });
       try {
-        return await Promise.race([readMatrixThrough(worker, store, table, genes, onProgress), failed]);
+        return await Promise.race([readMatrixThrough(worker, store, table, genes, onProgress, range), failed]);
       } finally {
         worker.terminate();
       }
     },
+
+    getDenseMatrixLayout: () => readDenseMatrixLayout(root, table),
 
     async searchVarNames(query: string, limit = 50): Promise<string[]> {
       // Same ranking as `GET /var-names`: prefix hits first, then substring hits.

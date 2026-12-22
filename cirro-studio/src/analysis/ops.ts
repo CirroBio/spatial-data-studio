@@ -34,25 +34,34 @@ export interface NicheResult {
   profiles: Float32Array;
 }
 
+/** What a test of each gene on its own takes. `cellTotals` comes with a matrix that holds
+ * only some of the genes (blocks.ts), which can't say how to normalize them: the cells'
+ * totals over every gene, or null when the stored values are not counts. */
+interface GeneTestArgs {
+  matrix: ExpressionMatrix;
+  cellTotals?: Float64Array | null;
+}
+
 /** The values an expression analysis runs on: log-normalized when they look like counts.
  * The worker owns the matrix it was sent (client.ts), so it is normalized in place. */
-function analysisMatrix(m: ExpressionMatrix): ExpressionMatrix {
-  return looksLikeCounts(m) ? logNormalize(m, undefined, true) : m;
+function analysisMatrix(m: ExpressionMatrix, cellTotals?: Float64Array | null): ExpressionMatrix {
+  if (cellTotals) return logNormalize(m, undefined, true, cellTotals);
+  return cellTotals === undefined && looksLikeCounts(m) ? logNormalize(m, undefined, true) : m;
 }
 
 export const ops = {
-  compareGroups: (args: { matrix: ExpressionMatrix; membership: Uint8Array }, progress: Progress) =>
-    compareGroups(analysisMatrix(args.matrix), args.membership, progress),
+  compareGroups: (args: GeneTestArgs & { membership: Uint8Array }, progress: Progress) =>
+    compareGroups(analysisMatrix(args.matrix, args.cellTotals), args.membership, progress),
 
-  markersForAll: (args: { matrix: ExpressionMatrix; codes: Int32Array; nGroups: number }, progress: Progress) =>
-    markersForAll(analysisMatrix(args.matrix), args.codes, args.nGroups, progress),
+  markersForAll: (args: GeneTestArgs & { codes: Int32Array; nGroups: number }, progress: Progress) =>
+    markersForAll(analysisMatrix(args.matrix, args.cellTotals), args.codes, args.nGroups, progress),
 
   spatialKnn: (args: { xy: Float32Array; k: number }, progress: Progress) => spatialKnn(args.xy, args.xy.length / 2, args.k, progress),
 
-  moransI: (args: { matrix: ExpressionMatrix; xy: Float32Array; k?: number; minCells?: number }, progress: Progress) => {
+  moransI: (args: GeneTestArgs & { xy: Float32Array; k?: number; minCells?: number }, progress: Progress) => {
     const { matrix, xy, k = SPATIAL_NEIGHBOURS, minCells = MORAN_MIN_CELLS } = args;
     const neighbors = spatialKnn(xy, matrix.nCells, k, stage(progress, 0, 0.1));
-    return moransI(analysisMatrix(matrix), neighbors, k, { minCells }, stage(progress, 0.1, 1));
+    return moransI(analysisMatrix(matrix, args.cellTotals), neighbors, k, { minCells }, stage(progress, 0.1, 1));
   },
 
   neighborhoodEnrichment: (

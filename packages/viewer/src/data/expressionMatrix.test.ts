@@ -3,7 +3,7 @@
 import type { AbsolutePath, RangeQuery } from '@zarrita/storage';
 import { describe, expect, it } from 'vitest';
 import * as zarr from 'zarrita';
-import { answerMatrixReads, readExpressionMatrix, readMatrixThrough } from './expressionMatrix';
+import { answerMatrixReads, readDenseMatrixLayout, readExpressionMatrix, readMatrixThrough } from './expressionMatrix';
 
 // 4 cells x 3 genes:  [1 0 2]
 //                     [0 3 0]
@@ -69,7 +69,43 @@ describe('readExpressionMatrix', () => {
   });
 });
 
+describe('a range of genes', () => {
+  it('is read alone from a dense X, across a chunk edge', async () => {
+    const fractions: number[] = [];
+    const m = await readExpressionMatrix(zarr.root(pageStore(await storeWith('dense'))), 'table', GENES.length, (f) => fractions.push(f), [1, 3]);
+    expect(m.nCells).toBe(4);
+    expect(plain(m)).toEqual({ indptr: [0, 2, 4], indices: [1, 3, 0, 3], data: [3, 5, 2, 6] });
+    // Two chunks of cells by two of genes.
+    expect(fractions).toEqual([0.25, 0.5, 0.75, 1]);
+  });
+
+  it('is refused for a sparse X', async () => {
+    const root = zarr.root(pageStore(await storeWith('csr')));
+    await expect(readExpressionMatrix(root, 'table', GENES.length, () => {}, [0, 1])).rejects.toThrow('is sparse');
+  });
+});
+
+describe('readDenseMatrixLayout', () => {
+  it('counts the nonzeros of a dense X, leaving out the padding of its edge chunks', async () => {
+    expect(await readDenseMatrixLayout(zarr.root(pageStore(await storeWith('dense'))), 'table'))
+      .toEqual({ nCells: 4, genesPerChunk: CHUNK, nonzeros: 6 });
+  });
+
+  it('is null for a sparse X', async () => {
+    expect(await readDenseMatrixLayout(zarr.root(pageStore(await storeWith('mirror'))), 'table')).toBeNull();
+  });
+});
+
 describe('readMatrixThrough', () => {
+  it('names the genes of the range it was asked for', async () => {
+    const { port1: page, port2: worker } = new MessageChannel();
+    answerMatrixReads(worker);
+    const m = await readMatrixThrough(page, pageStore(await storeWith('dense')), 'table', GENES, undefined, [1, 3]);
+    page.close();
+    expect(m.genes).toEqual(['b', 'c']);
+    expect([...m.data]).toEqual([3, 5, 2, 6]);
+  });
+
   it('reads through the page in one batch per array set, and reports progress', async () => {
     const { port1: page, port2: worker } = new MessageChannel();
     answerMatrixReads(worker);

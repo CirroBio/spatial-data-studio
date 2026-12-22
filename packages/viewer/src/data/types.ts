@@ -43,6 +43,14 @@ export interface ExpressionMatrix {
   data: Float32Array;
 }
 
+/** How a dense `X` is stored: a read of any gene reads its whole chunk of genes. */
+export interface DenseMatrixLayout {
+  nCells: number;
+  genesPerChunk: number;
+  // Estimated from a sample of its chunks.
+  nonzeros: number;
+}
+
 export interface DataSource {
   readonly kind: 'live' | 'checkpoint';
   // Stable identity for cache keys. The session id, or the checkpoint's URL.
@@ -82,8 +90,13 @@ export interface DataSource {
   // The table's whole expression matrix, gene-major, for statistics over every gene
   // (markers, spatially variable genes) without a request per gene. Optional: a live
   // session computes those on its backend. A checkpoint reads it in a worker, calling
-  // `onProgress` with the fraction of its chunks read so far.
-  getExpressionMatrix?(onProgress?: (fraction: number) => void): Promise<ExpressionMatrix>;
+  // `onProgress` with the fraction of its chunks read so far. `range` reads the genes
+  // from its start up to its stop alone, which only a dense `X` allows.
+  getExpressionMatrix?(onProgress?: (fraction: number) => void, range?: [start: number, stop: number]): Promise<ExpressionMatrix>;
+
+  // How the table's `X` is stored if it is dense, null if it is sparse. A dense matrix
+  // can hold too many nonzeros to read whole, and is then read a range of genes at a time.
+  getDenseMatrixLayout?(): Promise<DenseMatrixLayout | null>;
 
   // A drawn plot's rendered figure, as a blob typed for the format. The live session
   // serves it from the render (or the checkpoint it was loaded from); a checkpoint
