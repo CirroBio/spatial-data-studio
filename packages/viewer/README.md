@@ -144,7 +144,8 @@ reads the store's `X_csc` mirror when there is one and transposes `X` otherwise,
 module worker so the page stays responsive; `onProgress` gets the fraction of chunks read.
 The build emits that worker beside the bundle (`dist/assets/matrixWorker-*.js`) and loads
 it relative to it. Reads of a `.zarr.zip` coalesce nearby chunk ranges into single GETs,
-and a chunk is handed over as soon as its bytes arrive.
+and a chunk is handed over as soon as its bytes arrive. A read that a dropped connection
+fails is retried up to three times before the error is reported.
 
 ### No stylesheet
 

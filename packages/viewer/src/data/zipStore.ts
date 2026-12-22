@@ -32,7 +32,7 @@ export class ZipRangeStore implements Required<AsyncReadable> {
     this.entries = unzip(reader).then((info) => info.entries);
   }
 
-  async get(key: AbsolutePath): Promise<Uint8Array | undefined> {
+  async get(key: AbsolutePath, options?: RangeReadOptions): Promise<Uint8Array | undefined> {
     const entry = (await this.entries)[key.slice(1)];
     if (!entry) return undefined;
     if (entry.compressionMethod !== STORED) return new Uint8Array(await entry.arrayBuffer());
@@ -41,11 +41,11 @@ export class ZipRangeStore implements Required<AsyncReadable> {
     // longer one costs a second read for the tail.
     const { relativeOffsetOfLocalHeader: at, extraFieldLength } = rawEntry(entry);
     const guess = LOCAL_HEADER_BYTES + entry.nameBytes.length + extraFieldLength + entry.compressedSize;
-    const bytes = await this.reader.read(at, guess);
+    const bytes = await this.reader.read(at, guess, options);
     const start = dataStart(bytes, key);
     const end = start + entry.compressedSize;
     if (end <= bytes.length) return bytes.subarray(start, end);
-    const tail = await this.reader.read(at + bytes.length, end - bytes.length);
+    const tail = await this.reader.read(at + bytes.length, end - bytes.length, options);
     const whole = new Uint8Array(entry.compressedSize);
     whole.set(bytes.subarray(start));
     whole.set(tail, bytes.length - start);
