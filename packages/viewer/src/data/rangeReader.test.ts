@@ -31,6 +31,14 @@ describe('RangeGetReader', () => {
     expect([...far]).toEqual([...BYTES.slice(900_000, 900_004)]);
   });
 
+  it('keeps reads that bypass the browser cache out of GETs that use it', async () => {
+    mockFetch();
+    const reader = new RangeGetReader('https://bucket.example/store.zip');
+    await Promise.all([reader.read(0, 10), reader.read(10, 10, { cache: 'no-store' }), reader.read(20, 10)]);
+    const sent = vi.mocked(fetch).mock.calls.map(([, init]) => [(init?.headers as Record<string, string>).Range, init?.cache]);
+    expect(sent).toEqual([['bytes=0-9', undefined], ['bytes=10-19', 'no-store'], ['bytes=20-29', undefined]]);
+  });
+
   it('hands a read its bytes once they arrive, before the rest of the span', async () => {
     let finish!: () => void;
     const rest = new Promise<void>((resolve) => { finish = resolve; });

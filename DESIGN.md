@@ -1588,7 +1588,11 @@ Details that make it work:
   `struct<x, y>` coordinates and an int32 `cell_index` — so `usePolygonBbox` and its
   `GeoArrowPolygonLayer` are shared verbatim. The reader is **code-split**: a parquet
   reader plus a zstd decompressor is ~100 KB gzipped, and only a checkpoint with
-  indexed boundaries loads it.
+  indexed boundaries loads it. These reads bypass the browser's
+  HTTP cache (`cache: 'no-store'`): Chrome answers concurrent range requests to one URL one
+  at a time while they go through it, which on a store without a `cell_index` mirror made
+  the first zoom to outlines take 43 s rather than 7 s. Image tiles still use the cache,
+  which the idle look-ahead fetches them into.
 - **Shape annotations** (`packages/viewer/src/data/parquetAnnotations.ts`) come out of
   `shapes/annotations/shapes.parquet` the same way, as a plain zip entry read by
   `hyparquet` — but whole, since the element is a handful of shapes and the writer

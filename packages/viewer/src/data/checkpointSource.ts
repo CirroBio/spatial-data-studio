@@ -32,7 +32,7 @@ import type { DataSource, ElementInventory, ImageLoader, LocalCategorical } from
 import { readMatrixThrough } from './expressionMatrix';
 import { type FolderAccess, HostSignedFolderStore } from './folderStore';
 import { readGroupAttrs, readTyped, type Root } from './zarrRead';
-import { ZipRangeStore } from './zipStore';
+import { ZipRangeStore, type RangeReadOptions } from './zipStore';
 import {
   autoDisplays, cellIndexOf, childrenOf, type Contents, deriveSidecar, UnrenderableStoreError,
 } from './plainSpatialData';
@@ -62,6 +62,7 @@ const MAX_COALESCED_BYTES = 16 * 1024 * 1024;
 interface PendingRead {
   offset: number;
   size: number;
+  cache: RequestCache | undefined;
   resolve: (bytes: Uint8Array<ArrayBuffer>) => void;
   reject: (err: unknown) => void;
 }
@@ -99,12 +100,12 @@ export class RangeGetReader {
     await this.refreshing;
   }
 
-  private async fetchRange(range: string): Promise<Response> {
+  private async fetchRange(range: string, cache?: RequestCache): Promise<Response> {
     const attemptUrl = this.url;
-    const res = await fetch(attemptUrl, { headers: { Range: range } });
+    const res = await fetch(attemptUrl, { headers: { Range: range }, cache });
     if (res.ok || !this.refreshUrl || !EXPIRED_URL_STATUSES.has(res.status)) return res;
     await this.refresh(this.refreshUrl, attemptUrl);
-    return fetch(this.url, { headers: { Range: range } });
+    return fetch(this.url, { headers: { Range: range }, cache });
   }
 
   async getLength(): Promise<number> {
@@ -123,11 +124,12 @@ export class RangeGetReader {
   /** Reads requested in the same tick, coalesced: a whole-array read asks for thousands
    * of chunks that sit next to each other in a ZIP_STORED zip, and one GET per chunk
    * makes such a read take minutes (or fail with ERR_INSUFFICIENT_RESOURCES). Nearby
-   * ranges become one GET of up to MAX_COALESCED_BYTES, sliced back to each caller. */
-  read(offset: number, size: number): Promise<Uint8Array<ArrayBuffer>> {
+   * ranges become one GET of up to MAX_COALESCED_BYTES, sliced back to each caller. Reads
+   * asking for different `cache` modes never share a GET. */
+  read(offset: number, size: number, { cache }: RangeReadOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
     if (size === 0) return Promise.resolve(new Uint8Array(0));
     return new Promise((resolve, reject) => {
-      this.pending.push({ offset, size, resolve, reject });
+      this.pending.push({ offset, size, cache, resolve, reject });
       if (!this.flushScheduled) {
         this.flushScheduled = true;
         afterThisTask(() => this.flush());
@@ -147,7 +149,7 @@ export class RangeGetReader {
       this.readSpan(start, end - start, members).catch((err: unknown) => members.forEach((m) => m.reject(err)));
     };
     for (const r of batch) {
-      const fits = group.length > 0 && r.offset <= end + MAX_COALESCE_GAP && r.offset + r.size - start <= MAX_COALESCED_BYTES;
+      const fits = group.length > 0 && r.cache === group[0].cache && r.offset <= end + MAX_COALESCE_GAP && r.offset + r.size - start <= MAX_COALESCED_BYTES;
       if (!fits) {
         if (group.length) send();
         group = [];
@@ -164,7 +166,7 @@ export class RangeGetReader {
    * arrived: a span runs to megabytes, and the chunks at its start can be decoded (and
    * counted as progress) while the rest is still downloading. */
   private async readSpan(offset: number, size: number, members: PendingRead[]): Promise<void> {
-    const res = await this.fetchRange(`bytes=${offset}-${offset + size - 1}`);
+    const res = await this.fetchRange(`bytes=${offset}-${offset + size - 1}`, members[0].cache);
     if (!res.ok) {
       throw new Error(`range GET failed for ${this.url} at ${offset}+${size}: ${res.status} ${res.statusText}`);
     }
