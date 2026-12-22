@@ -1,3 +1,4 @@
+import NumcodecsZstd from 'numcodecs/zstd';
 import { describe, expect, it } from 'vitest';
 import Zstd from './zstd';
 
@@ -10,5 +11,13 @@ describe('Zstd', () => {
     expect(new TextDecoder().decode(out)).toBe('cell-1 cell-2 cell-3');
     expect(out.byteOffset).toBe(0);
     expect(out.buffer.byteLength).toBe(out.byteLength);
+  });
+
+  it.each([
+    ['nothing', new Uint8Array(0)],
+    ['one repeated byte', new Uint8Array(200_000).fill(7)],
+    ['a pattern over several blocks', Uint8Array.from({ length: 300_000 }, (_, i) => (i * i) % 251)],
+  ])('decodes what numcodecs writes: %s', async (_, bytes) => {
+    expect(Zstd.fromConfig().decode(await NumcodecsZstd.fromConfig({ id: 'zstd' }).encode(bytes))).toEqual(bytes);
   });
 });

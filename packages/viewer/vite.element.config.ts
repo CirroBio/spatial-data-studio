@@ -37,6 +37,8 @@ function thirdPartyLicenses(): Plugin {
 export default defineConfig({
   plugins: [react(), thirdPartyLicenses()],
   resolve: {
+    // A page whose script rules forbid `eval` refuses numcodecs' zstd (src/data/zstd.ts).
+    alias: { 'numcodecs/zstd': resolve(__dirname, 'src/data/zstd.ts') },
     dedupe: [
       'react', 'react-dom', '@deck.gl/core', '@luma.gl/core', '@luma.gl/engine', '@luma.gl/webgl',
       '@math.gl/core', 'apache-arrow',

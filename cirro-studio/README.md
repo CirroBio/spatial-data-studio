@@ -310,8 +310,9 @@ What changes inside the gallery:
   - **zstd.** zarrita (its own copy and Viv's) reads zstd chunks with numcodecs' zstd, an
     Emscripten build that makes functions with the `Function` constructor. The Studio
     writes its checkpoints' images with zstd. So the gallery build points
-    `numcodecs/zstd` at `src/cirro/zstd.ts` (`vite.config.ts`), which decodes the same
-    chunks with fzstd in plain JavaScript. The standalone build keeps numcodecs' zstd.
+    `numcodecs/zstd` at the viewer's `packages/viewer/src/data/zstd.ts` (`vite.config.ts`),
+    which decodes the same chunks with fzstd in plain JavaScript, as the
+    `<cirro-spatial-viewer>` script does. The standalone build keeps numcodecs' zstd.
   - **Blosc and LZ4 still break the rules.** numcodecs' blosc and lz4 are the same kind of
     build, and there is no plain-JavaScript replacement for them. A Zarr store compressed
     with either one, such as a Zarr v2 store written with zarr-python's default Blosc
