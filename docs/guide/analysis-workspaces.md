@@ -171,7 +171,8 @@ annotations that persist with the dataset are drawn from the left panel's
 ![A Xenium section zoomed in, each cell drawn as its true segmentation outline and colored by its cellular neighborhood, over the morphology image.](../images/cell-outlines.jpg)
 
 *Switch to cell-boundary rendering to draw each cell as its actual segmentation
-shape rather than a point — pick the shape set (here `cell_boundaries`) and choose
+shape rather than a point — pick the shape set (here `cell_boundaries`; a section that
+also has nuclei starts on its cells, and each nucleus takes its cell's color) and choose
 whether each boundary is a filled shape or an outline (with an adjustable line
 width), colored by the cell's value either way. A CosMx export holds its
 segmentation only as an image of masks for each field of view, so reading one traces

@@ -79,6 +79,10 @@
           "type": "number",
           "description": "Median fraction of the element extent covered by one row group. Ideal is 1/row_groups; near 1.0 means the rows are not spatially sorted and pruning will not pay.",
           "minimum": 0, "maximum": 1
+        },
+        "label_column": {
+          "type": ["string", "null"],
+          "description": "The shapes.parquet column cell_index was matched by, null for implicit row numbers. Absent from checkpoints written before 1.18.1, whose cell_index is wrong for an element with a cell_id column (Xenium nuclei)."
         }
       }
     },

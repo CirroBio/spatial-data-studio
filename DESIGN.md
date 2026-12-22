@@ -1049,7 +1049,9 @@ place of the scatter, with the scatter as the fallback). The legacy value `shape
   gate keeps every cell's color. The composite layer's fill sublayer triangulates on the main
   thread (`_subLayerProps.fill.earcutWorkerUrl = null`) so nothing is fetched from a CDN.
   The element is the display's `shapes_layer` when it still names an available boundary
-  set, else the first one — where "available" is every polygonal shapes element *except*
+  set, else the first one, taking sets named for nuclei last (Xenium lists
+  `nucleus_boundaries` first, and not every cell has a nucleus) — where "available" is
+  every polygonal shapes element *except*
   `sdata.shapes["annotations"]`. Shape annotations are stored as polygons too
   (`ShapesModel` accepts no other geometry), so without that exclusion a session with no
   segmentation would fall back onto the user's own arrows and boxes and draw them as cell
@@ -1437,7 +1439,7 @@ a Zarr v3 store carries no child index.
   the indexed file is *smaller* — and stays a plain GeoParquet: `read_parquet`
   recognizes `covering` and drops the column, so the backend reads the element back
   unchanged. The sort does reorder rows, which is safe because every shape->table
-  linkage is by index label, never position (`geometry.cell_index`). Point/circle
+  linkage is by label, never position (`geometry.cell_labels`, `cell_index`). Point/circle
   shapes are skipped (drawn as scatter, not outlines) and so is `annotations`, whose
   row order is what the annotation list shows. Idempotent, so the incremental path can
   re-run it — which is also how a checkpoint saved before the index gets one.
@@ -1453,7 +1455,8 @@ a Zarr v3 store carries no child index.
   the same affine as `coords_transform`, which is the region element's;
   `tables/<key>/X_csc`, a gene-major mirror of a sparse `X`; and the
   `shapes` report — per element, its geometry kinds, row/row-group counts, intrinsic
-  bounds, `file_bytes`/`footer_bytes` and measured selectivity — plus a
+  bounds, `file_bytes`/`footer_bytes`, measured selectivity and the column its rows were
+  matched to cells by — plus a
   `shapes/<el>/<table>/cell_index` int32 array per element. The report lets the reader
   plan a boundary query entirely from consolidated metadata: reject an element the
   viewport misses without a request, and size the footer fetch exactly instead of
@@ -1692,7 +1695,8 @@ A plain store (no `viewer/` group at all) gets both methods from a derived index
 open, since no store exposes an entry's size; placement ports `element_to_world` (the
 table's region element takes the table's affine, any other is reconciled against the spots
 as an image is); and `cell_index` is computed from the parquet's row labels and the table's
-obs, as `geometry.cell_index` does. With no `covering` column nothing prunes, so the reader
+obs, as `geometry.cell_index` does (also for a checkpoint from before 1.18.1 whose baked
+nuclei were matched by nucleus number, `hasMismatchedCellIndex`). With no `covering` column nothing prunes, so the reader
 reads the element's geometry whole on its first query, computes each row's box from its
 vertices, and answers later viewports from memory, under the same
 `MAX_QUERY_DOWNLOAD_BYTES` ceiling.

@@ -16,10 +16,14 @@ type Point = [number, number];
 export const SHAPE_ANNOTATIONS_ELEMENT = 'annotations';
 
 /** The shape sets a canvas can draw as cell boundaries: the polygonal ones, less the
- * annotations element. */
+ * annotations element. Nuclei come last, since a canvas defaults to the first set.
+ * Mirrors `transport/geometry.py:draws_nuclei`. */
 export function boundarySets(inventory: ElementInventory): ElementInventory['shapes'] {
-  return inventory.shapes.filter((s) => s.name !== SHAPE_ANNOTATIONS_ELEMENT
-    && s.geometry.some((g) => g === 'Polygon' || g === 'MultiPolygon'));
+  const drawsNuclei = (name: string) => Number(/nucle/i.test(name));
+  return inventory.shapes
+    .filter((s) => s.name !== SHAPE_ANNOTATIONS_ELEMENT
+      && s.geometry.some((g) => g === 'Polygon' || g === 'MultiPolygon'))
+    .sort((a, b) => drawsNuclei(a.name) - drawsNuclei(b.name));
 }
 
 const ELLIPSE_SEGMENTS = 64;

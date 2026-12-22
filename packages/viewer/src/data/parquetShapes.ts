@@ -45,6 +45,8 @@ export interface ShapeIndexEntry {
   footer_bytes: number;
   bounds: [number, number, number, number];
   selectivity: number;
+  /** The column `cell_index` was matched by; absent from checkpoints before 1.18.1. */
+  label_column?: string | null;
 }
 
 // Ceiling on the bytes one viewport query may transfer. The `limit` check in step 4
@@ -191,7 +193,9 @@ export function createShapeReader(
   store: Required<AsyncReadable>,
   index: Record<string, ShapeIndexEntry>,
   affines: Record<string, number[]>,
-  readCellIndex: (element: string, start: number, stop: number) => Promise<Int32Array>,
+  readCellIndex: (
+    element: string, start: number, stop: number, footer: FileMetaData,
+  ) => Promise<Int32Array>,
   preloadedFooters: Record<string, FileMetaData> = {},
 ): ShapeReader {
   // Seeded with the footers already read to build a plain store's index, which the
@@ -328,7 +332,8 @@ export function createShapeReader(
       const buffers = decodeWkbPolygons(hits.map((i) => blobs.values[i]), multi);
       // Intrinsic -> world, over the interleaved coordinate buffer.
       applyAffineXy(affines[element], buffers.xy, buffers.xy.subarray(1), 2);
-      const cellIndex = await gatherCellIndex(readCellIndex, element, kept, hits);
+      const cellIndex = await gatherCellIndex(
+        (start, stop) => readCellIndex(element, start, stop, metadata), kept, hits);
       return {
         table: polygonTable(buffers, cellIndex, multi),
         report: {
@@ -483,21 +488,38 @@ export async function readParquetFooter(
   return { metadata, fileBytes: dataEnd + footerBytes + 8, footerBytes };
 }
 
+// `transport/geometry.py:CELL_ID_COLUMN`: names each shape's cell in an element whose
+// index counts something else, as Xenium's nuclei do.
+const CELL_ID_COLUMN = 'cell_id';
+
+/** The column a shapes parquet's rows are matched to cells by, as
+ * `persistence.store._label_column` picks it; null for the implicit 0..n-1 of a
+ * RangeIndex. */
+function labelColumn(metadata: FileMetaData): string | null {
+  if (metadata.schema.some((field) => field.name === CELL_ID_COLUMN)) return CELL_ID_COLUMN;
+  const pandas = metadata.key_value_metadata?.find((kv) => kv.key === 'pandas')?.value;
+  const indexColumns = pandas ? (JSON.parse(pandas) as { index_columns?: unknown[] }).index_columns ?? [] : [];
+  return indexColumns.find((c): c is string => typeof c === 'string') ?? null;
+}
+
+/** Whether a checkpoint's baked `cell_index` matched this element by its index although
+ * it names its cells in a column, which pairs nuclei with unrelated cells. */
+export function hasMismatchedCellIndex(entry: ShapeIndexEntry, metadata: FileMetaData): boolean {
+  return entry.label_column === undefined && labelColumn(metadata) === CELL_ID_COLUMN;
+}
+
 /** A shapes parquet's row labels in file order, as `persistence.store._parquet_row_labels`
- * reads them: the pandas index column if one was written, else the implicit 0..n-1 of a
- * RangeIndex. Int64 labels come back as numbers, to compare equal to a numeric obs
+ * reads them. Int64 labels come back as numbers, to compare equal to a numeric obs
  * column. */
 export async function readRowLabels(
   store: Required<AsyncReadable>, element: string, metadata: FileMetaData, fileBytes: number,
 ): Promise<(string | number)[]> {
-  const pandas = metadata.key_value_metadata?.find((kv) => kv.key === 'pandas')?.value;
-  const indexColumns = (pandas ? (JSON.parse(pandas) as { index_columns?: unknown[] }).index_columns ?? [] : [])
-    .filter((c): c is string => typeof c === 'string');
+  const column = labelColumn(metadata);
   const rows = Number(metadata.num_rows);
-  if (indexColumns.length === 0) return Array.from({ length: rows }, (_, i) => i);
+  if (column === null) return Array.from({ length: rows }, (_, i) => i);
   const file = new EntryBuffer(store, `/shapes/${element}/shapes.parquet` as AbsolutePath, fileBytes);
-  const { values } = await readColumn<unknown>(file, metadata, [{ start: 0, end: rows }], indexColumns[0]);
-  // `readColumn` leaves byte arrays undecoded, which a string index column is.
+  const { values } = await readColumn<unknown>(file, metadata, [{ start: 0, end: rows }], column);
+  // `readColumn` leaves byte arrays undecoded, which a string column is.
   const text = new TextDecoder();
   return values.map((value) => (typeof value === 'bigint' ? Number(value)
     : value instanceof Uint8Array ? text.decode(value) : value as string | number));
@@ -617,10 +639,10 @@ function coveringPaths(metadata: FileMetaData): [string, string][] | null {
 /** `cell_index` for the hit rows, read from the sidecar mirror one run at a time (each
  * run is a contiguous zarr slice covering a whole number of chunks). */
 async function gatherCellIndex(
-  read: (element: string, start: number, stop: number) => Promise<Int32Array>,
-  element: string, runs: { start: number; end: number }[], hits: number[],
+  read: (start: number, stop: number) => Promise<Int32Array>,
+  runs: { start: number; end: number }[], hits: number[],
 ): Promise<Int32Array> {
-  const spans = await Promise.all(runs.map((run) => read(element, run.start, run.end)));
+  const spans = await Promise.all(runs.map((run) => read(run.start, run.end)));
   const flat = new Int32Array(spans.reduce((sum, span) => sum + span.length, 0));
   let at = 0;
   for (const span of spans) {

@@ -971,6 +971,8 @@ is the first suspect.
   a multi-region CosMx table still saving and reopening (`run_cosmx_empty_fov_save_flow`),
   a CosMx read tracing every cell's mask into an outline that lands on, and maps to, its
   own cell across FOVs, before and after a cell filter (`run_cosmx_cell_outlines_flow`),
+  nuclei numbered separately from their cells, as Xenium's are, mapping to the cells they
+  name (`run_nucleus_outlines_flow`),
   and rendering a snapshot figure end to end
   (preview, PDF+PNG render with the minimap inset, gallery list, download, embedded
   metadata, delete — `run_snapshot_flow`). The six Xenium-backed flows (zarr-import,

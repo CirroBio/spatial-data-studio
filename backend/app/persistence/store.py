@@ -1064,7 +1064,7 @@ def _write_shape_cell_index(group, zarr_dir: str, element: str, sdata,
     int32 column the boundary layer gathers per-cell colors from.
 
     It is baked because the browser cannot cheaply reproduce it. The mapping is by
-    index *label* (`transport.geometry.cell_index`), so deriving it in JS would mean
+    *label* (`transport.geometry.cell_index`), so deriving it in JS would mean
     downloading the element's whole label column and the table's whole obs index just
     to align two orderings. Labels are read back from the parquet rather than taken
     from the in-memory GeoDataFrame so the array is aligned with the file's actual row
@@ -1085,18 +1085,28 @@ def _write_shape_cell_index(group, zarr_dir: str, element: str, sdata,
         arr[:] = values
 
 
+def _label_column(md) -> str | None:
+    """The column of a shapes parquet that `transport.geometry.cell_labels` reads: the
+    cell id column if there is one, else the pandas index column, else None for a
+    RangeIndex, which is not written."""
+    from ..transport import geometry
+
+    if geometry.CELL_ID_COLUMN in md.schema.to_arrow_schema().names:
+        return geometry.CELL_ID_COLUMN
+    pandas_meta = json.loads((md.metadata or {}).get(b"pandas") or b"{}")
+    return next((c for c in pandas_meta.get("index_columns", []) if isinstance(c, str)), None)
+
+
 def _parquet_row_labels(path: str) -> list:
-    """The row labels of a shapes parquet, in file order: the pandas index column if
-    one was written, else the implicit 0..n-1 of a RangeIndex. Reads that one column,
-    never the geometry."""
+    """The labels of a shapes parquet's rows (`_label_column`), in file order. Reads that
+    one column, never the geometry."""
     import pyarrow.parquet as pq
 
     pf = pq.ParquetFile(path)
-    pandas_meta = json.loads((pf.metadata.metadata or {}).get(b"pandas") or b"{}")
-    index_cols = [c for c in pandas_meta.get("index_columns", []) if isinstance(c, str)]
-    if not index_cols:
+    column = _label_column(pf.metadata)
+    if column is None:
         return list(range(pf.metadata.num_rows))
-    return pf.read(columns=index_cols).column(0).to_pylist()
+    return pf.read(columns=[column]).column(0).to_pylist()
 
 
 def _write_figures(zarr_dir: str, viewer_group, figures: dict[str, dict[str, bytes]]) -> None:
@@ -1337,6 +1347,9 @@ def _shape_index_report(path: str) -> dict | None:
         "footer_bytes": int(md.serialized_size),
         "bounds": _union_box(boxes),
         "selectivity": _selectivity(md, boxes),
+        # Says which labels `cell_index` was matched by. A checkpoint without it matched
+        # nuclei by nucleus number, and the viewer works those out again.
+        "label_column": _label_column(md),
     }
 
 

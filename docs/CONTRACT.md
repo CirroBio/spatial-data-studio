@@ -354,8 +354,8 @@ colors.
     Coordinates are rounded to sub-pixel precision (2 decimals) so the near-incompressible
     float64 mantissa bits collapse and the gzip transport (below) can shrink the stream.
   - `cell_index` — `int32`, the row of each polygon's cell in the **active table**
-    (matched by the shape's index label against the obs index or `instance_key`), or
-    `-1` if the shape maps to no table row. The frontend gathers the already-loaded
+    (matched by the shape's `cell_id` column, or its index label when it has none,
+    against the obs index or `instance_key`), or `-1` if the shape maps to no table row. The frontend gathers the already-loaded
     per-cell color by this index.
   - An empty/non-intersecting bbox yields a 0-row table (still a valid GeoArrow schema);
     `limit` truncates to the first N intersecting features.
