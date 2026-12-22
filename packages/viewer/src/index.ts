@@ -1,5 +1,11 @@
 // @cirrobio/spatial-viewer — the public surface. See README.md.
 
+// ---- A whole viewer from an address ------------------------------------------
+export {
+  CheckpointViewer,
+  type CheckpointViewerHandle, type CheckpointViewerProps, type DisplayPatch,
+} from './CheckpointViewer';
+
 // ---- Canvases ---------------------------------------------------------------
 export { default as SpatialCanvas, type SpatialCanvasControls } from './canvas/SpatialCanvas';
 export { default as EmbeddingCanvas, type EmbeddingCanvasControls } from './canvas/EmbeddingCanvas';

@@ -60,10 +60,12 @@ same words read the same on GitHub and on the site.
 | [Design](DESIGN.md) | the full specification and the reasoning behind it |
 | [API contract](docs/CONTRACT.md) | the REST / SSE / Arrow contract |
 | [Contributing](CONTRIBUTING.md) | adding a recipe or an analysis function |
-| [License](LICENSE.md) | the Cirro Bio Source Available License |
+| [License](LICENSE.md) | the Cirro Bio Source Available License; the [viewer library](packages/viewer/README.md) is MIT |
 
 The default licence grant covers evaluation, review, and preparing contributions; any
 other use, including production use, needs a written authorization from Cirro Bio, Inc.
+The viewer library, published to npm as `@cirrobio/spatial-viewer`, is under the MIT
+license instead.
 
 > **Maintenance rule:** this README stays a short orientation — the pitch, where to use
 > the app, the Docker command, and where the docs are. The [guide](docs/guide/README.md)

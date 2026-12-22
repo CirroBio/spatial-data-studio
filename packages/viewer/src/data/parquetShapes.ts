@@ -33,6 +33,7 @@ import type { AbsolutePath, AsyncReadable } from '@zarrita/storage';
 import type { Table } from 'apache-arrow';
 import { applyAffineXy, boxThrough, invertAffine } from '../canvas/imageAffine';
 import { type PolygonBuffers, decodeWkbPolygons, polygonTable } from './wkbGeoArrow';
+import type { RangeReadOptions } from './zipStore';
 
 /** One entry of the viewer sidecar's `shapes` map — `store._index_shapes`' report.
  * Schema: `backend/app/schemas/checkpoint/viewer_sidecar.schema.json#/$defs/shape_index`. */
@@ -74,6 +75,11 @@ const FOOTER_SLACK_BYTES = 16 * 1024;
 // First suffix read for a footer no sidecar sized (`readParquetFooter`). A geopandas
 // footer is a few KiB; a larger one costs a second read of exactly its length.
 const FOOTER_PROBE_BYTES = 64 * 1024;
+
+// Chrome answers concurrent range requests to one URL one after another while they go
+// through its cache, and a column read is hundreds of small ranges. The image tiles keep
+// the cache: the idle look-ahead (canvas/useImageTilePrefetch) fetches them into it.
+const UNCACHED: RangeReadOptions = { cache: 'no-store' };
 
 /** Why a query returned nothing, for the console when boundaries don't appear. */
 export type ShapeQueryOutcome =
@@ -142,7 +148,7 @@ class EntryBuffer implements AsyncBuffer {
   }
 
   private async read(start: number, end: number): Promise<Uint8Array> {
-    const bytes = await this.store.getRange(this.key, { offset: start, length: end - start });
+    const bytes = await this.store.getRange(this.key, { offset: start, length: end - start }, UNCACHED);
     if (!bytes) throw new Error(`checkpoint has no entry ${this.key}`);
     return bytes;
   }

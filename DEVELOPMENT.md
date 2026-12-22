@@ -137,6 +137,9 @@ packages/viewer/  @cirrobio/spatial-viewer — the deck.gl canvases and the chec
                   reader as a library, so a Cirro dashboard can render the same canvas
                   natively instead of embedding the app in an iframe. See
                   packages/viewer/README.md
+  src/CheckpointViewer.tsx  a whole read-only viewer from a URL: opens the store and is its
+                  own CanvasHost. src/element.tsx wraps it as <cirro-spatial-viewer>, built
+                  with every dependency inside by vite.element.config.ts (dist/element/)
   src/canvas/     the canvases and their layers, legends, minimap, cell-selection
                   (lasso + geometric shapes) and shape-annotation editing, plus
                   canvas-host.tsx (the CanvasHost contract) and the palettes/view-fit
@@ -243,7 +246,8 @@ Component-level notes: [`backend/README.md`](backend/README.md),
 | Change the docs site's live demos | `docs-site/demo/*.md` + `.vitepress/theme/components/ViewerEmbed.vue`; the catalog, `index.json` and the data itself come from `builders/spatial-data-studio/fetch_example_checkpoints.py` in Cirro's internal studio-data repository | below |
 | Give the canvas something new from the app (store state, an action, a way to persist) | `packages/viewer/src/canvas/canvas-host.tsx` (the `CanvasHost` contract), then `frontend/src/components/StudioCanvasHost.tsx` (the app's implementation of it) — the canvas never reaches for the store or `api.ts` itself | below |
 | Change an in-canvas settings panel, or what the canvas hands one | `packages/studio-ui/src/canvas/` (`CanvasControls.tsx` / `EmbeddingControls.tsx` and their fields; `Settings.tsx` maps the slot payload to them), which changes the Studio and the web app together; `SpatialCanvasControls` / `EmbeddingCanvasControls` in `packages/viewer/src/canvas/` for the slot payload | [packages/studio-ui/README.md](packages/studio-ui/README.md) |
-| Publish or version the canvas library | `packages/viewer/package.json` + [packages/viewer/README.md](packages/viewer/README.md) ("Releasing") | — |
+| Change the embeddable viewer (`<CheckpointViewer>`, `<cirro-spatial-viewer>`) | `packages/viewer/src/CheckpointViewer.tsx` + `src/element.tsx` | [packages/viewer/README.md](packages/viewer/README.md) ("Show a checkpoint") |
+| Publish or version the canvas library | `packages/viewer/package.json` + `.github/workflows/release.yml` (the `npm` job) + [packages/viewer/README.md](packages/viewer/README.md) ("Releasing") | — |
 | Change how a display setting is persisted (the debounced PUT, the edit gate, the refetch flush) | `frontend/src/hooks/useDisplayPersistence.ts` | below |
 | Retune the palette, theme tokens, fonts, or the Cirro mark | `frontend/src/index.css` (tokens) + `packages/studio-ui/tailwind.preset.js` (names) + `packages/viewer/src/canvas/overlayStyles.ts` (the library overlays' fallbacks) + `frontend/src/components/CirroMark.tsx` / `public/favicon.svg` (logo) + `docs-site/.vitepress/theme/style.css` and the `CIRRO_MARK` in `docs-site/.vitepress/config.mts` (the docs site's copy of the same palette and mark) | [frontend/README.md](frontend/README.md) |
 | Change how a numeric color-by is colored (its default range, the legend's ends, the **Color range** control) | `packages/viewer/src/canvas/colorUtils.ts` (`defaultColorLimits`, `buildNumericColormap`) + `useSpotColors.ts` (`buildColorLegend`, `useColorRangeControl`) + `packages/studio-ui/src/canvas/ColorRangeControls.tsx`; the web app's figure legend in `cirro-studio/src/tasks/FigureTask.tsx` + `figures/layout.ts`; the server-side figure in `backend/app/snapshots.py` (`default_color_limits`, `_cell_rgba`), held to the canvas by `test_e2e.run_color_limits_parity` | [DESIGN.md](DESIGN.md) §9.9 |
@@ -814,10 +818,9 @@ resolving.
 **The live demos** are the other new prose (`docs-site/demo/`). They embed the real
 serverless viewer through `<ViewerEmbed>`
 (`.vitepress/theme/components/ViewerEmbed.vue`), registered globally by the theme. It is
-an `<iframe>` over the built SPA, not the `@cirrobio/spatial-viewer` library: this site
-is Vue and the library is React, the library ships no control panel (controls stay
-app-side behind a render-prop slot, so a page built on it would have nothing to click),
-and it needs a `CanvasHost` adapter per host. The iframe also keeps each demo's WebGL
+an `<iframe>` over the built SPA, not the `@cirrobio/spatial-viewer` library: the
+library ships no control panel (controls stay app-side behind a render-prop slot), so a
+page built on it would have nothing to click. The iframe also keeps each demo's WebGL
 context disposable, and — because the SPA and the `.zarr.zip` files come off the same
 origin — needs no CORS for the reader's range requests. Nothing loads until the reader
 clicks: the SPA bundle is ~4 MB, so three demos on a page would otherwise cost 12 MB up
@@ -1172,6 +1175,9 @@ the tag at pack time, so `v0.1.1` attaches `cirrobio-spatial-viewer-0.1.1.tgz` �
 in-repo `version` field is a placeholder, not the thing consumers resolve. Neither asset
 exists on a tag released before its step did; `workflow_dispatch` re-runs the job against
 an existing tag to attach them.
+
+The same `.tgz` is then published to npm as `@cirrobio/spatial-viewer`, on a tag push only.
+See [packages/viewer/README.md](packages/viewer/README.md) ("Releasing").
 
 ## Snapshots
 

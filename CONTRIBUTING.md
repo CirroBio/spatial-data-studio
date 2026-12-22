@@ -625,7 +625,8 @@ Contributors should:
 This repository is licensed under the Cirro Bio Source Available License (see
 [LICENSE.md](LICENSE.md)). Use of the Software beyond evaluation, review, and
 the preparation of contributions requires written authorization from
-Cirro Bio, Inc. Assignment of copyright under the Contributor Assignment
+Cirro Bio, Inc. The viewer library in `packages/viewer` is the exception: it is under
+the MIT License. Assignment of copyright under the Contributor Assignment
 Agreement does not change the license under which the project is distributed.
 
 ### Questions
