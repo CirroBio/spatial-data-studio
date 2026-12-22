@@ -311,10 +311,12 @@ What changes inside the gallery:
     Emscripten build that makes functions with the `Function` constructor. The Studio
     writes its checkpoints' images with zstd. So the gallery build points
     `numcodecs/zstd` at the viewer's `packages/viewer/src/data/zstd.ts` (`vite.config.ts`),
-    which decodes the same chunks with fzstd in plain JavaScript, as the
-    `<cirro-spatial-viewer>` script does. The standalone build keeps numcodecs' zstd.
+    which decodes the same chunks with zstddec, the C library compiled to WebAssembly
+    without such bindings, as the `<cirro-spatial-viewer>` script does. zstddec fetches its
+    WebAssembly from a `data:` address, which the gallery's `connect-src` allows. The
+    standalone build keeps numcodecs' zstd.
   - **Blosc and LZ4 still break the rules.** numcodecs' blosc and lz4 are the same kind of
-    build, and there is no plain-JavaScript replacement for them. A Zarr store compressed
+    build, and neither has a replacement here. A Zarr store compressed
     with either one, such as a Zarr v2 store written with zarr-python's default Blosc
     compressor, fails to load in the gallery.
   - **Unreached.** Three more dependencies bundle code that breaks the rules, but the app
