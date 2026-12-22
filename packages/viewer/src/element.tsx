@@ -10,9 +10,9 @@ import {
 const TAG = 'cirro-spatial-viewer';
 
 // A shadow root keeps the page's own rules for canvases, buttons and the like off the
-// viewer. `:host` gives way to any size the page sets on the element.
+// viewer. `:host` gives way to any size or font the page sets on the element itself.
 const STYLE = `
-  :host { display: block; width: 100%; height: 480px; }
+  :host { display: block; width: 100%; height: 480px; font-family: system-ui, sans-serif; }
   .viewer { width: 100%; height: 100%; }
 `;
 
