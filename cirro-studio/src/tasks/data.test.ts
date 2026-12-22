@@ -75,6 +75,24 @@ describe('a dense matrix with too many nonzeros to hold', () => {
     expect(reads).toHaveLength(2);
   });
 
+  it('shares chunks and the limit on them among readers at the same time', async () => {
+    // Chunks wide enough to be read one at a time.
+    const { handle, reads } = denseStore({ nCells: 120_000, nGenes: 20_000, genesPerChunk: 500, nonzeros: 5e8 });
+    const read = handle.source.getExpressionMatrix!;
+    let reading = 0;
+    let most = 0;
+    handle.source.getExpressionMatrix = async (...args) => {
+      most = Math.max(most, ++reading);
+      await new Promise((resolve) => setTimeout(resolve));
+      reading--;
+      return read(...args);
+    };
+    const cards = await Promise.all([['g1', 'g600'], ['g2', 'g1200'], ['g3', 'g601']].map((genes) => readGenes('cards', handle, genes)));
+    expect(cards.map((m) => [m.data[0], m.data[120_000]])).toEqual([[2, 601], [3, 1201], [4, 602]]);
+    expect(reads).toEqual([[0, 500], [500, 1000], [1000, 1500]]);
+    expect(most).toBe(1);
+  });
+
   it('reads a gene again after a read of it failed', async () => {
     const { handle, reads } = denseStore({ nCells: 40_000, nGenes: 20_000, genesPerChunk: 4, nonzeros: 5e8 });
     const read = handle.source.getExpressionMatrix!;

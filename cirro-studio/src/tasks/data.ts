@@ -2,7 +2,7 @@
 import { arrowToColorSource, type CheckpointHandle, type ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import type { GeneBlocks } from '../analysis/blocks';
 import { formatCount } from '../app/ui';
-import { mapLimit } from '../lib/async';
+import { sharedLimit } from '../lib/async';
 import { baseOf } from '../workbench/workbench';
 
 export type ObsValues =
@@ -88,36 +88,42 @@ async function planBlocks({ source }: CheckpointHandle): Promise<Blocks | null> 
   };
 }
 
-/** Reads genes' columns, each chunk of genes once however many of its genes are asked for. */
+/** Reads genes' columns, at most `atOnce` chunks of genes at a time. A chunk is read once for
+ * all of its genes asked for by the time it lands, by whichever caller. */
 function columnReader(
   genes: string[], genesPerChunk: number, atOnce: number, readFrom: (start: number, size: number) => Promise<ExpressionMatrix>,
 ): Blocks['columns'] {
   // Of genes that share a name, the first, as `geneIndex` finds.
   const indexOf = new Map(genes.map((gene, g) => [gene, g] as const).reverse());
-  const kept = new Map<number, Promise<Float32Array>>();
-  return async (wanted) => {
-    const at = wanted.map((gene) => {
-      const g = indexOf.get(gene);
-      if (g === undefined) throw new Error(`gene not found: ${gene}`);
-      return g;
-    });
-    // The genes to read, by the first gene of their chunk.
-    const chunks = new Map<number, number[]>();
-    for (const g of new Set(at.filter((i) => !kept.has(i)))) {
-      const start = g - (g % genesPerChunk);
-      chunks.set(start, [...(chunks.get(start) ?? []), g]);
+  const kept = new Map<string, Promise<Float32Array>>();
+  // Chunks being read, by their first gene.
+  const underWay = new Map<number, Promise<ExpressionMatrix>>();
+  const inTurn = sharedLimit(atOnce);
+  const readChunk = (start: number) => {
+    let chunk = underWay.get(start);
+    if (!chunk) {
+      chunk = inTurn(() => readFrom(start, genesPerChunk));
+      underWay.set(start, chunk);
+      const landed = () => underWay.delete(start);
+      chunk.then(landed, landed);
     }
-    const reading = mapLimit([...chunks], atOnce, async ([start, inChunk]) => {
-      const m = await readFrom(start, genesPerChunk);
-      return inChunk.map((g) => [g, denseColumn(m, g - start)] as const);
-    }).then((read) => new Map(read.flat()));
-    for (const g of [...chunks.values()].flat()) {
-      const column = reading.then((columns) => columns.get(g)!);
-      kept.set(g, column);
-      column.catch(() => kept.delete(g));
-    }
-    return Promise.all(at.map((g) => kept.get(g)!));
+    return chunk;
   };
+  const read = async (gene: string) => {
+    const g = indexOf.get(gene);
+    if (g === undefined) throw new Error(`gene not found: ${gene}`);
+    const start = g - (g % genesPerChunk);
+    return denseColumn(await readChunk(start), g - start);
+  };
+  return (wanted) => Promise.all(wanted.map((gene) => {
+    let column = kept.get(gene);
+    if (!column) {
+      column = read(gene);
+      kept.set(gene, column);
+      column.catch(() => kept.delete(gene));
+    }
+    return column;
+  }));
 }
 
 function denseColumn(m: ExpressionMatrix, gene: number): Float32Array {
