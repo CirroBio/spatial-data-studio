@@ -1,9 +1,21 @@
 {
   "name": "@cirrobio/spatial-viewer",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "description": "Host-agnostic WebGL spatial/embedding canvases and the .zarr.zip checkpoint reader from Spatial Data Studio.",
-  "license": "SEE LICENSE IN LICENSE.md",
-  "sideEffects": false,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CirroBio/spatial-data-studio.git",
+    "directory": "packages/viewer"
+  },
+  "homepage": "https://github.com/CirroBio/spatial-data-studio/tree/main/packages/viewer#readme",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "sideEffects": [
+    "./dist/element/*"
+  ],
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",
@@ -12,6 +24,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.mjs",
       "require": "./dist/index.js"
+    },
+    "./element": {
+      "types": "./dist/element.d.ts",
+      "import": "./dist/element/cirro-spatial-viewer.js"
     }
   },
   "files": [
@@ -19,18 +35,19 @@
     "README.md"
   ],
   "scripts": {
-    "build": "vite build && tsc -p tsconfig.build.json",
+    "build": "vite build && vite build -c vite.element.config.ts && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.build.json --noEmit"
   },
   "peerDependencies": {
-    "@deck.gl/core": "^9",
-    "@deck.gl/extensions": "^9",
-    "@deck.gl/geo-layers": "^9",
-    "@deck.gl/layers": "^9",
-    "@deck.gl/react": "^9",
+    "@deck.gl/aggregation-layers": "~9.3.3",
+    "@deck.gl/core": "~9.3.3",
+    "@deck.gl/extensions": "~9.3.3",
+    "@deck.gl/geo-layers": "~9.3.3",
+    "@deck.gl/layers": "~9.3.3",
+    "@deck.gl/react": "~9.3.3",
     "@geoarrow/deck.gl-layers": "^0.3",
-    "@math.gl/core": "*",
-    "@math.gl/web-mercator": "*",
+    "@math.gl/core": "^4.1.0",
+    "@math.gl/web-mercator": "^4.1.0",
     "@vivjs/extensions": "0.22.0",
     "@vivjs/layers": "0.22.0",
     "@vivjs/loaders": "0.22.0",

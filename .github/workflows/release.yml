@@ -10,6 +10,8 @@ name: release
 #   Cirro-components can depend on a tagged artifact instead of a path into a checkout
 #   sitting beside it. The SPA archive cannot serve that purpose: it is a bundled site
 #   with no package manifest, entry points or type declarations.
+#
+# Then publishes that same .tgz to npm.
 on:
   push:
     tags: ["v*"]
@@ -60,9 +62,6 @@ jobs:
         run: |
           npm version --no-git-tag-version --allow-same-version \
             --workspaces-update=false "${TAG#v}" -w @cirrobio/spatial-viewer
-          # The license lives at the repo root, and npm can only pack files from inside
-          # the package, so the tarball would otherwise ship none.
-          cp LICENSE.md packages/viewer/
           npm pack -w @cirrobio/spatial-viewer --pack-destination .
 
       - name: Attach them to the release
@@ -74,3 +73,28 @@ jobs:
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --generate-notes
           gh release upload "$TAG" viewer-dist.tar.gz \
             "cirrobio-spatial-viewer-${TAG#v}.tgz" --clobber
+
+  npm:
+    needs: viewer
+    # A run by hand re-attaches assets to an old tag, and npm would make whatever it
+    # published the latest version.
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing: no token is stored (packages/viewer/README.md)
+    steps:
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24" # its npm supports trusted publishing
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Publish the released package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          PACKAGE="cirrobio-spatial-viewer-${TAG#v}.tgz"
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$PACKAGE"
+          npm publish "./$PACKAGE" --provenance
