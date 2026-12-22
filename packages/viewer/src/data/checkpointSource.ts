@@ -169,11 +169,13 @@ export class RangeGetReader {
    * counted as progress) while the rest is still downloading. A connection that drops
    * partway is picked up from the last byte that arrived. */
   private async readSpan(offset: number, size: number, members: PendingRead[]): Promise<void> {
-    const span = new Uint8Array(size);
+    // Allocated once a response opens: a whole-array read queues many spans at once.
+    let span = new Uint8Array(0);
     const waiting = [...members].sort((a, b) => a.offset + a.size - (b.offset + b.size));
     let received = 0;
     const readRest = async () => {
       const body = await this.openSpan(offset + received, size - received, members[0].cache);
+      if (!span.length) span = new Uint8Array(size);
       for (let part = await body.read(); !part.done; part = await body.read()) {
         span.set(part.value.subarray(0, size - received), received);
         received = Math.min(size, received + part.value.length);

@@ -164,5 +164,23 @@ describe('RangeGetReader', () => {
       expect(await settle(() => store.get('/zarr.json'))).toEqual({ status: 'rejected', reason: aborted });
       expect(fetch).toHaveBeenCalledTimes(1);
     });
+
+    it.each(['get', 'getRange'] as const)('retries %s from a host-signed folder until it is aborted', async (method) => {
+      const store = await openZarrStore('https://bucket.example/store.zarr/', undefined, {
+        signKeys: async (keys) => keys.map((k) => `https://signed/${k}`),
+        listKeys: async () => ['c/0'],
+      });
+      const read = (signal?: AbortSignal) => (method === 'get'
+        ? store.get('/c/0', { signal })
+        : store.getRange('/c/0', { offset: 0, length: 4 }, { signal }));
+      vi.stubGlobal('fetch', vi.fn()
+        .mockRejectedValueOnce(dropped)
+        .mockResolvedValueOnce(new Response(BYTES.slice(0, 4))));
+      expect(await settle(() => read())).toEqual({ status: 'fulfilled', value: BYTES.slice(0, 4) });
+
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(dropped));
+      expect(await settle(() => read(AbortSignal.abort()))).toEqual({ status: 'rejected', reason: dropped });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
   });
 });
