@@ -1,0 +1,1 @@
+import{w as e}from"./index-CC0Qt-88.js";import{u as i}from"./ItemPage-BJgRMVP3.js";function l(s){var o;const a=s.handle,{session:n}=e(),t=i(s.key,s.handle);return{handle:a,session:n,coords:((o=t.spatial)==null?void 0:o.encoding.coords)??"obsm:spatial"}}export{l as u};
