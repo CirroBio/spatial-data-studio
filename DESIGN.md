@@ -1538,6 +1538,12 @@ Details that make it work:
   c/100…`, and the earlier reads in index-order waves of 256 chunks landed all over the
   file. A folder store, which makes one request per key, caps itself at 256 in flight
   instead (`openZarrStore`).
+- **A dropped connection does not fail a read.** A read the network fails (`fetch`
+  rejects, or the body breaks partway) is asked for again up to three times, half a second
+  apart (`lib/retryNetworkError.ts`), for a zip and a folder alike. A zip's span resumes
+  from the last byte that arrived. An HTTP error status is not retried, nor is a
+  read whose caller passed the store an abort signal and has aborted it (Viv's image tiles
+  pass none through); an expired signature is re-signed once.
 - **The expression matrix is read in a worker.** `getExpressionMatrix` (the web app's
   gene analyses) reads the table's whole matrix gene-major — the `X_csc` mirror when the
   store has one, else `X` transposed or sparsified — in a module worker

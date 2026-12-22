@@ -117,6 +117,16 @@ describe('ZipRangeStore', () => {
     expect(await store.getRange('/absent' as AbsolutePath, { offset: 0, length: 1 })).toBeUndefined();
   });
 
+  it("passes a get's abort signal to the reader", async () => {
+    const reader = recordingReader(storedZip(FILES, { localExtra: 20, centralExtra: 0 }));
+    const store = new ZipRangeStore(reader);
+    await store.get('/absent' as AbsolutePath);
+    const read = vi.spyOn(reader, 'read');
+    const options = { signal: new AbortController().signal };
+    await store.get('/x/c/1' as AbsolutePath, options);
+    expect(read.mock.calls.map((args: unknown[]) => args[2])).toEqual([options, options]);
+  });
+
   it('turns entries asked for together into one GET through RangeGetReader', async () => {
     const zip = storedZip(FILES);
     const ranges: string[] = [];

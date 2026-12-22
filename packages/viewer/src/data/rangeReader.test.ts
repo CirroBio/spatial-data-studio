@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RangeGetReader } from './checkpointSource';
+import { openZarrStore, RangeGetReader } from './checkpointSource';
 
 const BYTES = Uint8Array.from({ length: 1 << 20 }, (_, i) => i % 251);
 
@@ -15,7 +15,22 @@ function mockFetch(status = 206) {
   return ranges;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+/** A 206 whose connection drops once `bytes` have arrived. */
+function droppedAfter(bytes: Uint8Array): Response {
+  let sent = false;
+  return new Response(new ReadableStream({
+    pull(controller) {
+      if (sent) controller.error(new TypeError('network error'));
+      else controller.enqueue(bytes);
+      sent = true;
+    },
+  }), { status: 206 });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe('RangeGetReader', () => {
   it('joins nearby reads made in the same tick into one GET and slices them back', async () => {
@@ -62,5 +77,110 @@ describe('RangeGetReader', () => {
     const reader = new RangeGetReader('https://bucket.example/store.zip');
     const results = await Promise.allSettled([reader.read(0, 4), reader.read(4, 4)]);
     expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected']);
+  });
+
+  describe('when the connection drops', () => {
+    const STORE_URL = 'https://bucket.example/store.zip';
+    const dropped = new TypeError('Failed to fetch');
+
+    /** Settles `read` with the retry delays skipped. */
+    async function settle<T>(read: () => Promise<T>): Promise<PromiseSettledResult<T>> {
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      let result: PromiseSettledResult<T> | undefined;
+      void Promise.allSettled([read()]).then(([r]) => { result = r; });
+      await vi.waitUntil(async () => { await vi.advanceTimersByTimeAsync(100); return result; });
+      return result!;
+    }
+
+    it('asks again for a read that failed once', async () => {
+      const ranges = mockFetch();
+      vi.mocked(fetch).mockRejectedValueOnce(dropped);
+      const result = await settle(() => new RangeGetReader(STORE_URL).read(100, 10));
+      expect(result).toEqual({ status: 'fulfilled', value: BYTES.slice(100, 110) });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(ranges).toEqual(['bytes=100-109']);
+    });
+
+    it('asks again for the length', async () => {
+      mockFetch();
+      vi.mocked(fetch).mockRejectedValueOnce(dropped);
+      expect(await settle(() => new RangeGetReader(STORE_URL).getLength()))
+        .toEqual({ status: 'fulfilled', value: BYTES.length });
+    });
+
+    it('resumes a body that breaks partway from the last byte that arrived', async () => {
+      const ranges = mockFetch();
+      vi.mocked(fetch).mockResolvedValueOnce(droppedAfter(BYTES.slice(100, 130)));
+      const reader = new RangeGetReader(STORE_URL);
+      const result = await settle(() => Promise.all([reader.read(100, 20), reader.read(120, 40)]));
+      expect(result).toEqual({ status: 'fulfilled', value: [BYTES.slice(100, 120), BYTES.slice(120, 160)] });
+      expect(ranges).toEqual(['bytes=130-159']);
+    });
+
+    it('reports the error of a read that keeps failing', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(dropped));
+      expect(await settle(() => new RangeGetReader(STORE_URL).read(0, 4))).toEqual({ status: 'rejected', reason: dropped });
+      expect(fetch).toHaveBeenCalledTimes(4);
+    });
+
+    it('does not retry an HTTP error status', async () => {
+      mockFetch(500);
+      expect((await settle(() => new RangeGetReader(STORE_URL).read(0, 4))).status).toBe('rejected');
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not retry a read aborted before or after it failed', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(dropped));
+      const before = AbortSignal.abort();
+      expect((await settle(() => new RangeGetReader(STORE_URL).read(0, 4, { signal: before }))).status).toBe('rejected');
+      expect(fetch).toHaveBeenCalledTimes(1);
+
+      const during = new AbortController();
+      vi.mocked(fetch).mockImplementation(async () => {
+        setTimeout(() => during.abort(), 1);
+        throw dropped;
+      });
+      expect((await settle(() => new RangeGetReader(STORE_URL).read(0, 4, { signal: during.signal }))).status).toBe('rejected');
+      expect(fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('retries a span while one of its reads is still wanted', async () => {
+      mockFetch();
+      vi.mocked(fetch).mockRejectedValueOnce(dropped);
+      const reader = new RangeGetReader(STORE_URL);
+      const result = await settle(() => Promise.all([reader.read(0, 4, { signal: AbortSignal.abort() }), reader.read(4, 4)]));
+      expect(result.status).toBe('fulfilled');
+    });
+
+    it('retries a folder store read, but not one whose fetch was aborted', async () => {
+      vi.stubGlobal('fetch', vi.fn()
+        .mockRejectedValueOnce(dropped)
+        .mockResolvedValueOnce(new Response(BYTES.slice(0, 4))));
+      const store = await openZarrStore('https://bucket.example/store.zarr/');
+      expect(await settle(() => store.get('/zarr.json'))).toEqual({ status: 'fulfilled', value: BYTES.slice(0, 4) });
+
+      const aborted = new DOMException('aborted', 'AbortError');
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(aborted));
+      expect(await settle(() => store.get('/zarr.json'))).toEqual({ status: 'rejected', reason: aborted });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it.each(['get', 'getRange'] as const)('retries %s from a host-signed folder until it is aborted', async (method) => {
+      const store = await openZarrStore('https://bucket.example/store.zarr/', undefined, {
+        signKeys: async (keys) => keys.map((k) => `https://signed/${k}`),
+        listKeys: async () => ['c/0'],
+      });
+      const read = (signal?: AbortSignal) => (method === 'get'
+        ? store.get('/c/0', { signal })
+        : store.getRange('/c/0', { offset: 0, length: 4 }, { signal }));
+      vi.stubGlobal('fetch', vi.fn()
+        .mockRejectedValueOnce(dropped)
+        .mockResolvedValueOnce(new Response(BYTES.slice(0, 4))));
+      expect(await settle(() => read())).toEqual({ status: 'fulfilled', value: BYTES.slice(0, 4) });
+
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(dropped));
+      expect(await settle(() => read(AbortSignal.abort()))).toEqual({ status: 'rejected', reason: dropped });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    });
   });
 });

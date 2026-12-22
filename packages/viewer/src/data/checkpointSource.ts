@@ -23,6 +23,7 @@ import {
 } from '../types';
 import { applyAffineXy } from '../canvas/imageAffine';
 import { afterThisTask } from '../lib/afterThisTask';
+import { retryNetworkError } from '../lib/retryNetworkError';
 import { sanitizeSvg } from '../lib/sanitizeSvg';
 import { SHAPE_ANNOTATIONS_ELEMENT } from '../lib/shapeAnnotations';
 import type { ShapeAnnotation } from '../schemas/annotations';
@@ -63,6 +64,7 @@ interface PendingRead {
   offset: number;
   size: number;
   cache: RequestCache | undefined;
+  signal: AbortSignal | undefined;
   resolve: (bytes: Uint8Array<ArrayBuffer>) => void;
   reject: (err: unknown) => void;
 }
@@ -110,7 +112,7 @@ export class RangeGetReader {
 
   async getLength(): Promise<number> {
     if (this.length === undefined) {
-      const res = await this.fetchRange('bytes=0-0');
+      const res = await retryNetworkError(() => this.fetchRange('bytes=0-0'), () => false);
       if (!res.ok) throw new Error(`length probe failed for ${this.url}: ${res.status} ${res.statusText}`);
       const contentRange = res.headers.get('content-range'); // "bytes 0-0/<total>"
       const total = contentRange?.split('/')[1];
@@ -126,10 +128,10 @@ export class RangeGetReader {
    * makes such a read take minutes (or fail with ERR_INSUFFICIENT_RESOURCES). Nearby
    * ranges become one GET of up to MAX_COALESCED_BYTES, sliced back to each caller. Reads
    * asking for different `cache` modes never share a GET. */
-  read(offset: number, size: number, { cache }: RangeReadOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
+  read(offset: number, size: number, { cache, signal }: RangeReadOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
     if (size === 0) return Promise.resolve(new Uint8Array(0));
     return new Promise((resolve, reject) => {
-      this.pending.push({ offset, size, cache, resolve, reject });
+      this.pending.push({ offset, size, cache, signal, resolve, reject });
       if (!this.flushScheduled) {
         this.flushScheduled = true;
         afterThisTask(() => this.flush());
@@ -164,9 +166,35 @@ export class RangeGetReader {
 
   /** GETs one coalesced span and hands each read in it its bytes as soon as they have
    * arrived: a span runs to megabytes, and the chunks at its start can be decoded (and
-   * counted as progress) while the rest is still downloading. */
+   * counted as progress) while the rest is still downloading. A connection that drops
+   * partway is picked up from the last byte that arrived. */
   private async readSpan(offset: number, size: number, members: PendingRead[]): Promise<void> {
-    const res = await this.fetchRange(`bytes=${offset}-${offset + size - 1}`, members[0].cache);
+    // Allocated once a response opens: a whole-array read queues many spans at once.
+    let span = new Uint8Array(0);
+    const waiting = [...members].sort((a, b) => a.offset + a.size - (b.offset + b.size));
+    let received = 0;
+    const readRest = async () => {
+      const body = await this.openSpan(offset + received, size - received, members[0].cache);
+      if (!span.length) span = new Uint8Array(size);
+      for (let part = await body.read(); !part.done; part = await body.read()) {
+        span.set(part.value.subarray(0, size - received), received);
+        received = Math.min(size, received + part.value.length);
+        while (waiting.length && waiting[0].offset + waiting[0].size - offset <= received) {
+          const m = waiting.shift()!;
+          m.resolve(span.slice(m.offset - offset, m.offset - offset + m.size));
+        }
+      }
+    };
+    await retryNetworkError(readRest, () => waiting.every((m) => m.signal?.aborted));
+    // A span reaching past the end of the file comes back short, and so do the reads at
+    // its end.
+    for (const m of waiting) m.resolve(span.slice(m.offset - offset, Math.min(received, m.offset - offset + m.size)));
+  }
+
+  private async openSpan(
+    offset: number, size: number, cache: RequestCache | undefined,
+  ): Promise<ReadableStreamDefaultReader<Uint8Array>> {
+    const res = await this.fetchRange(`bytes=${offset}-${offset + size - 1}`, cache);
     if (!res.ok) {
       throw new Error(`range GET failed for ${this.url} at ${offset}+${size}: ${res.status} ${res.statusText}`);
     }
@@ -181,24 +209,7 @@ export class RangeGetReader {
         + 'the server or a proxy in front of it ignored the Range header.');
     }
     if (!res.body) throw new Error(`range GET for ${this.url} at ${offset}+${size} had no body.`);
-    const span = new Uint8Array(size);
-    const waiting = [...members].sort((a, b) => a.offset + a.size - (b.offset + b.size));
-    const handOut = (received: number) => {
-      while (waiting.length && waiting[0].offset + waiting[0].size - offset <= received) {
-        const m = waiting.shift()!;
-        m.resolve(span.slice(m.offset - offset, m.offset - offset + m.size));
-      }
-    };
-    const body = res.body.getReader();
-    let received = 0;
-    for (let part = await body.read(); !part.done; part = await body.read()) {
-      span.set(part.value.subarray(0, size - received), received);
-      received = Math.min(size, received + part.value.length);
-      handOut(received);
-    }
-    // A span reaching past the end of the file comes back short, and so do the reads at
-    // its end.
-    for (const m of waiting) m.resolve(span.slice(m.offset - offset, Math.min(received, m.offset - offset + m.size)));
+    return res.body.getReader();
   }
 }
 
@@ -338,7 +349,17 @@ export async function openZarrStore(
 ): Promise<Required<AsyncReadable>> {
   if (typeof target !== 'string') return new ZipRangeStore(new BlobReader(target));
   if (!isFolderUrl(target)) return new ZipRangeStore(new RangeGetReader(target, refreshUrl));
-  return limitRequests(folder ? await HostSignedFolderStore.open(folder) : new FetchStore(target));
+  return limitRequests(retryReads(folder ? await HostSignedFolderStore.open(folder) : new FetchStore(target)));
+}
+
+// A folder store reads each response whole, so a retry covers a body that breaks partway.
+function retryReads(store: Required<AsyncReadable>): Required<AsyncReadable> {
+  return {
+    get: (key, options) =>
+      retryNetworkError(() => store.get(key, options), () => options?.signal?.aborted ?? false),
+    getRange: (key, range, options) =>
+      retryNetworkError(() => store.getRange(key, range, options), () => options?.signal?.aborted ?? false),
+  };
 }
 
 // Requests a folder store has in flight at once. It makes one request per key, and a
