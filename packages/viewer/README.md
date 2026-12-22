@@ -70,6 +70,15 @@ const viewer = document.querySelector('cirro-spatial-viewer');
 viewer.addEventListener('ready', () => viewer.setDisplay({ encoding: { legend_visible: false } }));
 ```
 
+**In the Cirro App Gallery, or under a similar content security policy.** The gallery runs
+scripts and workers only from the app's own files, so it refuses the CDN address above:
+copy the whole `dist/element/` folder into the app and load the script from there. A policy
+of your own needs `'wasm-unsafe-eval'` in `script-src`, and `data:` in `connect-src` if it
+limits that: the zstd decoder is WebAssembly, fetched from a `data:` address inside the
+script. Neither zstd nor the cell outlines need `'unsafe-eval'`. A Zarr store compressed
+with Blosc (zarr-python's default for Zarr v2) or LZ4 still does, which the gallery doesn't
+allow, so it fails to load there.
+
 ## What's in it
 
 - `CheckpointViewer` — the whole viewer from an address, above.
