@@ -147,10 +147,14 @@ much of the canvas' left and right edges (and, optionally, its top) the host cov
 panels of its own; the legends, overview and hints then keep clear of them while the
 canvas still fills its box.
 
-A `DataSource` may also offer `getExpressionMatrix(onProgress?)`: the whole expression
+A `DataSource` may also offer `getExpressionMatrix(onProgress?, range?)`: the whole expression
 matrix, gene-major (CSC), for host-side statistics over every gene. The checkpoint source
 reads the store's `X_csc` mirror when there is one and transposes `X` otherwise, in a
 module worker so the page stays responsive; `onProgress` gets the fraction of chunks read.
+A dense `X` can hold too many nonzeros to keep in memory: `getDenseMatrixLayout()` gives its
+cells and its genes per chunk (null when `X` is sparse), `estimateDenseNonzeros()` samples
+how many of its values are nonzero, and `getExpressionMatrix(onProgress, [start, stop])`
+reads those genes alone.
 The build emits that worker beside the bundle (`dist/assets/matrixWorker-*.js`) and loads
 it relative to it. Reads of a `.zarr.zip` coalesce nearby chunk ranges into single GETs,
 and a chunk is handed over as soon as its bytes arrive. A read that a dropped connection

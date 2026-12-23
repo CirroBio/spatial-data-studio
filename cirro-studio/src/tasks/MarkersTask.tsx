@@ -8,7 +8,7 @@ import { describeError } from '../cirro/session';
 import type { MarkersSummary } from '../reports/MarkersReport';
 import { openReport } from '../reports/parts';
 import { geneTestColumns, keepResult } from '../reports/store';
-import { readGroups, readMatrix } from './data';
+import { readExpression, readGroups } from './data';
 import { ColumnSelect, JobStatus } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -29,14 +29,14 @@ export default function MarkersTask({ wb, unit }: TaskProps) {
       const obs = await readGroups(handle, column);
       if (obs.categories.length > MAX_GROUPS) throw new Error(`“${column}” has ${obs.categories.length} groups; that looks like an identifier column.`);
       if (obs.categories.length < 2) throw new Error(`“${column}” has only one group, so there is nothing to set it apart from. Choose a column that divides the ${unit}s.`);
-      const matrix = await job.prepare('Reading the expression matrix', readMatrix(wb.key, handle, job.prepareProgress));
-      const tests = await job.run('markersForAll', { matrix, codes: obs.codes, nGroups: obs.categories.length });
+      const expression = await job.prepare('Reading the expression matrix', readExpression(wb.key, handle, job.prepareProgress));
+      const tests = await job.testGenes('markersForAll', expression, { codes: obs.codes, nGroups: obs.categories.length });
       if (!tests) return;
       const sizes = obs.categories.map(() => 0);
       for (const c of obs.codes) if (c >= 0) sizes[c] += 1;
       // Long format, one row per group and gene: the shape scanpy's rank_genes_groups_df gives.
       const rows = tests.flatMap((ts, g) => ts.map((t) => ({ group: obs.categories[g], t })));
-      const summary: MarkersSummary = { groups: obs.categories, sizes, genes_tested: matrix.genes.length, cutoffs: { padj: SIGNIFICANCE.padj, logfc: SIGNIFICANCE.logfc } };
+      const summary: MarkersSummary = { groups: obs.categories, sizes, genes_tested: expression.genes.length, cutoffs: { padj: SIGNIFICANCE.padj, logfc: SIGNIFICANCE.logfc } };
       const kept = await keepResult(wb.key, handle.tableKey, {
         table: {
           index: rows.map((r) => `${r.group}:${r.t.gene}`),

@@ -12,7 +12,7 @@ import { describeError } from '../cirro/session';
 import type { MoranSummary } from '../reports/MoranReport';
 import { openReport } from '../reports/parts';
 import { GENE_TEST_COLUMN, keepResult, type KeptTable } from '../reports/store';
-import { readCoords, readMatrix } from './data';
+import { readCoords, readExpression, readGenes } from './data';
 import { JobStatus } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -29,12 +29,18 @@ export default function SpatialGenesTask({ wb, unit }: TaskProps) {
   const run = async () => {
     setProblem(null);
     try {
-      const [matrix, xy] = await job.prepare('Reading the expression matrix', Promise.all([readMatrix(wb.key, handle, job.prepareProgress), readCoords(handle, coords)]));
-      const rows = await job.run('moransI', { matrix, xy });
+      const [expression, xy] = await job.prepare('Reading the expression matrix', Promise.all([readExpression(wb.key, handle, job.prepareProgress), readCoords(handle, coords)]));
+      const rows = await job.testGenes('moransI', expression, { xy });
       if (!rows) return;
       // `rows` come highest I first.
       const strongest = rows.filter((r) => r.padj < SIGNIFICANCE.padj && r.I > 0).slice(0, PATTERN_GENES);
-      const labels = spatialPatterns(matrix, geneIndex(matrix, strongest.map((r) => r.gene)), tissueOf(xy));
+      const genes = strongest.map((r) => r.gene);
+      const matrix = await job.work(({ onProgress }) => {
+        onProgress?.(0, 'Reading the strongest genes');
+        return readGenes(wb.key, handle, genes);
+      });
+      if (!matrix) return;
+      const labels = spatialPatterns(matrix, geneIndex(matrix, genes), tissueOf(xy));
       const summary: MoranSummary = {
         coordinates: coords,
         neighbors: SPATIAL_NEIGHBOURS,

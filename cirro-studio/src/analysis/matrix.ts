@@ -3,23 +3,28 @@ import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 
 const COUNT_SAMPLE_SIZE = 10_000;
 
-/** True when the stored values look like raw counts: a spread sample of the nonzeros is
- * all non-negative integers and reaches above 1 (so 0/1 indicator data does not count). */
-export function looksLikeCounts(m: ExpressionMatrix): boolean {
+/** The largest of a spread sample of the nonzeros, or null when any of them is not a
+ * non-negative integer. */
+export function largestCount(m: ExpressionMatrix): number | null {
   const { data } = m;
-  if (data.length === 0) return false;
   const step = Math.max(1, Math.floor(data.length / COUNT_SAMPLE_SIZE));
   let max = 0;
   for (let i = 0; i < data.length; i += step) {
     const v = data[i];
-    if (v < 0 || !Number.isInteger(v)) return false;
+    if (v < 0 || !Number.isInteger(v)) return null;
     if (v > max) max = v;
   }
-  return max > 1;
+  return max;
 }
 
-function cellTotals(m: ExpressionMatrix): Float64Array {
-  const totals = new Float64Array(m.nCells);
+/** True when the stored values look like raw counts: whole numbers that reach above 1 (so
+ * 0/1 indicator data does not count). */
+export function looksLikeCounts(m: ExpressionMatrix): boolean {
+  return (largestCount(m) ?? 0) > 1;
+}
+
+/** Each cell's sum over the genes of `m`, added to `totals`. */
+export function addCellTotals(m: ExpressionMatrix, totals: Float64Array): Float64Array {
   const { indices, data } = m;
   for (let p = 0; p < data.length; p++) totals[indices[p]] += data[p];
   return totals;
@@ -27,9 +32,11 @@ function cellTotals(m: ExpressionMatrix): Float64Array {
 
 /** scanpy `normalize_total(target_sum=target)` followed by `log1p`. The sparsity pattern
  * is unchanged, so the result shares `indptr` and `indices` with the input; `inPlace`
- * writes over its values too, for a caller that owns them and has no other use for them. */
-export function logNormalize(m: ExpressionMatrix, target = 1e4, inPlace = false): ExpressionMatrix {
-  const totals = cellTotals(m);
+ * writes over its values too, for a caller that owns them and has no other use for them.
+ * `totals` are the cells' sums over every gene, for an `m` that holds only some of them. */
+export function logNormalize(
+  m: ExpressionMatrix, target = 1e4, inPlace = false, totals = addCellTotals(m, new Float64Array(m.nCells)),
+): ExpressionMatrix {
   const { indices, data } = m;
   const out = inPlace ? data : new Float32Array(data.length);
   for (let p = 0; p < data.length; p++) out[p] = Math.log1p((data[p] * target) / totals[indices[p]]);

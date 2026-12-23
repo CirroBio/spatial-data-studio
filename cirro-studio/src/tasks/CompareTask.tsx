@@ -9,7 +9,7 @@ import { useArmedSelection, useSelection } from '../item/selection';
 import type { CompareSummary } from '../reports/CompareReport';
 import { openReport } from '../reports/parts';
 import { geneTestColumns, keepResult, type KeptTable } from '../reports/store';
-import { readMatrix } from './data';
+import { readExpression } from './data';
 import { GroupPicker, groupLabel, JobStatus, membership, type GroupSpec } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -35,13 +35,13 @@ export default function CompareTask({ wb, unit }: TaskProps) {
       let inB = 0;
       for (const m of members) if (m === 1) inA++; else if (m === 2) inB++;
       if (inA < 2 || inB < 2) throw new Error(`Each group needs at least two ${unit}s: ${groupLabel(a)} has ${inA}, ${groupLabel(b)} has ${inB}.`);
-      const matrix = await job.prepare('Reading the expression matrix', readMatrix(wb.key, handle, job.prepareProgress));
-      const rows = await job.run('compareGroups', { matrix, membership: members });
+      const expression = await job.prepare('Reading the expression matrix', readExpression(wb.key, handle, job.prepareProgress));
+      const rows = await job.testGenes('compareGroups', expression, { membership: members });
       if (!rows) return;
       const summary: CompareSummary = {
         a: { label: groupLabel(a), size: inA, group: a },
         b: { label: groupLabel(b), size: inB, group: b },
-        genes_tested: matrix.genes.length,
+        genes_tested: expression.genes.length,
         cutoffs: { padj: SIGNIFICANCE.padj, logfc: SIGNIFICANCE.logfc },
       };
       // Cells drawn around on the tissue are kept with the result, so its report can show

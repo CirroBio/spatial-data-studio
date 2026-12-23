@@ -11,7 +11,7 @@ import { useColorKey } from '../item/useColorField';
 import { readGroups } from '../tasks/data';
 import { FORMATS, ResultTable, type Column } from '../tasks/parts';
 import type { Workbench } from '../workbench/workbench';
-import { DownloadCsv, FullTable, GENE_SET_SIZE, geneValues, GroupCard, NO_COLOR, pct, ScoreGenes, Section, showOnTissue, Stats, useMatrix, useTissue } from './parts';
+import { DownloadCsv, FullTable, GENE_SET_SIZE, GroupCard, NO_COLOR, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 import { geneTestsOf } from './store';
 
@@ -38,11 +38,8 @@ function MarkersCard({ wb, handle, column, label, size, total, color, tests, sig
   tests: GeneTest[]; significant: GeneTest[]; tissue: Tissue | null; member: ((c: number) => boolean) | null;
   unit: string;
 }) {
-  // Read here, not handed down: React's development build lists every value of a changed
-  // prop, and the matrix has tens of millions of them.
-  const matrix = useMatrix(wb);
   const [gene, setGene] = useState<string | null>(null);
-  const values = useMemo(() => (gene && matrix ? geneValues(matrix, gene) : null), [gene, matrix]);
+  const values = usePickedGene(wb, gene);
   const paint = useMemo((): Paint | null => (values ? { kind: 'values', values } : member ? { kind: 'group', member, color } : null), [values, member, color]);
   // Ranks and means can disagree: a gene can rank high in a group while its mean there is
   // lower. Short of markers, the nearest are the genes that are at least higher here.
@@ -52,7 +49,7 @@ function MarkersCard({ wb, handle, column, label, size, total, color, tests, sig
   const shown = nearest.slice(0, SHOWN_MARKERS);
   return (
     <GroupCard label={label} color={color} size={size} share={`${((100 * size) / Math.max(total, 1)).toFixed(1)}%`} unit={unit}
-      tissue={tissue} paint={paint} thumbLabel={gene ? `${gene} on the tissue` : undefined} caption={gene ? `${gene}, log1p` : undefined}
+      tissue={tissue} paint={paint} thumbLabel={values ? `${gene} on the tissue` : undefined} caption={values ? `${gene}, log1p` : undefined}
       detail={(
         <table className="marker-mini">
           <thead><tr><th>Gene</th><th>log2FC</th><th>Here · others</th></tr></thead>

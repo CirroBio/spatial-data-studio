@@ -14,7 +14,7 @@ import { useDisplays } from '../item/displayState';
 import { readGroups } from '../tasks/data';
 import { FORMATS, ResultTable, type Column, type GroupSpec } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
-import { DownloadCsv, FullTable, GENE_SET_SIZE, geneValues, pct, ScoreGenes, Section, showOnTissue, Stats, useMatrix, useSaveFigure, useTissue } from './parts';
+import { DownloadCsv, FullTable, GENE_SET_SIZE, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useSaveFigure, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 import { geneTestsOf, readResultTable } from './store';
 
@@ -37,7 +37,6 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
   const { session } = useStudio();
   const displays = useDisplays(wb.key, wb.handle);
   const tissue = useTissue(wb, displays.spatial?.encoding.coords ?? 'obsm:spatial');
-  const matrix = useMatrix(wb);
   const tests = useMemo(() => geneTestsOf(table), [table]);
   const higher = useMemo(() => {
     const passing = tests.filter((t) => t.padj < cutoffs.padj && Math.abs(t.logfc) >= cutoffs.logfc);
@@ -47,7 +46,7 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
     ];
   }, [tests, cutoffs.padj, cutoffs.logfc]);
   const [picked, setPicked] = useState<string | null>(null);
-  const values = useMemo(() => (picked && matrix ? geneValues(matrix, picked) : null), [picked, matrix]);
+  const values = usePickedGene(wb, picked);
 
   // Which side each cell was on: 1 for the first, 2 for the second. A side drawn on the
   // tissue was kept with the result; a side from a column is read as the column is now.
