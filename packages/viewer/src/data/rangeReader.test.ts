@@ -88,7 +88,7 @@ describe('RangeGetReader', () => {
       vi.useFakeTimers({ toFake: ['setTimeout'] });
       let result: PromiseSettledResult<T> | undefined;
       void Promise.allSettled([read()]).then(([r]) => { result = r; });
-      await vi.waitUntil(async () => { await vi.advanceTimersByTimeAsync(100); return result; });
+      await vi.waitUntil(async () => { await vi.advanceTimersByTimeAsync(5000); return result; });
       return result!;
     }
 
@@ -99,6 +99,21 @@ describe('RangeGetReader', () => {
       expect(result).toEqual({ status: 'fulfilled', value: BYTES.slice(100, 110) });
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(ranges).toEqual(['bytes=100-109']);
+    });
+
+    it('waits out half a minute offline once the server has answered', async () => {
+      mockFetch();
+      const reader = new RangeGetReader(STORE_URL);
+      await reader.getLength();
+      for (let i = 0; i < 6; i++) vi.mocked(fetch).mockRejectedValueOnce(dropped);
+      expect(await settle(() => reader.read(100, 10))).toEqual({ status: 'fulfilled', value: BYTES.slice(100, 110) });
+    });
+
+    it('does not run out of retries while each one brings more of the span', async () => {
+      mockFetch();
+      for (let at = 100; at < 190; at += 10) vi.mocked(fetch).mockResolvedValueOnce(droppedAfter(BYTES.slice(at, at + 10)));
+      expect(await settle(() => new RangeGetReader(STORE_URL).read(100, 100))).toEqual({ status: 'fulfilled', value: BYTES.slice(100, 200) });
+      expect(fetch).toHaveBeenCalledTimes(10);
     });
 
     it('asks again for the length', async () => {
@@ -117,10 +132,10 @@ describe('RangeGetReader', () => {
       expect(ranges).toEqual(['bytes=130-159']);
     });
 
-    it('reports the error of a read that keeps failing', async () => {
+    it('gives up sooner on a server that has never answered', async () => {
       vi.stubGlobal('fetch', vi.fn().mockRejectedValue(dropped));
       expect(await settle(() => new RangeGetReader(STORE_URL).read(0, 4))).toEqual({ status: 'rejected', reason: dropped });
-      expect(fetch).toHaveBeenCalledTimes(4);
+      expect(fetch).toHaveBeenCalledTimes(3);
     });
 
     it('does not retry an HTTP error status', async () => {

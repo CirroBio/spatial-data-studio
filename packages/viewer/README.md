@@ -158,7 +158,8 @@ reads those genes alone.
 The build emits that worker beside the bundle (`dist/assets/matrixWorker-*.js`) and loads
 it relative to it. Reads of a `.zarr.zip` coalesce nearby chunk ranges into single GETs,
 and a chunk is handed over as soon as its bytes arrive. A read that a dropped connection
-fails is retried up to three times before the error is reported.
+fails is retried for about half a minute before the error is reported, or for a second and
+a half when the server has never answered.
 
 ### No stylesheet
 

@@ -1539,9 +1539,11 @@ Details that make it work:
   file. A folder store, which makes one request per key, caps itself at 256 in flight
   instead (`openZarrStore`).
 - **A dropped connection does not fail a read.** A read the network fails (`fetch`
-  rejects, or the body breaks partway) is asked for again up to three times, half a second
-  apart (`lib/retryNetworkError.ts`), for a zip and a folder alike. A zip's span resumes
-  from the last byte that arrived. An HTTP error status is not retried, nor is a
+  rejects, or the body breaks partway) is asked for again at growing intervals for about
+  half a minute (`lib/retryNetworkError.ts`), for a zip and a folder alike. A server that
+  has never answered gets only the first second and a half: a wrong address, or a server that
+  refuses the page by CORS, fails the same way. A zip's span resumes from the last byte that
+  arrived, and starts its retries over whenever more have. An HTTP error status is not retried, nor is a
   read whose caller passed the store an abort signal and has aborted it (Viv's image tiles
   pass none through); an expired signature is re-signed once.
 - **The expression matrix is read in a worker.** `getExpressionMatrix` (the web app's
@@ -2287,7 +2289,9 @@ corollary: this one process is a single point of failure.
 - **Process-level (rare):** native segfault, cgroup OOM kill, unhandled fatal error.
   Kills uvicorn and all in-memory sessions. Supervisor auto-restarts uvicorn (registry
   rebuilds on boot, cheap); the frontend `EventSource` auto-reconnects and re-syncs from
-  REST. Outer ring: if the supervisor/PID 1 dies, the deployment system restarts the
+  REST (`useSSE.ts`), once what the server still held has been replayed: the session list,
+  the open session (or the subset that replaced it), and what became of its jobs and of a
+  checkpoint being loaded, so an overlay waiting on one of them is taken down. Outer ring: if the supervisor/PID 1 dies, the deployment system restarts the
   container.
 - **Crash recovery:** a hard crash recovers only **explicitly-saved** projects by
   default; graceful shutdown checkpoints sessions to a mounted volume (so planned

@@ -23,7 +23,7 @@ import {
 } from '../types';
 import { applyAffineXy } from '../canvas/imageAffine';
 import { afterThisTask } from '../lib/afterThisTask';
-import { retryNetworkError } from '../lib/retryNetworkError';
+import { networkRetry } from '../lib/retryNetworkError';
 import { sanitizeSvg } from '../lib/sanitizeSvg';
 import { SHAPE_ANNOTATIONS_ELEMENT } from '../lib/shapeAnnotations';
 import type { ShapeAnnotation } from '../schemas/annotations';
@@ -80,6 +80,7 @@ export class RangeGetReader {
   private refreshing: Promise<string> | null = null;
   private pending: PendingRead[] = [];
   private flushScheduled = false;
+  private readonly retry = networkRetry();
 
   constructor(url: string, private readonly refreshUrl?: CheckpointUrlRefresher) {
     this.url = url;
@@ -112,7 +113,7 @@ export class RangeGetReader {
 
   async getLength(): Promise<number> {
     if (this.length === undefined) {
-      const res = await retryNetworkError(() => this.fetchRange('bytes=0-0'), () => false);
+      const res = await this.retry(() => this.fetchRange('bytes=0-0'));
       if (!res.ok) throw new Error(`length probe failed for ${this.url}: ${res.status} ${res.statusText}`);
       const contentRange = res.headers.get('content-range'); // "bytes 0-0/<total>"
       const total = contentRange?.split('/')[1];
@@ -185,7 +186,7 @@ export class RangeGetReader {
         }
       }
     };
-    await retryNetworkError(readRest, () => waiting.every((m) => m.signal?.aborted));
+    await this.retry(readRest, () => waiting.every((m) => m.signal?.aborted), () => received);
     // A span reaching past the end of the file comes back short, and so do the reads at
     // its end.
     for (const m of waiting) m.resolve(span.slice(m.offset - offset, Math.min(received, m.offset - offset + m.size)));
@@ -352,11 +353,11 @@ export async function openZarrStore(
 
 // A folder store reads each response whole, so a retry covers a body that breaks partway.
 function retryReads(store: Required<AsyncReadable>): Required<AsyncReadable> {
+  const retry = networkRetry();
   return {
-    get: (key, options) =>
-      retryNetworkError(() => store.get(key, options), () => options?.signal?.aborted ?? false),
+    get: (key, options) => retry(() => store.get(key, options), () => options?.signal?.aborted ?? false),
     getRange: (key, range, options) =>
-      retryNetworkError(() => store.getRange(key, range, options), () => options?.signal?.aborted ?? false),
+      retry(() => store.getRange(key, range, options), () => options?.signal?.aborted ?? false),
   };
 }
 

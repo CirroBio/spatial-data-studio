@@ -2,8 +2,8 @@
 // calls serve a Cirro tenant (files signed for the signed-in user) and a publication
 // (cirro-publication.ts: files at public URLs), so a Cirro project and a public project
 // read alike.
-import type { Dataset, DatasetDetail, Process } from '@cirrobio/api-client';
-import { openZarrStore, type FolderAccess } from '@cirrobio/spatial-viewer';
+import { FetchError, type Dataset, type DatasetDetail, type Process } from '@cirrobio/api-client';
+import { networkRetry, openZarrStore, type FolderAccess } from '@cirrobio/spatial-viewer';
 import type { ListedFile } from '../data/discover';
 import type { DatasetRecord } from '../data/model';
 import { creditOf, datasetFileUrl, folderPaths, type DataSource } from './cirro-publication';
@@ -36,6 +36,8 @@ export function datasetRecord(d: Dataset | DatasetDetail, processes: Map<string,
 export class DatasetReader {
   private readonly details = new Map<string, Promise<DatasetDetail>>();
   private readonly listings = new Map<string, Promise<{ domain: string; files: ListedFile[] }>>();
+
+  private readonly retry = networkRetry();
 
   constructor(private readonly source: DataSource) {}
 
@@ -92,7 +94,9 @@ export class DatasetReader {
   }
 
   private sign(projectId: string, datasetId: string, path: string, minutes = 5): Promise<string> {
-    return retryRateLimited(() => datasetFileUrl(this.source, projectId, datasetId, path, { timeoutMinutes: minutes }));
+    return retryRateLimited(() => datasetFileUrl(this.source, projectId, datasetId, path, { timeoutMinutes: minutes }))
+      // The API client wraps what `fetch` throws; bare, the read being signed for is retried.
+      .catch((e: unknown) => { throw e instanceof FetchError ? e.cause : e; });
   }
 
   async openStore(projectId: string, datasetId: string, path: string, isFolder: boolean) {
@@ -112,9 +116,11 @@ export class DatasetReader {
   }
 
   async readFile(projectId: string, datasetId: string, path: string): Promise<Uint8Array> {
-    const res = await fetch(await this.sign(projectId, datasetId, path));
-    if (!res.ok) throw new Error(`Reading ${path} from Cirro failed: HTTP ${res.status}.`);
-    return new Uint8Array(await res.arrayBuffer());
+    return this.retry(async () => {
+      const res = await fetch(await this.sign(projectId, datasetId, path));
+      if (!res.ok) throw new Error(`Reading ${path} from Cirro failed: HTTP ${res.status}.`);
+      return new Uint8Array(await res.arrayBuffer());
+    });
   }
 
   async fileUrl(projectId: string, datasetId: string, path: string) {

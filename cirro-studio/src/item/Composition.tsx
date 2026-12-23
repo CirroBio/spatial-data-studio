@@ -75,16 +75,17 @@ type Groups = { codes: Int32Array; categories: string[] } | { problem: string } 
  * be counted. The codes are the reader's own array, counted here and never handed on as a
  * prop. */
 function useGroups(field: string, version: number): Groups {
-  const { table, error } = useArrowField(field, version);
+  const { table, loading, error } = useArrowField(field, version);
   return useMemo(() => {
     if (error) return { problem: error };
-    const source = arrowToColorSource(table);
+    // Until it is read, the table is still that of the column chosen before.
+    const source = loading ? null : arrowToColorSource(table);
     if (!source) return null;
     if (source.kind !== 'categorical') return { problem: 'it holds values, not groups' };
     const legend = buildColorLegend(source, undefined);
     if (legend?.kind === 'too-many-categories') return { problem: `it has ${formatCount(legend.count)} groups, more than ${legend.limit}` };
     return { codes: source.codes, categories: source.categories };
-  }, [table, error]);
+  }, [table, loading, error]);
 }
 
 function CompositionAcross({ colorKey, across, wb, unit }: {

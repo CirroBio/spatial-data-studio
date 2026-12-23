@@ -51,6 +51,18 @@ export async function getSessions(): Promise<{ sessions: SessionSummary[] }> {
   return res.json() as Promise<{ sessions: SessionSummary[] }>;
 }
 
+// A job's status, or null when the server has no such job. Lock-free, so it answers while
+// the job holds its session.
+export async function getJobStatus(sessionId: string, jobId: string): Promise<string | null> {
+  try {
+    const res = await apiFetch(`/api/sessions/${sessionId}/jobs/${jobId}`);
+    return ((await res.json()) as { status: string }).status;
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null;
+    throw err;
+  }
+}
+
 // Polling fallback for the SSE stream (useSSE) when a fronting proxy rejects
 // text/event-stream. Returns the same events off the backend ring; `after` is the
 // last id the client processed (omit to establish a baseline without replay).

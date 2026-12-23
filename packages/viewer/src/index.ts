@@ -85,6 +85,7 @@ export {
 // ---- Fetch plumbing the DataSource implementations share --------------------
 export { ApiError } from './lib/apiError';
 export { fetchWhenIdle } from './lib/fetchWhenIdle';
+export { networkRetry } from './lib/retryNetworkError';
 export { formatError } from './lib/format';
 export { reportError, setErrorSink } from './lib/errors';
 export { countPointsInRings, indicesInRings, pointInRing } from './lib/pointInPolygon';
