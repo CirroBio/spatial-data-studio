@@ -143,10 +143,14 @@ export default function ImportTask({ wb, name, unit }: TaskProps) {
     setBusy('Adding the columns');
     try {
       const note = importedFrom(file.name);
-      for (const c of chosen) {
-        const column = buildColumn(file.table.columns[c.i], match.rowOfCell, c.kind);
-        await applyEdit(wb.key, async (e) => ({ ...(await e.setObs(handle.tableKey, c.name.trim(), column)), note }));
-      }
+      await applyEdit(wb.key, async (e) => {
+        const added = [];
+        for (const c of chosen) {
+          const column = buildColumn(file.table.columns[c.i], match.rowOfCell, c.kind);
+          added.push({ ...(await e.setObs(handle.tableKey, c.name.trim(), column)), note });
+        }
+        return added;
+      });
       // Text has a level per cell, which is no coloring; color by the first column that has some.
       const shown = chosen.find((c) => c.kind !== 'text');
       if (shown) updateEncoding(wb.key, 'spatial', { color_by: `obs:${shown.name.trim()}` });

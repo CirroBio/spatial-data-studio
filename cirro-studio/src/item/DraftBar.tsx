@@ -14,6 +14,12 @@ import { carryDisplays } from './displayState';
 export function DraftBar({ wb, baseSize, datasetName }: { wb: Workbench; baseSize: number; datasetName: string }) {
   const [saving, setSaving] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const discard = () => {
+    setConfirmDiscard(false);
+    setProblem(null);
+    discardDraft(wb.key).catch((e: unknown) => setProblem(describeError(e)));
+  };
   // Saving empties the draft, which takes the bar away; the dialog keeps its place beside
   // it, so it stays open to report how the save went.
   return (
@@ -36,7 +42,7 @@ export function DraftBar({ wb, baseSize, datasetName }: { wb: Workbench; baseSiz
             <span className="button-row">
               <span>Discard {wb.changes.length === 1 ? 'it' : 'them'}?</span>
               <button type="button" className="button" onClick={() => setConfirmDiscard(false)}>Keep</button>
-              <button type="button" className="button button-danger" onClick={() => { setConfirmDiscard(false); void discardDraft(wb.key); }}>Discard</button>
+              <button type="button" className="button button-danger" onClick={discard}>Discard</button>
             </span>
           ) : (
             <span className="button-row">
@@ -46,6 +52,7 @@ export function DraftBar({ wb, baseSize, datasetName }: { wb: Workbench; baseSiz
           )}
         </div>
       )}
+      {problem && <p className="notice notice-danger">{problem}</p>}
       {saving && <SaveDialog wb={wb} baseSize={baseSize} datasetName={datasetName} onClose={() => setSaving(false)} />}
     </>
   );

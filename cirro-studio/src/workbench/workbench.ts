@@ -56,6 +56,8 @@ interface Internal {
   // The `rev` of the stored draft this one was last read from or written to, or null when
   // none was stored.
   rev: string | null;
+  // Whether this browser has let the app read its storage, so that tabs share the draft.
+  shared: boolean;
   // Fields replaced since the store was last opened over the draft.
   stale: string[];
   store: LayeredStore | null;
@@ -135,6 +137,7 @@ function adopt(b: Internal, stored: StoredDraft | undefined) {
     for (const d of stored.deleted) b.draft.deleted.add(d);
   }
   b.rev = revOf(stored);
+  b.shared = true;
   emit(b, { changes: stored?.changes ?? [], draftKept: true });
 }
 
@@ -143,7 +146,13 @@ function adopt(b: Internal, stored: StoredDraft | undefined) {
  * tab's own edits, unless they could not be stored; then this tab keeps to its own. */
 async function catchUp(b: Internal): Promise<Change[] | null> {
   if (!b.state.draftKept) return null;
-  const stored = await kvGet<StoredDraft>('drafts', b.state.key);
+  let stored: StoredDraft | undefined;
+  try {
+    stored = await kvGet<StoredDraft>('drafts', b.state.key);
+  } catch {
+    emit(b, { draftKept: false });
+    return null;
+  }
   if (revOf(stored) === b.rev) return null;
   const before = b.state.changes;
   adopt(b, stored);
@@ -153,10 +162,10 @@ async function catchUp(b: Internal): Promise<Change[] | null> {
 }
 
 /** Run `work` on the dataset's draft after everything already asked for on it, in this tab
- * and in any other: tabs share one stored draft. A browser that has never let the app near
- * its storage has none to share, and may refuse the lock too. */
+ * and in any other: tabs share one stored draft. A browser that refuses the app its storage
+ * may refuse the lock too. */
 function inTurn<T>(b: Internal, work: () => Promise<T>): Promise<T> {
-  return b.queue.run(() => (navigator.locks && (b.state.draftKept || b.rev)
+  return b.queue.run(() => (navigator.locks && b.shared
     ? navigator.locks.request(`${appKey('draft')}:${b.state.key}`, work) as Promise<T>
     : work()));
 }
@@ -210,7 +219,7 @@ function benchFor(collection: Collection, top: StackTop): Internal {
   if (!b) {
     b = {
       state: { key, status: 'opening', error: null, levels: [], handle: null, changes: [], draftBytes: 0, draftKept: true, dataVersions: {}, revision: 0 },
-      top, listeners: new Set(), collection, opened: null, draft: new MemoryLayer(), rev: null, stale: [], store: null, editor: null, queue: new SerialQueue(),
+      top, listeners: new Set(), collection, opened: null, draft: new MemoryLayer(), rev: null, shared: false, stale: [], store: null, editor: null, queue: new SerialQueue(),
     };
     benches.set(key, b);
     void open(b);
@@ -256,39 +265,46 @@ export function baseOf(key: string): string {
   return baseRef(bench(key).opened!.levels);
 }
 
-/** Run an edit into the draft, record the change it returns, and reopen over it. It runs
- * after every edit, discard and save already asked for on this dataset, here or in another
- * tab, and on top of what they left, so `edit` must not ask for one itself: it would wait
- * on its own turn. */
-export async function applyEdit(key: string, edit: (editor: StackEditor) => Promise<Change>): Promise<void> {
+/** Run an edit into the draft, record the change or changes it returns, and reopen over it;
+ * one that fails leaves the draft as it was. It runs after every edit, discard and save
+ * already asked for on this dataset, here or in another tab, and on top of what they left,
+ * so `edit` must not ask for one itself: it would wait on its own turn. */
+export async function applyEdit(key: string, edit: (editor: StackEditor) => Promise<Change | Change[]>): Promise<void> {
   const b = bench(key);
   return inTurn(b, async () => {
-    const theirs = await catchUp(b) ?? [];
+    const theirs = new Set((await catchUp(b))?.map(changeNode));
     const before = { objects: [...b.draft.objects], deleted: [...b.draft.deleted] };
-    const change = await edit(b.editor!);
-    const node = changeNode(change);
-    // Both tabs offer the same free name for a new column, so this one would replace what
-    // the user has not seen.
-    if (theirs.some((c) => changeNode(c) === node)) {
+    let made: Change[];
+    try {
+      made = [await edit(b.editor!)].flat();
+      // Both tabs offer the same free name for a new column, so this one would replace what
+      // the user has not seen.
+      const clash = made.find((c) => theirs.has(changeNode(c)));
+      if (clash) throw new Error(`Another tab has just changed this too: ${describeChange(clash, false)}. It is shown here now. Choose another name, or do this again to replace it.`);
+    } catch (e) {
       b.draft = new MemoryLayer();
       b.draft.put(before.objects);
       for (const d of before.deleted) b.draft.deleted.add(d);
       await reopen(b);
-      throw new Error(`Another tab has just changed this too: ${describeChange(change, false)}. It is shown here now. Choose another name, or do this again to replace it.`);
+      throw e;
     }
-    const kept = b.state.changes.filter((c) => changeNode(c) !== node);
-    // Deleting what this draft itself added leaves nothing to record. A node the stack
-    // beneath holds is deleted from it, so that is recorded even when the draft had
-    // replaced the node first.
-    const addedHere = change.op.startsWith('delete-') && !b.opened!.beneath.has(node);
-    const changes = addedHere ? kept : [...kept, change];
+    let changes = b.state.changes;
+    for (const change of made) {
+      const node = changeNode(change);
+      changes = changes.filter((c) => changeNode(c) !== node);
+      // Deleting what this draft itself added leaves nothing to record. A node the stack
+      // beneath holds is deleted from it, so that is recorded even when the draft had
+      // replaced the node first.
+      const addedHere = change.op.startsWith('delete-') && !b.opened!.beneath.has(node);
+      if (!addedHere) changes = [...changes, change];
+    }
     // With every change taken back, the draft holds only what those edits left behind (the
     // empty groups they made), which nobody asked to save.
     if (!changes.length) b.draft = new MemoryLayer();
     emit(b, { changes });
     // Kept before the reopen, so a store that then fails to open loses no work.
     await persist(b);
-    await reopen(b, staleFields(change));
+    await reopen(b, made.flatMap(staleFields));
   });
 }
 

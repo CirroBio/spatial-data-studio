@@ -233,6 +233,21 @@ describe('edits, discards and saves on one dataset', () => {
   }, OPEN_TIMEOUT_MS);
 });
 
+/** Run `work` with one lock for every tab, as the browser keeps. */
+async function withLocks(work: () => Promise<void>) {
+  let last: Promise<unknown> = Promise.resolve();
+  vi.stubGlobal('navigator', { locks: { request: (_name: string, held: () => Promise<unknown>) => {
+    const turn = last.then(held);
+    last = turn.catch(() => undefined);
+    return turn;
+  } } });
+  try {
+    await work();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
 // The same page in another tab: its own modules, the same browser storage.
 async function inAnotherTab(datasetId: string) {
   vi.resetModules();
@@ -306,26 +321,49 @@ describe('two tabs in the ways that go wrong', () => {
     expect(await storeOf(key).get('/tables/table/obs/leiden/c/0')).not.toEqual(theirs);
   }, OPEN_TIMEOUT_MS);
 
-  it('loses neither of two edits made at once', async () => {
-    // One lock for every tab, as the browser keeps.
-    let last: Promise<unknown> = Promise.resolve();
-    vi.stubGlobal('navigator', { locks: { request: (_name: string, work: () => Promise<unknown>) => {
-      const turn = last.then(work);
-      last = turn.catch(() => undefined);
-      return turn;
-    } } });
-    try {
-      const seen = await openDemo('at-once');
-      const { key } = seen.wb!;
-      const other = await inAnotherTab('at-once');
-      await Promise.all(['a', 'b', 'c'].flatMap((name) => [
-        applyEdit(key, (e) => setNumeric(e, `one_${name}`)), other.applyEdit(key, (e) => setNumeric(e, `two_${name}`)),
-      ]));
-      const stored = kept.get(key) as { changes: { column: string }[] };
-      expect(stored.changes.map((c) => c.column).sort()).toEqual(['one_a', 'one_b', 'one_c', 'two_a', 'two_b', 'two_c']);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  it('loses neither of two edits made at once', () => withLocks(async () => {
+    const seen = await openDemo('at-once');
+    const { key } = seen.wb!;
+    const other = await inAnotherTab('at-once');
+    await Promise.all(['a', 'b', 'c'].flatMap((name) => [
+      applyEdit(key, (e) => setNumeric(e, `one_${name}`)), other.applyEdit(key, (e) => setNumeric(e, `two_${name}`)),
+    ]));
+    const stored = kept.get(key) as { changes: { column: string }[] };
+    expect(stored.changes.map((c) => c.column).sort()).toEqual(['one_a', 'one_b', 'one_c', 'two_a', 'two_b', 'two_c']);
+  }), OPEN_TIMEOUT_MS);
+
+  it('still takes turns once a first edit found no room', () => withLocks(async () => {
+    const seen = await openDemo('first-no-room');
+    const { key } = seen.wb!;
+    const other = await inAnotherTab('first-no-room');
+    full.on = true;
+    await applyEdit(key, (e) => setNumeric(e, 'a'));
+    full.on = false;
+    await Promise.all([other.applyEdit(key, (e) => setNumeric(e, 'b')), applyEdit(key, (e) => setNumeric(e, 'c'))]);
+    await applyEdit(key, (e) => setNumeric(e, 'd'));
+    expect(columnsOf(seen)).toEqual(['a', 'c', 'd']);
+    expect(columnsOf(other.seen)).toEqual(['b']);
+  }), OPEN_TIMEOUT_MS);
+
+  it('refuses several columns at once when the other tab just added one of them', async () => {
+    const seen = await openDemo('import-clash');
+    const { key } = seen.wb!;
+    const other = await inAnotherTab('import-clash');
+    await other.applyEdit(key, (e) => setNumeric(e, 'score'));
+    await expect(applyEdit(key, async (e) => [await setNumeric(e, 'first'), await setNumeric(e, 'score', 7)])).rejects.toThrow('“score”');
+    expect(columnsOf(seen)).toEqual(['score']);
+    expect(await storeOf(key).get('/tables/table/obs/first/zarr.json')).toBeUndefined();
+    await applyEdit(key, async (e) => [await setNumeric(e, 'first'), await setNumeric(e, 'score', 7)]);
+    expect(columnsOf(seen)).toEqual(['first', 'score']);
+  }, OPEN_TIMEOUT_MS);
+
+  it('keeps an edit when the stored draft can no longer be read', async () => {
+    const seen = await openDemo('unreadable');
+    const { key } = seen.wb!;
+    refused.add(key);
+    await applyEdit(key, (e) => setNumeric(e, 'added'));
+    expect(columnsOf(seen)).toEqual(['added']);
+    expect(seen.wb!.draftKept).toBe(false);
   }, OPEN_TIMEOUT_MS);
 
   it('notices that a draft stored before tabs shared them was discarded in another', async () => {
