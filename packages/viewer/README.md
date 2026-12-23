@@ -75,9 +75,8 @@ scripts and workers only from the app's own files, so it refuses the CDN address
 copy the whole `dist/element/` folder into the app and load the script from there. A policy
 of your own needs `'wasm-unsafe-eval'` in `script-src`, and `data:` in `connect-src` if it
 limits that: the zstd decoder is WebAssembly, fetched from a `data:` address inside the
-script. Neither zstd nor the cell outlines need `'unsafe-eval'`. A Zarr store compressed
-with Blosc (zarr-python's default for Zarr v2) or LZ4 still does, which the gallery doesn't
-allow, so it fails to load there.
+script. Nothing needs `'unsafe-eval'`: the script reads Zarr compressed with zstd, Blosc
+(zarr-python's default for Zarr v2; not its snappy variant) and LZ4 without it.
 
 ## What's in it
 

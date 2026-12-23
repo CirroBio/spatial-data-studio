@@ -316,10 +316,10 @@ What changes inside the gallery:
     without such bindings, as the `<cirro-spatial-viewer>` script does. zstddec fetches its
     WebAssembly from a `data:` address, which the gallery's `connect-src` allows. The
     standalone build keeps numcodecs' zstd.
-  - **Blosc and LZ4 still break the rules.** numcodecs' blosc and lz4 are the same kind of
-    build, and neither has a replacement here. A Zarr store compressed
-    with either one, such as a Zarr v2 store written with zarr-python's default Blosc
-    compressor, fails to load in the gallery.
+  - **Blosc and LZ4.** numcodecs' blosc and lz4 are the same kind of build. Blosc is
+    zarr-python's default compressor for Zarr v2 stores. The gallery build points both at
+    the viewer's `blosc.ts` and `lz4.ts`, beside `zstd.ts`: decoders in plain JavaScript,
+    which read every Blosc 1 compressor except snappy.
   - **Unreached.** Three more dependencies bundle code that breaks the rules, but the app
     never reaches it:
     - `@geoarrow/deck.gl-layers` 0.3 builds its earcut worker from a blob, through
