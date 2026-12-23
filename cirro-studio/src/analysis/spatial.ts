@@ -5,6 +5,7 @@
 // statistics compare each cell with its own sample.
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { relabelBySize } from './labels';
+import type { WeightedGraph } from './leiden';
 import { silent, stage, type Progress } from './progress';
 import { mulberry32, randomInt } from './random';
 import { benjaminiHochberg, normalSf } from './stats';
@@ -127,6 +128,29 @@ export function sampleKnn(xy: Float32Array, n: number, k: number, samples: Int32
   }
   if (searched === 0) throw new Error(`No sample has more than ${k} cells, so none has ${k} neighbors for each.`);
   return out;
+}
+
+/** The cells joined to their neighbours, both ways: an edge weighs 1 for each of its two
+ * cells that has the other among its nearest. `neighbors` as sampleKnn finds them. */
+export function spatialGraph(neighbors: Int32Array, k: number): WeightedGraph {
+  const n = neighbors.length / k;
+  const indptr = new Int32Array(n + 1);
+  neighbors.forEach((j, s) => {
+    if (j < 0) return;
+    indptr[Math.floor(s / k) + 1]++;
+    indptr[j + 1]++;
+  });
+  for (let i = 0; i < n; i++) indptr[i + 1] += indptr[i];
+  const fill = indptr.slice(0, n);
+  const indices = new Int32Array(indptr[n]);
+  neighbors.forEach((j, s) => {
+    if (j < 0) return;
+    const i = Math.floor(s / k);
+    indices[fill[i]++] = j;
+    indices[fill[j]++] = i;
+  });
+  // A pair that are each other's neighbours is listed twice, which weighs 2.
+  return { indptr, indices, weights: new Float64Array(indices.length).fill(1) };
 }
 
 /** A bounded max-heap of (distance, index): keeps the k smallest distances offered. */

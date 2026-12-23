@@ -53,7 +53,10 @@ neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
   normalized and log-transformed, the most variable genes go into a PCA, and Leiden
   works on the cells' nearest-neighbor graph. Resolution is yours to set. The report
   shows each cluster's size and where it is, and how much of the variation the PCA's
-  components hold.
+  components hold. **Make a cell map of them** lays the cells out as a UMAP from the same
+  graph, which the **Cell map** tab then shows; it is chosen to begin with for a dataset
+  that has no cell map. A dataset with several keeps them all: the map's **Display** drawer
+  has an **Embedding** picker.
 - **Marker genes**: each group of a column against all the others. The report shows
   every group's strongest markers in one dot plot, then a card per group: its size,
   where its cells are, and what marks it.
@@ -64,6 +67,8 @@ neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
 
 ### Tissue organization
 
+- **Spatial domains**: divides the tissue into regions by expression and location
+  together, with no cell types needed first. See [Find spatial domains](#find-spatial-domains).
 - **Cellular niches**: each cell's mix of groups among its nearest neighbors, clustered
   into niches and written as a new column. The report shows what each niche is made of
   and where it is.
@@ -92,13 +97,13 @@ An analysis that works on groups starts on the column the tissue is colored by, 
 that column has groups (at least two, and no more than 100); choose another as you like.
 
 **Neighbors per cell** is how many of the nearest cells count as a cell's neighbors: six
-for **Neighborhood enrichment** and **Spatially variable genes** and ten for **Cellular
-niches**, as squidpy and the niche method's authors have them. Choose another number in
-any of the three and all of them use it, so their results describe the same surroundings;
-**Back to each one's own** undoes that. The samples below are shared the same way.
+for **Neighborhood enrichment**, **Spatial domains** and **Spatially variable genes** and
+ten for **Cellular niches**, as squidpy and the niche method's authors have them. Choose
+another number in any of them and all of them use it, so their results describe the same surroundings;
+**Back to each one's own** undoes that. **Local quality check** keeps a number of its own.
+The samples below are shared the same way, and by every analysis of neighbors or distance.
 
-**Cellular niches**, **Neighborhood enrichment** and **Spatially variable genes** look at
-each cell's neighbors, so a dataset that holds several
+These analyses look at the cells around each cell, so a dataset that holds several
 [samples](glossary.md#sample) needs one more choice: under **Samples**, the column that
 names them. Neighbors are then found within each sample, never across two, and each is
 compared with chance or with the average in its own sample. A dataset whose samples were
@@ -153,21 +158,23 @@ and numbers to `float32` precision, a missing value empty. Gene expression is no
 </details>
 
 The gene analyses need the store's expression matrix. Stores saved without one still
-offer labelling, neighborhoods, niches and figures, and the drawer names the analyses they
+offer labelling, neighborhoods, niches, distance (without its genes) and figures, and the drawer names the analyses they
 can't run. An analysis shows that it is running, with **Cancel**, from the moment you
 start it. The first gene analysis on a store reads its expression matrix, with a
 progress bar: for the larger public examples that is around 100 MB, about ten seconds on
 a good connection. The page stays usable while it reads, and later analyses of the same
-store, or of any version of it, reuse it. Clustering is the slowest: seconds for tens of thousands of cells, about
-half a minute for 200,000.
+store, or of any version of it, reuse it. Clustering is the slowest: seconds for tens of
+thousands of cells, about half a minute for 200,000, and about as long again to make a cell
+map of them.
 
 Some matrices are too large for a browser to hold, such as the gene scores of a spatial
 ATAC-seq section, which have a value for nearly every gene in every cell. **Compare
-groups**, **Marker genes** and **Spatially variable genes** still run on them, reading a
-few hundred genes at a time, and give the same results. Each run reads the matrix again
-(twice, if it holds counts), so expect a minute or more: 3.4 GB for the public AtlasXomics
-stomach sections.
-**Find clusters** and scoring a gene set need every gene at once, and say that they can't run.
+groups**, **Marker genes**, **Spatially variable genes** and **Distance to a region or cell
+type** still run on them, reading a few hundred genes at a time, and give the same results.
+Each run reads the matrix again (twice, if it holds counts), so expect a minute or more:
+3.4 GB for the public AtlasXomics stomach sections. **Find clusters**, **Spatial
+domains**, **Local quality check** and scoring a gene set need every gene at once, and say
+that they can't run.
 
 <details>
 <summary>Which matrices are read in parts</summary>
@@ -277,12 +284,42 @@ a fold, a tear or a problem with the slide.
 
 The score is a robust z-score: 0.6745 times the cell's difference from its neighbors'
 median, over their median absolute deviation, with counts and genes on a `log1p` scale. A
-cell is flagged beyond 3, or the cutoff you set. Where at least half of the neighbors
+cell is flagged beyond 3, or the cutoff you set. Where more than half of the neighbors
 share one value the score is 0, so the cell is not flagged. These are the rules and defaults
 of SpotSweeper's `localOutliers`, which leaves the choice of measures to you. Mitochondrial
 genes are those whose names start with `MT-`, in either case. A dataset without any is
 checked on counts and genes, and one whose values are not raw counts on genes alone. The check
 reads the whole expression matrix, so it can't run on one read in parts (above).
+
+</details>
+
+## Find spatial domains
+
+**Find clusters** groups cells by expression alone, so a cluster is usually a cell type,
+scattered through the tissue. **Spatial domains** asks for groups of cells that are alike
+*and* near each other: the layers of a cortex, or a tumor and the stroma around it.
+
+- **Weight of location** sets how much being near counts beside being alike. At 1 the two
+  count the same. Lower values give domains closer to clusters; higher ones give smoother,
+  more compact domains, and more of them.
+- **Resolution** gives more, smaller domains as it rises.
+
+Each cell's domain is added as a column, *domain* unless you name another, and the report
+shows each one's size and place. **Marker genes** is its next step. A domain seldom covers
+two samples, or two pieces of tissue far apart, even when they hold the same structure,
+because no cells join them on the tissue. To look for the same surroundings across samples,
+use **Cellular niches**, which compares what each cell's neighborhood is made of and not
+where it is.
+
+<details>
+<summary>How domains are found</summary>
+
+Leiden finds groups in two graphs at once, as SpatialLeiden does: the graph of cells alike
+in expression that **Find clusters** uses, and one that joins each cell to its nearest
+cells on the tissue. It maximizes the sum of the two graphs' modularities. The location
+graph's edges are first scaled to weigh as much in total as the expression graph's, so
+that a weight means the same on any dataset; SpatialLeiden leaves them as they are, so its
+layer ratios don't carry over.
 
 </details>
 
@@ -385,6 +422,11 @@ SpNeigh does, with a rank correlation in place of its spline models:
 - Cheng, J., Chow, P.K.H. & Liu, N. SpNeigh: spatial neighborhood and differential
   expression analysis for high-resolution spatial transcriptomics. *NAR Genom Bioinform* 8,
   lqag039 (2026). [doi:10.1093/nargab/lqag039](https://doi.org/10.1093/nargab/lqag039)
+- Müller-Bötticher, N., Sahay, S., Eils, R. & Ishaque, N. SpatialLeiden: spatially aware
+  Leiden clustering. *Genome Biol* 26, 24 (2025).
+  [doi:10.1186/s13059-025-03489-7](https://doi.org/10.1186/s13059-025-03489-7)
+- McInnes, L., Healy, J. & Melville, J. UMAP: Uniform Manifold Approximation and Projection
+  for Dimension Reduction. [arXiv:1802.03426](https://arxiv.org/abs/1802.03426) (2018).
 - Marconato, L., Palla, G., Yamauchi, K.A. et al. SpatialData: an open and universal data
   framework for spatial omics. *Nat Methods* 22, 58-62 (2025).
   [doi:10.1038/s41592-024-02212-x](https://doi.org/10.1038/s41592-024-02212-x)

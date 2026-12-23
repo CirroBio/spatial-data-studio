@@ -10,6 +10,8 @@ export const MORAN_MIN_CELLS = 10;
 // cells, clustered into 10 neighbourhood types.
 export const NICHE_NEIGHBOURS = 10;
 export const NICHE_COUNT = 10;
+// How much the graph of location counts beside that of expression in spatial domains.
+export const DOMAIN_WEIGHT = 1;
 // SpotSweeper's local outliers: 36 neighbours, and a robust z-score past 3.
 export const QUALITY_NEIGHBOURS = 36;
 export const QUALITY_CUTOFF = 3;

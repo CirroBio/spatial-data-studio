@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import { handleRequest, ops, type AnalysisMessage, type AnalysisRequest } from './ops';
 import { silent } from './progress';
+import { mulberry32 } from './random';
+import { spatialKnn } from './spatial';
 import { adjustedRandIndex, simulatedTypes } from './testData';
 
 function collect(request: AnalysisRequest) {
   const messages: { message: AnalysisMessage; transfer: Transferable[] }[] = [];
   handleRequest(request, (message, transfer) => messages.push({ message, transfer }));
   return messages;
+}
+
+/** The mean share of each point's `k` nearest that carry its own label. */
+function neighborsAlike(xy: Float32Array, labels: ArrayLike<number>, k: number): number {
+  const neighbors = spatialKnn(xy, labels.length, k);
+  return neighbors.reduce((sum, j, s) => sum + Number(labels[j] === labels[Math.floor(s / k)]), 0) / neighbors.length;
 }
 
 describe('analysis ops', () => {
@@ -19,6 +27,40 @@ describe('analysis ops', () => {
     expect(result.genes).toHaveLength(150);
     expect(adjustedRandIndex(result.labels, types)).toBeGreaterThan(0.9);
     expect(result.nClusters).toBe(new Set(result.labels).size);
+  });
+
+  it('lays out a cell map from the clusters\' graph when asked', () => {
+    const { matrix, types } = simulatedTypes(4, 400, 60, 8, 3);
+    const copy = () => ({ ...matrix, data: matrix.data.slice() });
+    const plain = ops.cluster({ matrix: copy() }, silent);
+    const { umap, labels } = ops.cluster({ matrix: copy(), umap: true }, silent);
+    expect(plain.umap).toBeNull();
+    expect(labels).toEqual(plain.labels);
+    expect(neighborsAlike(umap!, types, 10)).toBeGreaterThan(0.95);
+  });
+
+  it('finds domains that hold together on the tissue where clusters of expression do not', () => {
+    // Two halves of a tissue, each a different mix of the same three cell types.
+    const n = 1200;
+    const { matrix, types } = simulatedTypes(3, n, 60, 8, 5);
+    const xy = new Float32Array(2 * n);
+    const half = new Int32Array(n);
+    const random = mulberry32(2);
+    for (let i = 0; i < n; i++) {
+      half[i] = Number(random() < [0.95, 0.5, 0.05][types[i]]);
+      xy[2 * i] = 100 * (half[i] + random());
+      xy[2 * i + 1] = 100 * random();
+    }
+    const copy = () => ({ ...matrix, data: matrix.data.slice() });
+    const apart = ops.domains({ matrix: copy(), xy, spatialWeight: 0, resolution: 0.5 }, silent);
+    const together = ops.domains({ matrix: copy(), xy, spatialWeight: 3, resolution: 0.5 }, silent);
+    expect(adjustedRandIndex(apart.labels, types)).toBeGreaterThan(0.95);
+    expect(neighborsAlike(xy, together.labels, 6)).toBeGreaterThan(neighborsAlike(xy, apart.labels, 6) + 0.2);
+    // A cell in no sample is in no domain, and the rest are still numbered from the largest.
+    const samples = half.map((h, i) => (i < 5 ? -1 : h));
+    const within = ops.domains({ matrix: copy(), xy, samples, spatialWeight: 1 }, silent);
+    expect(Array.from(within.labels.slice(0, 5))).toEqual([-1, -1, -1, -1, -1]);
+    expect(within.nClusters).toBe(Math.max(...within.labels) + 1);
   });
 
   it('finds niches from neighbourhood make-up and leaves cells with no labelled neighbours out', () => {

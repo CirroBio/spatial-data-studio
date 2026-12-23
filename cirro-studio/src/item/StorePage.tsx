@@ -30,15 +30,17 @@ import { DraftBar } from './DraftBar';
 import { Facts, kinOf } from './Facts';
 import { History } from './History';
 import { DatasetCanvases, EmbeddingLens, SpatialLens } from './LensCanvas';
-import { showDisplay, updateEncoding, useDisplays } from './displayState';
+import { settleEmbedding, showDisplay, updateEncoding, useDisplays } from './displayState';
 import { useSelection } from './selection';
 import { ViewTabs, type ViewDef } from './ViewTabs';
 import { BAR_ROOM, useDrawers, ViewFrame } from './ViewFrame';
 
-// An embedding's obsm key as people say it: X_umap_3d is "UMAP 3D".
+// An embedding's obsm key as people say it: X_umap_3d is "UMAP 3D", and the X_umap_leiden
+// that Find clusters makes "UMAP of leiden".
 const EMBEDDING_NAMES: Record<string, string> = { umap: 'UMAP', tsne: 't-SNE', pca: 'PCA', phate: 'PHATE', draw_graph_fa: 'ForceAtlas2' };
 function embeddingName(key: string): string {
   const [, base, dims] = /^(.*?)(?:_(\d)d)?$/.exec(key.replace(/^X_/, ''))!;
+  if (base.startsWith('umap_')) return `UMAP of ${base.slice('umap_'.length)}`;
   return `${EMBEDDING_NAMES[base] ?? base.replace(/_/g, ' ')}${dims ? ` ${dims}D` : ''}`;
 }
 
@@ -173,6 +175,9 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
   const unit = reader && SPOT_READERS.has(reader) ? 'spot' : 'cell';
   const hasCells = Boolean(fields && fields.n_obs > 0);
   const embedding = displays.embedding;
+  useEffect(() => {
+    if (wb.handle) settleEmbedding(wb.key, wb.handle);
+  }, [wb.key, wb.handle]);
   const saved = entity?.versions.length ?? 0;
   const views: ViewDef[] = [
     { id: 'tissue', label: 'Tissue' },

@@ -10,7 +10,7 @@ import { describeError } from '../cirro/session';
 import { useDisplays } from '../item/displayState';
 import { useColorKey } from '../item/useColorField';
 import { readObs, type SamplesSummary } from '../tasks/data';
-import { ResultTable, type Column } from '../tasks/parts';
+import { ResultTable, type Column, type GroupSpec } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
 import { DownloadCsv, FullTable, GENE_SET_SIZE, NO_COLOR, pct, sampleStats, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
@@ -19,9 +19,15 @@ import { matrixOf, readResultTable, type DataFrame } from './store';
 export type DistanceSummary = {
   // The cells measured from, and those followed away from them, by name and number.
   from: string;
+  from_group: GroupSpec;
   from_size: number;
   follow: string;
+  follow_group: GroupSpec;
   followed: number;
+  // Cells to follow in a sample that holds none to measure from, or in no sample.
+  no_distance: number;
+  // Half of the cells followed are within it.
+  median: number;
   distance_column: string;
   // What the store's coordinates measure, when it says.
   unit: string | null;
@@ -55,9 +61,8 @@ export function bandNames(edges: ArrayLike<number>, unit: string | null): string
 }
 
 export default function DistanceReport({ result, table, wb, handle, unit, width }: ReportProps) {
-  const { from, from_size: fromSize, follow, followed, distance_column: distanceColumn, unit: measure, group_column: groupColumn, coords, samples } = result.meta.summary as DistanceSummary;
+  const { from, from_size: fromSize, follow, followed, distance_column: distanceColumn, median, no_distance: noDistance, from_group: fromGroup, unit: measure, group_column: groupColumn, coords, samples } = result.meta.summary as DistanceSummary;
   const bands = table.index;
-  const edges = table.columns.upper as ArrayLike<number>;
   const bandColumns = useMemo(() => bands.map((_, b) => `band_${b + 1}`), [bands]);
   const displays = useDisplays(wb.key, wb.handle);
   const tissue = useTissue(wb, coords);
@@ -79,16 +84,17 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
 
   const distanceField = `obs:${distanceColumn}`;
   const version = wb.dataVersions[distanceField] ?? 0;
-  const [distances, setDistances] = useState<Float32Array | null>(null);
+  const [distances, setDistances] = useState<Float32Array | 'missing' | null>(null);
   useEffect(() => {
     let live = true;
     // Without the column (removed since) the report draws no map of the distance.
-    readObs(handle, distanceColumn).then((obs) => live && setDistances(obs.kind === 'numeric' ? obs.values : null), () => live && setDistances(null));
+    readObs(handle, distanceColumn).then((obs) => live && setDistances(obs.kind === 'numeric' ? obs.values : 'missing'), () => live && setDistances('missing'));
     return () => {
       live = false;
     };
   }, [handle, distanceColumn, version]);
 
+  const known = distances === 'missing' ? null : distances;
   const groupField = groupColumn && `obs:${groupColumn}`;
   const { key } = useColorKey(groupField, wb.dataVersions[groupField ?? ''] ?? 0, displays.spatial?.encoding.category_colors?.[groupField ?? '']);
   const mix = useMemo(() => {
@@ -98,10 +104,10 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
     const present = groups.index.map((_, g) => g).filter((g) => bands.some((_, b) => perGroup[g * bands.length + b] > 0));
     const counts = Float64Array.from({ length: bands.length * present.length }, (_, i) => perGroup[present[i % present.length] * bands.length + Math.floor(i / present.length)]);
     const color = new Map(key?.kind === 'categorical' ? key.items.map((i) => [i.label, i.color]) : []);
-    const median = groups.columns.median_distance as ArrayLike<number>;
+    const medians = groups.columns.median_distance as ArrayLike<number>;
     return {
       names: present.map((g) => groups.index[g]), colors: present.map((g) => color.get(groups.index[g]) ?? NO_COLOR), counts,
-      medians: present.map((g) => ({ label: groups.index[g], value: median[g], color: color.get(groups.index[g]) ?? NO_COLOR })).sort((a, b) => a.value - b.value),
+      medians: present.map((g) => ({ label: groups.index[g], value: medians[g], color: color.get(groups.index[g]) ?? NO_COLOR })).sort((a, b) => a.value - b.value),
     };
   }, [groups, bandColumns, bands, key]);
 
@@ -133,7 +139,6 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
   const values = usePickedGene(wb, picked);
 
   const units = `${unit}s`;
-  const median = edges[Math.ceil(edges.length / 2) - 1];
   const withUnit = (v: number) => `${round(v)}${measure ? ` ${measure}` : ''}`;
   const heatW = Math.min(width - 2, HEAT_LABELS_W + bands.length * HEAT_CELL + 10);
   const barsW = Math.min(width - 2, MAX_BARS_W);
@@ -145,8 +150,8 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
   return (
     <div className="report-body">
       <Stats stats={[
-        { label: 'Measured from', value: from, note: `${formatCount(fromSize)} ${units}` },
-        { label: 'Followed', value: followed, note: `${units}, of ${follow}` },
+        { label: 'Measured from', value: from, note: `${formatCount(fromSize)} ${units}${fromGroup.kind === 'category' ? `, in ${fromGroup.column}` : ''}` },
+        { label: 'Followed', value: followed, note: `${units}, of ${follow}${noDistance ? `; ${formatCount(noDistance)} more are in no sample with ${from}` : ''}` },
         { label: 'Half are within', value: withUnit(median), note: measure ? undefined : "in the dataset's own units" },
         ...(genes ? [
           { label: 'Genes that rise', value: rising.length, note: `correlation of ${RHO_NOTABLE} or more` },
@@ -156,14 +161,14 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
       ]} />
       {problem && <p className="notice notice-danger">{problem}</p>}
       <Section title={`How far each ${unit} is`} actions={(
-        <button type="button" className="button button-small" disabled={!distances} onClick={() => showOnTissue(wb.key, distanceField)}>Color the tissue by distance</button>
+        <button type="button" className="button button-small" disabled={!known} onClick={() => showOnTissue(wb.key, distanceField)}>Color the tissue by distance</button>
       )}
-        note={`The distance from each ${unit}'s center to the nearest of ${from}, kept as “${distanceColumn}”.${distances ? '' : ' That column is no longer in the data.'}`}>
+        note={`The distance from each ${unit}'s center to the nearest of ${from}, kept as “${distanceColumn}”.${distances === 'missing' ? ' That column is no longer in the data.' : noDistance ? ' Those with none are gray.' : ''}`}>
         {tissue && (
           <div className="report-row">
-            {distances && (
+            {known && (
               <figure className="group-card-thumb">
-                <TissueThumb tissue={tissue} paint={{ kind: 'values', values: distances }} width={THUMB_W} label={`Distance to ${from}`} />
+                <TissueThumb tissue={tissue} paint={{ kind: 'values', values: known }} width={THUMB_W} label={`Distance to ${from}`} />
                 <figcaption className="muted">Distance to {from}, near to far</figcaption>
               </figure>
             )}
@@ -178,7 +183,7 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
       </Section>
       {mix && groupColumn && (
         <Section title="Who is near and who is far"
-          note={`The ${units} followed, in ${bands.length} bands of distance that hold about as many ${units} each, nearest first; each bar is split by ${groupColumn}. Beneath, half of each group's ${units} are within the distance shown.`}>
+          note={`The ${units} followed, in ${bands.length} bands of distance, nearest first, that hold about as many ${units} each unless many are at the same distance; each bar is split by ${groupColumn}. Beneath, half of each group's ${units} are within the distance shown.`}>
           <div className="task-chart" style={{ maxWidth: MAX_BARS_W + 2 }}>
             <StackedBars rows={bands} segments={mix.names} colors={mix.colors} counts={mix.counts} overall="Overall" unit={unit} width={barsW} label={`${groupColumn} by distance from ${from}`} />
           </div>

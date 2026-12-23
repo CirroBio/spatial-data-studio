@@ -46,8 +46,8 @@ saved. One dataset can hold several items (several stores, runs or images), and 
 ## Expression matrix
 
 Each cell's count of each gene: the table's `X`. Coloring by a gene and the gene analyses
-read it. A store saved without it still offers labelling, neighborhoods, niches and
-figures.
+read it. A store saved without it still offers labelling, neighborhoods, niches,
+distance and figures.
 
 ## Figure
 

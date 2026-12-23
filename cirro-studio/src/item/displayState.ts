@@ -39,10 +39,24 @@ function shareColor(d: Displays, from: keyof Displays): Displays {
   return d.spatial && d.embedding ? { ...d, spatial: { ...d.spatial, encoding: { ...d.spatial.encoding, ...cellColor(d.embedding.encoding) } } } : d;
 }
 
+/** The cell map of the embedding `obsmKey`, as `current` shows one or else with the look
+ * the viewer gives a store that names none. */
+function embeddingDisplay(obsmKey: string, current: EmbeddingDisplaySpec | null): EmbeddingDisplaySpec {
+  return {
+    id: 'auto-embedding', type: 'embedding_canvas', ...current, viewport: null,
+    encoding: {
+      color_by: null, point_size: 4, opacity: 0.85, colormap: 'viridis', legend_visible: true, legend_title: '',
+      ...current?.encoding, obsm_key: obsmKey, x_component: 0, y_component: 1, z_component: 2, is_3d: false,
+    },
+  };
+}
+
 function fromHandle(handle: CheckpointHandle): Displays {
   const displays = (handle.appState.displays ?? []) as DisplaySpec[];
   const spatial = displays.find(isSpatialDisplay) ?? null;
-  const embedding = displays.find(isEmbeddingDisplay) ?? null;
+  // A UMAP added to a store saved without a cell map is one all the same.
+  const added = handle.fields.obsm.find((f) => f.name.startsWith('X_umap'));
+  const embedding = displays.find(isEmbeddingDisplay) ?? (added ? embeddingDisplay(added.name, null) : null);
   return shareColor({
     spatial: spatial && {
       ...spatial, viewport: null,
@@ -173,6 +187,31 @@ export function updateEncoding(key: string, slot: keyof Displays, patch: Record<
   if (!e || !current) return;
   e.displays = shareColor({ ...e.displays, [slot]: { ...current, encoding: { ...current.encoding, ...patch } } }, slot);
   e.listeners.forEach((l) => l());
+}
+
+/** Make the cell map show the embedding `obsmKey`, fit to it; a store without a cell map
+ * gains one. */
+export function showEmbedding(key: string, obsmKey: string) {
+  const e = entries.get(key);
+  if (!e) return;
+  e.displays = shareColor({ ...e.displays, embedding: embeddingDisplay(obsmKey, e.displays.embedding) }, 'spatial');
+  e.viewports.embedding = null;
+  e.fits.add('embedding');
+  e.listeners.forEach((l) => l());
+}
+
+/** Once a store has lost the embedding its cell map shows (a draft discarded), the map goes
+ * back to the one the store opens on, or away. */
+export function settleEmbedding(key: string, handle: CheckpointHandle) {
+  const e = entries.get(key);
+  const shown = e?.displays.embedding?.encoding.obsm_key;
+  if (!e || !shown || handle.fields.obsm.some((f) => f.name === shown)) return;
+  const own = fromHandle(handle).embedding?.encoding.obsm_key;
+  if (own && own !== shown) showEmbedding(key, own);
+  else {
+    e.displays = { ...e.displays, embedding: null };
+    e.listeners.forEach((l) => l());
+  }
 }
 
 /** Show a display exactly as given, camera included: a figure as saved, or the display

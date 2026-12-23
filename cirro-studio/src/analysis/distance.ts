@@ -69,7 +69,9 @@ export function distanceToNearest(xy: Float32Array, target: Uint8Array, samples:
   const targets = new Map<number, number[]>();
   for (let i = 0; i < n; i++) {
     const sample = samples ? samples[i] : 0;
-    if (!target[i] || sample < 0) continue;
+    if (sample < 0) continue;
+    if (!Number.isFinite(xy[2 * i]) || !Number.isFinite(xy[2 * i + 1])) throw new RangeError(`cell ${i} has no finite position`);
+    if (!target[i]) continue;
     const own = targets.get(sample);
     if (own) own.push(i);
     else targets.set(sample, [i]);

@@ -9,7 +9,7 @@ import { LENS_PARAM, navigate } from '../app/route';
 import { formatCount, formatDate, plural, RemoveButton } from '../app/ui';
 import { TissueThumb, tissueOf, type Paint, type Tissue } from '../charts/TissueThumb';
 import { describeError } from '../cirro/session';
-import { updateEncoding } from '../item/displayState';
+import { showEmbedding, updateEncoding } from '../item/displayState';
 import { freeName, readCoords, readGenes, readMatrix, type SamplesSummary } from '../tasks/data';
 import { JobStatus, writeObsColumn, type Column } from '../tasks/parts';
 import { useJob } from '../tasks/useJob';
@@ -188,6 +188,13 @@ export function ReportLinks({ title, reports }: { title: string; reports: KeptRe
       ))}
     </>
   );
+}
+
+/** Color the cell map of an embedding by a field and show it. */
+export function showOnCellMap(wbKey: string, obsmKey: string, colorBy: string) {
+  updateEncoding(wbKey, 'spatial', { color_by: colorBy });
+  showEmbedding(wbKey, obsmKey);
+  navigate({ [LENS_PARAM]: 'cells' }, { replace: true });
 }
 
 /** Color the tissue by a field and show it. */

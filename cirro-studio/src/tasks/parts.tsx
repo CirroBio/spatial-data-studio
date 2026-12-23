@@ -55,6 +55,15 @@ export function ColumnSelect({ handle, wbKey, value, onChange, label }: {
 const MIN_NEIGHBORS = 3;
 const MAX_NEIGHBORS = 50;
 
+export function ResolutionField({ value, onChange, finds }: { value: number; onChange: (v: number) => void; finds: string }) {
+  return (
+    <label className="field">
+      <span>Resolution: {value.toFixed(1)} <span className="muted">(higher gives more, smaller {finds})</span></span>
+      <input type="range" min={0.1} max={3} step={0.1} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+    </label>
+  );
+}
+
 /** How many neighbors of each cell the analyses of them look at. */
 export function NeighborCount({ neighbors, unit }: { neighbors: NeighborChoice; unit: string }) {
   const { count, chosen, choose } = neighbors;
@@ -66,7 +75,7 @@ export function NeighborCount({ neighbors, unit }: { neighbors: NeighborChoice; 
       </label>
       {chosen && (
         <p className="muted">
-          Every analysis of neighbors uses this number.{' '}
+          Every analysis that shares this setting uses this number.{' '}
           <button type="button" className="link-button" onClick={() => choose(null)}>Back to each one's own</button>
         </p>
       )}

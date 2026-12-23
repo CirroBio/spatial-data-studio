@@ -105,6 +105,7 @@ export default function QualityReport({ result, table, wb, handle, unit, width }
   const { column, categories, sizes, measures, neighbors, cutoff, coords, samples } = result.meta.summary as QualitySummary;
   const tissue = useTissue(wb, coords);
   const total = sizes.reduce((a, b) => a + b, 0);
+  const hasColumn = handle.fields.obs.some((f) => f.name === column);
   const flagged = total - sizes[0];
   const share = (count: number) => percent(count / Math.max(total, 1));
 
@@ -157,8 +158,8 @@ export default function QualityReport({ result, table, wb, handle, unit, width }
         <p className="notice notice-info">No mitochondrial genes (named MT-…) are in this dataset, so their share isn't checked.</p>
       )}
       <Section title={`What the ${unit}s were flagged for`}
-        note={`A ${unit} is flagged for counts or genes far below its neighbors' median, or a mitochondrial share far above it. The rest pass. The flags are in “${column}”; no ${unit}s were removed.`}
-        actions={<button type="button" className="button button-small" onClick={() => showOnTissue(wb.key, `obs:${column}`)}>Color the tissue by {column}</button>}>
+        note={`A ${unit} is flagged for counts or genes far below its neighbors' median, or a mitochondrial share far above it. The rest pass. ${hasColumn ? `The flags are in “${column}”; no` : `The column “${column}”, which held the flags, is no longer in the data. No`} ${unit}s were removed.`}
+        actions={<button type="button" className="button button-small" disabled={!hasColumn} onClick={() => showOnTissue(wb.key, `obs:${column}`)}>Color the tissue by {column}</button>}>
         <BarList width={Math.min(560, width - 2)} label={`${unit}s flagged, by reason`}
           bars={categories.map((c, i) => ({ label: c, value: sizes[i], note: `${formatCount(sizes[i])} · ${share(sizes[i])}` })).slice(1)} />
       </Section>

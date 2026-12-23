@@ -7,6 +7,10 @@ const random = mulberry32(7);
 const scatter = (n: number) => Float32Array.from({ length: 2 * n }, () => random() * 100);
 
 describe('distanceToNearest', () => {
+  it('refuses a cell with no position, rather than lose the ones near it', () => {
+    expect(() => distanceToNearest(Float32Array.from([0, 0, NaN, 1, 2, 2]), Uint8Array.from([1, 1, 0]), undefined)).toThrow('cell 1 has no finite position');
+  });
+
   it('matches a search of every pair, for scattered and gathered targets', () => {
     const n = 600;
     const xy = scatter(n);

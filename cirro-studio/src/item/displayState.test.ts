@@ -2,14 +2,14 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import type { CheckpointHandle, SpatialDisplaySpec } from '@cirrobio/spatial-viewer';
-import { currentDisplay, setDisplay, showDisplay, takeFit, useDisplays, type Displays } from './displayState';
+import { currentDisplay, setDisplay, settleEmbedding, showDisplay, showEmbedding, takeFit, useDisplays, type Displays } from './displayState';
 
 const TISSUE = {
   type: 'spatial_canvas', title: 'Tissue', viewport: null, encoding: { color_by: null },
 } as unknown as SpatialDisplaySpec;
 
 // All that opening a store reads of it here: its display, and no groupings to color by.
-const HANDLE = { appState: { displays: [TISSUE] }, fields: { obs: [] }, source: {} } as unknown as CheckpointHandle;
+const HANDLE = { appState: { displays: [TISSUE] }, fields: { obs: [], obsm: [] }, source: {} } as unknown as CheckpointHandle;
 
 // Opened through its hook, as the page opens it.
 async function open(key: string): Promise<SpatialDisplaySpec> {
@@ -56,5 +56,41 @@ describe('showing a figure on the canvas', () => {
     showDisplay(key, { ...tissue, viewport });
     expect(currentDisplay(key, tissue).viewport).toEqual(viewport);
     expect(takeFit(key, 'spatial')).toBe(false);
+  });
+});
+
+describe('the cell map', () => {
+  const withMaps = (...names: string[]) => ({ ...HANDLE, fields: { obs: [], obsm: names.map((name) => ({ name })) } }) as unknown as CheckpointHandle;
+  const shown = (key: string) => {
+    const seen: Displays[] = [];
+    const root = createRoot(document.createElement('div'));
+    root.render(createElement(() => {
+      seen.push(useDisplays(key, HANDLE));
+      return null;
+    }));
+    return seen;
+  };
+
+  it('appears with an embedding made here, and goes with it', async () => {
+    const key = 'gains-a-map';
+    await open(key);
+    const seen = shown(key);
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding).toBeNull());
+    showEmbedding(key, 'X_umap_leiden');
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding?.encoding.obsm_key).toBe('X_umap_leiden'));
+    expect(takeFit(key, 'embedding')).toBe(true);
+    settleEmbedding(key, withMaps('spatial', 'X_umap_leiden'));
+    expect(currentDisplay(key, seen.at(-1)!.embedding!).encoding.obsm_key).toBe('X_umap_leiden');
+    settleEmbedding(key, withMaps('spatial'));
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding).toBeNull());
+  });
+
+  it('goes back to the embedding the store opens on when another is discarded', async () => {
+    const key = 'returns-to-its-map';
+    await open(key);
+    const seen = shown(key);
+    showEmbedding(key, 'X_umap_leiden');
+    settleEmbedding(key, withMaps('spatial', 'X_umap'));
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding?.encoding.obsm_key).toBe('X_umap'));
   });
 });

@@ -34,6 +34,10 @@ export function nextSteps({ kind, summary, parameters }: Pick<ResultMeta, 'kind'
       if (clusters.length < 2) return [];
       return [markers(column), enrichment(column), niches(column)];
     }
+    case 'domains': {
+      const { column, clusters } = summary as ClustersSummary;
+      return clusters.length < 2 ? [] : [markers(column)];
+    }
     case 'markers': {
       const column = String(parameters.groupby);
       return [enrichment(column), niches(column)];

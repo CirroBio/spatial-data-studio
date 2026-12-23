@@ -35,6 +35,7 @@ describe.skipIf(!process.env.ANALYSIS_PERF)('performance', () => {
   it('cluster: 50k cells × 400 genes, 10 cell types', () => {
     const { matrix, types } = simulatedTypes(10, 50_000, 400, 20, 3);
     const result = timed('cluster 50k × 400', () => ops.cluster({ matrix }, silent));
+    timed('cluster 50k × 400, with a UMAP', () => ops.cluster({ matrix, umap: true }, silent));
     console.log(`  ${result.nClusters} clusters, ARI vs simulated types ${adjustedRandIndex(result.labels, types).toFixed(3)}`);
   }, LONG);
 

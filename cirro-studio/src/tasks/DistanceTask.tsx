@@ -18,6 +18,16 @@ import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
 import { useSamples, useSpatialTask } from './useSpatialTask';
 
+// Groups counted by distance get a color and a bar each.
+const MAX_GROUPS = 100;
+
+/** A group by its column as well, since a cluster's own name is often only a number. */
+const named = (g: GroupSpec) => (g.kind === 'category' ? `${g.category} (${g.column})` : groupLabel(g));
+
+function median(values: number[]): number {
+  return values.length ? values.sort((a, b) => a - b)[(values.length - 1) >> 1] : NaN;
+}
+
 export default function DistanceTask({ wb, unit }: TaskProps) {
   const { handle, session, coords } = useSpatialTask(wb);
   const selection = useSelection(wb.key);
@@ -40,6 +50,9 @@ export default function DistanceTask({ wb, unit }: TaskProps) {
         column ? readGroups(handle, column) : undefined,
         storeReader(storeOf(wb.key)),
       ]));
+      if (groups && groups.categories.length > MAX_GROUPS) {
+        throw new Error(`“${column}” has ${groups.categories.length} groups; this counts at most ${MAX_GROUPS}.`);
+      }
       const target = members.map((m) => Number(m === 1));
       const followed = members.map((m) => Number(m === 2));
       const nTarget = target.reduce((sum, v) => sum + v, 0);
@@ -48,18 +61,20 @@ export default function DistanceTask({ wb, unit }: TaskProps) {
       if (!distance) return;
       const { edges, band, sizes } = distanceBands(distance, followed, DISTANCE_BANDS);
       const name = freeName(`distance_to_${groupLabel(from)}`, handle.fields.obs.map((f) => f.name));
-      await writeObsColumn(wb.key, handle, name, { kind: 'numeric', values: distance }, `distance to the nearest of ${groupLabel(from)}`);
 
       const distanceUnit = coordinateUnit(reader);
       const bands = bandNames(edges, distanceUnit);
       const tables: Record<string, KeptTable> = {};
       if (groups) {
         const counts = bands.map(() => new Float64Array(groups.categories.length));
-        band.forEach((b, i) => { if (b >= 0 && groups.codes[i] >= 0) counts[b][groups.codes[i]]++; });
-        const medians = groups.categories.map((_, g) => {
-          const own = distance.filter((_, i) => band[i] >= 0 && groups.codes[i] === g).sort();
-          return own.length ? own[own.length >> 1] : NaN;
+        const own = groups.categories.map((): number[] => []);
+        band.forEach((b, i) => {
+          const g = groups.codes[i];
+          if (b < 0 || g < 0) return;
+          counts[b][g]++;
+          own[g].push(distance[i]);
         });
+        const medians = own.map(median);
         tables.groups = {
           index: groups.categories,
           columns: { median_distance: Float64Array.from(medians), ...Object.fromEntries(counts.map((c, b) => [`band_${b + 1}`, c])) },
@@ -78,18 +93,21 @@ export default function DistanceTask({ wb, unit }: TaskProps) {
           },
         };
       }
+      const nFollowed = sizes.reduce((sum, v) => sum + v, 0);
       const summary: DistanceSummary = {
-        from: groupLabel(from), from_size: nTarget, follow: groupLabel(follow), followed: sizes.reduce((sum, v) => sum + v, 0),
+        from: groupLabel(from), from_group: from, from_size: nTarget, follow: groupLabel(follow), follow_group: follow, followed: nFollowed,
+        no_distance: followed.reduce((sum, v) => sum + v, 0) - nFollowed, median: median(Array.from(distance).filter((_, i) => band[i] >= 0)),
         distance_column: name, unit: distanceUnit, group_column: groups ? column : null, coords, samples: within?.summary,
       };
+      await writeObsColumn(wb.key, handle, name, { kind: 'numeric', values: distance }, `distance to the nearest of ${summary.from}`);
       const kept = await keepResult(wb.key, handle.tableKey, {
         table: { index: bands, columns: { upper: Float64Array.from(edges), size: sizes } }, ...tables,
       }, {
         kind: 'distance',
         title: `Distance to ${summary.from}`,
         method: `Distance to the nearest ${unit}${within ? ` within each ${within.summary.column}` : ''}; Spearman's correlation of each gene with it`,
-        about: `How far each ${unit} is from the nearest of ${summary.from}, and how ${summary.follow} change going away from it.`,
-        parameters: { from: summary.from, follow: summary.follow, bands: bands.length, key_added: name, ...(within && { library_key: within.summary.column }) },
+        about: `How far each ${unit} is from the nearest of ${named(from)}, and how ${named(follow)} change going away from it.`,
+        parameters: { from: named(from), follow: named(follow), bands: bands.length, key_added: name, ...(within && { library_key: within.summary.column }) },
         summary,
       }, session?.displayName ?? '');
       openReport(kept.id);
