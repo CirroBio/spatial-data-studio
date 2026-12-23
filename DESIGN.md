@@ -2682,7 +2682,14 @@ per-format branch; adding a format is an edit to the catalog.
 - **Failure is per dataset.** Reading and analysing runs with the shell's error exit
   disarmed: a folder that looks like a type but is truncated or mis-exported publishes
   its log, is listed as `failed` in the report, and the sweep continues. The dependency
-  install is *not* caught — a broken environment is not a data problem.
+  install is *not* caught, since a broken environment is not a data problem: each network
+  step is tried again for about three and a half minutes, then the run stops once the
+  datasets already being analysed have finished. A task that was killed rather than failed
+  (any exit status above 128: the OOM killer, a reclaimed machine) is retried with more
+  memory.
+- **Threads follow the task's `cpus`.** Docker and AWS Batch pass that number as a
+  scheduling weight, not a limit, so the task exports it to the app and to OpenMP, numba
+  and dask, which would otherwise start a thread per host core.
 - **Every checkpoint gets a low-res copy** whose image pyramid is capped at
   `--lowres_max_image_mb` (§28.1's `cap_image_levels`), listed in `index.json` as its own
   entry beside the full one.

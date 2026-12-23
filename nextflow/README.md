@@ -205,11 +205,29 @@ full app (New Session → Load) when you need to compute on them.
 gone, it appears in the report's Datasets table as `failed`, and the other datasets carry
 on; the run's console warns with the path of each failed dataset's log. When no dataset
 produced a checkpoint, or any failed under `--fail_on_dataset_error`, the run fails with
-that list instead, and publishes no viewer. A broken environment (the dependency install) still stops
-the task — that is not the data's fault — and so does running out of memory, whether the
-OOM killer takes the whole task or only the analysis's worker process. That task exits
-137 and is retried with more memory (32 GB, then 64, then 96); if the last attempt runs
-out too, the run fails rather than publishing the dataset as `failed`.
+that list instead, and publishes no viewer.
+
+**A broken environment stops the run**, since that is not the data's fault. A package
+download that fails is tried again for about three and a half minutes first. The datasets
+already being analysed then finish and publish, no new ones start, and `-resume` picks up
+from there.
+
+**A task that is killed is retried**, twice, with more memory each time (32 GB, then 64,
+then 96). Usually that is the OOM killer, which may take the whole task or only the
+analysis's worker process (exit 137 either way); it is also a machine reclaimed from under
+the task. If the last attempt is killed too, the run fails rather than publishing the
+dataset as `failed`. A task over a time limit you set (`process.time`) counts as killed.
+
+On a machine with less memory than a retry asks for, Nextflow stops the whole run, and the
+datasets still running with it. Cap the request in a config file passed with `-c`:
+
+```groovy
+process.resourceLimits = [memory: 48.GB]
+```
+
+**An analysis uses the CPUs its task asks for** (`cpus`, 4 by default), however many the
+machine has: Docker and AWS Batch only weight a task by that number and would let it start
+a thread for every core. Raise `cpus` for `ANALYSE` in a config file to give one more.
 
 **A recipe step that fails does not stop the analysis either.** The step is kept in the
 checkpoint's history as `failed` with its log and the following steps still run, so the

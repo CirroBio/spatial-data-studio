@@ -18,6 +18,10 @@ with [uv](https://docs.astral.sh/uv/) (pinned in the Dockerfile) — much faster
 than pip, but still a few minutes on the first build; subsequent builds are
 cached unless `requirements.txt` changes.
 
+The Python packages and the backend are compiled to bytecode in the image, which adds
+about 0.3 GB to it. A container starts from the image each time, so without that every
+start would compile whatever it imports, roughly doubling the time until the app is ready.
+
 ## The published image
 
 Releases are pushed to Cirro's public ECR by `publish-image.sh` at the repo root
@@ -175,6 +179,13 @@ PID 1: tini
 nginx stays up while uvicorn restarts, so the SPA shell stays reachable during
 a backend crash/restart cycle. supervisord applies exponential back-off before
 each uvicorn restart attempt.
+
+## Browser caching
+
+Files under `/assets/` are named by a hash of their content, so nginx tells browsers to
+keep them for a year without asking again. A name that is not in the current build is a
+404 there, not the app's page as it is elsewhere. The page itself is checked for a newer
+one on every visit, so an upgrade shows on the next load.
 
 ## SSE
 
