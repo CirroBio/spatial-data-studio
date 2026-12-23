@@ -323,7 +323,6 @@ export async function deriveSidecar(
   }
   const tableKey = table ?? '';
   const worldKey = 'spatial';
-  const spotBox = table ? await spotBoxOf(root, table, worldKey) : null;
 
   const candidates = new Map<string, Map<string, Affine3>>();
   for (const group of ['shapes', 'labels', 'points']) {
@@ -332,16 +331,22 @@ export async function deriveSidecar(
     }
   }
 
-  const images: DerivedSidecar['images'] = {};
-  for (const element of childrenOf(contents, 'images')) {
-    let layout: ImageLayout;
-    try {
-      layout = await readImageLayout(root, element);
-    } catch (err) {
+  const elements = childrenOf(contents, 'images');
+  const spots = table ? spotBoxOf(root, table, worldKey) : Promise.resolve(null);
+  const [spotBox, layouts, shapes] = await Promise.all([
+    spots,
+    Promise.all(elements.map((element) => readImageLayout(root, element).catch((err: unknown) => {
       // One unreadable image should not hide the cells; the rest of the store still opens.
       console.warn('[plain store] skipping image "%s": %s', element, err instanceof Error ? err.message : err);
-      continue;
-    }
+      return null;
+    }))),
+    table ? deriveShapeIndex(root, rawStore, contents, table, candidates, spots) : null,
+  ]);
+
+  const images: DerivedSidecar['images'] = {};
+  for (const [i, element] of elements.entries()) {
+    const layout = layouts[i];
+    if (!layout) continue;
     const pixelToWorld = reconcileImage(layout.transforms, candidates, spotBox, layout.info.width, layout.info.height);
     images[element] = {
       [tableKey]: {
@@ -351,7 +356,7 @@ export async function deriveSidecar(
       },
     };
   }
-  if (!table) {
+  if (!table || !shapes) {
     if (Object.keys(images).length === 0) {
       throw new UnrenderableStoreError(`${what} has no table, and none of its images could be read.`);
     }
@@ -367,7 +372,7 @@ export async function deriveSidecar(
     images,
     coords_transform: { [table]: toAffine6(IDENTITY) },
     world_key: { [table]: worldKey },
-    ...await deriveShapeIndex(root, rawStore, contents, table, candidates, spotBox),
+    ...shapes,
   };
 }
 
@@ -388,7 +393,7 @@ const POLYGONAL = new Set(['Polygon', 'MultiPolygon']);
  */
 async function deriveShapeIndex(
   root: Root, rawStore: Required<AsyncReadable>, contents: Contents, table: string,
-  candidates: Map<string, Map<string, Affine3>>, spotBox: Box | null,
+  candidates: Map<string, Map<string, Affine3>>, spots: Promise<Box | null>,
 ): Promise<Pick<DerivedSidecar, 'shapes' | 'shapes_transform' | 'shape_footers'>> {
   const out: Pick<DerivedSidecar, 'shapes' | 'shapes_transform' | 'shape_footers'> = {
     shapes: {}, shapes_transform: {}, shape_footers: {},
@@ -406,6 +411,7 @@ async function deriveShapeIndex(
       console.warn('[plain store] skipping shapes "%s": %s', element, err instanceof Error ? err.message : err);
       return null;
     }))));
+  const spotBox = await spots;
   for (const [i, element] of elements.entries()) {
     const footer = footers[i];
     if (!footer) continue;

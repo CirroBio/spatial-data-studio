@@ -41,13 +41,15 @@ export class DatasetReader {
 
   constructor(private readonly source: DataSource) {}
 
-  /** Every dataset in a project, paged through its listing. */
-  async list(projectId: string, processes: Map<string, Process>): Promise<DatasetRecord[]> {
+  /** Every dataset in a project, paged through its listing, named by `processes`. */
+  async list(projectId: string, processes: Promise<Map<string, Process>>): Promise<DatasetRecord[]> {
     const all: DatasetRecord[] = [];
     let nextToken: string | undefined;
     do {
-      const page = await this.source.dataService.datasets.getDatasets({ projectId, limit: 1000, nextToken });
-      all.push(...page.data.map((d) => datasetRecord(d, processes)));
+      const [page, named] = await Promise.all([
+        this.source.dataService.datasets.getDatasets({ projectId, limit: 1000, nextToken }), processes,
+      ]);
+      all.push(...page.data.map((d) => datasetRecord(d, named)));
       nextToken = page.nextToken || undefined;
     } while (nextToken);
     return all;

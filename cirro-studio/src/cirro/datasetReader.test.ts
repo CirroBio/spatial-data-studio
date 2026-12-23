@@ -1,4 +1,4 @@
-import { FetchError } from '@cirrobio/api-client';
+import { FetchError, type Process } from '@cirrobio/api-client';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { DataSource } from './cirro-publication';
 import { DatasetReader } from './datasetReader';
@@ -39,4 +39,16 @@ it('reads a file whose signing was what the network dropped', async () => {
   const read = new DatasetReader({} as DataSource).readFile('p', 'd', 'table.csv');
   await vi.advanceTimersByTimeAsync(500);
   expect(await read).toEqual(Uint8Array.of(1));
+});
+
+it('lists datasets while the processes that name them are read', async () => {
+  const getDatasets = vi.fn(async () => ({
+    data: [{ id: 'd1', name: 'Lung', processId: 'xenium', createdAt: '2026-01-01', tags: [], sourceDatasetIds: [] }], nextToken: '',
+  }));
+  const reader = new DatasetReader({ dataService: { datasets: { getDatasets } } } as unknown as DataSource);
+  let name!: (processes: Map<string, Process>) => void;
+  const listed = reader.list('p', new Promise((resolve) => { name = resolve; }));
+  expect(getDatasets).toHaveBeenCalledTimes(1);
+  name(new Map([['xenium', { name: 'Xenium' } as Process]]));
+  expect((await listed).map((d) => d.processName)).toEqual(['Xenium']);
 });

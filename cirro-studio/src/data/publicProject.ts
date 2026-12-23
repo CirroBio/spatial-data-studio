@@ -33,9 +33,10 @@ async function openSource(info: PublicProjectInfo): Promise<PublicSource> {
   ]);
   const data = createPublicationDataSource({ baseUrl: info.url });
   const reader = new DatasetReader(data);
-  const processes = new Map((await data.dataService.processes.getProcesses({})).map((p) => [p.id, p]));
   return {
-    datasets: () => reader.list(info.id, processes),
+    datasets: () => reader.list(
+      info.id, data.dataService.processes.getProcesses({}).then((processes) => new Map(processes.map((p) => [p.id, p]))),
+    ),
     listing: async (datasetId) => (await reader.listing(info.id, datasetId)).files,
     openStore: (datasetId, path, isFolder) => reader.openStore(info.id, datasetId, path, isFolder),
     readFile: (datasetId, path) => reader.readFile(info.id, datasetId, path),

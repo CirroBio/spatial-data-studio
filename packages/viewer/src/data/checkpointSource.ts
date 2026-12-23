@@ -33,7 +33,7 @@ import type { DataSource, ElementInventory, ImageLoader, LocalCategorical } from
 import { estimateNonzerosThrough, readDenseMatrixLayout, readMatrixThrough, type Port } from './expressionMatrix';
 import { type FolderAccess, HostSignedFolderStore } from './folderStore';
 import { readGroupAttrs, readTyped, readValues, type Root } from './zarrRead';
-import { ZipRangeStore, type RangeReadOptions } from './zipStore';
+import { TailReader, ZipRangeStore, type RangeReadOptions } from './zipStore';
 import {
   autoDisplays, cellIndexOf, childrenOf, type Contents, deriveSidecar, UnrenderableStoreError,
 } from './plainSpatialData';
@@ -331,6 +331,9 @@ export interface CheckpointHandle {
   // Each cell's name (the obs index), or with `column`, that obs column's values as text:
   // what a table of cells from elsewhere is matched against.
   readCellLabels(column?: string): Promise<string[]>;
+  // How many groups a categorical obs column sorts the cells into, from metadata alone;
+  // null for any other column, plain text among them, whose groups only its values tell.
+  countGroups(column: string): Promise<number | null>;
   // The `tables/<key>` the source reads, so a host can point another AnnData reader
   // at the same table.
   tableKey: string;
@@ -347,7 +350,7 @@ export async function openZarrStore(
   target: string | File, refreshUrl?: CheckpointUrlRefresher, folder?: FolderAccess,
 ): Promise<Required<AsyncReadable>> {
   if (typeof target !== 'string') return new ZipRangeStore(new BlobReader(target));
-  if (!isFolderUrl(target)) return new ZipRangeStore(new RangeGetReader(target, refreshUrl));
+  if (!isFolderUrl(target)) return new ZipRangeStore(new TailReader(new RangeGetReader(target, refreshUrl)));
   return limitRequests(retryReads(folder ? await HostSignedFolderStore.open(folder) : new FetchStore(target)));
 }
 
@@ -460,9 +463,12 @@ export async function openCheckpointStore(
 
   // var_names back a gene's column index and the gene picker; a few thousand short
   // strings, read once.
-  let varNames: string[] | null = null;
-  const varNamesOnce = async (): Promise<string[]> => {
-    if (varNames === null) varNames = await readStringColumn(root, `tables/${table}/var/_index`);
+  let varNames: Promise<string[]> | null = null;
+  const varNamesOnce = (): Promise<string[]> => {
+    if (!varNames) {
+      varNames = readStringColumn(root, `tables/${table}/var/_index`);
+      varNames.catch(() => { varNames = null; });
+    }
     return varNames;
   };
 
@@ -567,7 +573,11 @@ export async function openCheckpointStore(
       const key = fieldPath.slice(separator + 1);
 
       if (element === 'obsm') {
-        return readObsm(root, table, key, worldKey, sidecar.coords_transform[table]);
+        const coords = await readObsm(root, table, key, worldKey, sidecar.coords_transform[table]);
+        // Once the cells can be drawn: picking a gene then waits for its values alone. A
+        // failure is met again, and reported, by the pick.
+        varNamesOnce().catch(() => undefined);
+        return coords;
       }
       if (element === 'obs') return readObs(root, table, key);
       if (element === 'X') {
@@ -705,7 +715,12 @@ export async function openCheckpointStore(
     return (await readObsValues(root, table, column)).map(String);
   }
 
-  return { source, appState, figures: sidecar.figures ?? {}, fields, readShapeAnnotations, readCellLabels, tableKey: table };
+  async function countGroups(column: string): Promise<number | null> {
+    const path = `tables/${table}/obs/${column}`;
+    return childrenOf(contents, path).includes('categories') ? arrayLength(root, `${path}/categories`) : null;
+  }
+
+  return { source, appState, figures: sidecar.figures ?? {}, fields, readShapeAnnotations, readCellLabels, countGroups, tableKey: table };
 }
 
 // The inventory the Color By / obsm pickers read, in the shape `GET /api/sessions/{id}`
@@ -835,8 +850,9 @@ async function readObs(root: Root, table: string, key: string): Promise<Table> {
     return withMetadata(makeTable({ value: numbers }), new Map([['kind', 'numeric']]));
   }
   if (node.kind === 'group') {
-    const categories = await readStrings(root, `${path}/categories`);
-    const codes = await readTyped(root, `${path}/codes`, Int32Array);
+    const [categories, codes] = await Promise.all([
+      readStrings(root, `${path}/categories`), readTyped(root, `${path}/codes`, Int32Array),
+    ]);
     return withMetadata(makeTable({ code: codes }), new Map([
       ['kind', 'categorical'],
       ['categories', JSON.stringify(categories)],

@@ -32,6 +32,10 @@ function thirdPartyLicenses(): Plugin {
   };
 }
 
+// This package doesn't say that its modules only define layers, so a build would keep every
+// layer for the one the canvases draw, and with them h3-js.
+const UNMARKED_LAYERS = '/node_modules/@geoarrow/deck.gl-layers/';
+
 // The <cirro-spatial-viewer> script: unlike the library (vite.config.ts), it carries React,
 // deck.gl and the rest inside, because the page that loads it has nothing to supply them.
 export default defineConfig({
@@ -54,7 +58,10 @@ export default defineConfig({
       fileName: () => 'cirro-spatial-viewer.js',
     },
     // Named .js, which every static server sends as JavaScript; not all do for .mjs.
-    rollupOptions: { output: { chunkFileNames: '[name]-[hash].js' } },
+    rollupOptions: {
+      output: { chunkFileNames: '[name]-[hash].js' },
+      treeshake: { moduleSideEffects: (id) => !id.includes(UNMARKED_LAYERS) },
+    },
   },
   base: './',
   worker: { format: 'es' },

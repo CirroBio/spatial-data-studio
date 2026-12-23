@@ -113,11 +113,15 @@ export class CirroCollection implements Collection {
         return new Map<string, Process>();
       },
     );
+    this.processes.catch(() => (this.processes = null));
     return this.processes;
   }
 
   datasets(): Promise<DatasetRecord[]> {
-    this.listed ??= Promise.all([this.processMap().then((processes) => this.reader.list(this.id, processes)), this.savedInBrowser()])
+    // The scans that follow need the catalog, so it is read alongside. Failing here, it
+    // fails them too, and they say so.
+    this.cachedScans().catch(() => undefined);
+    this.listed ??= Promise.all([this.reader.list(this.id, this.processMap()), this.savedInBrowser()])
       .then(([listed, saved]) => [...listed, ...saved]);
     this.listed.catch(() => (this.listed = null));
     return this.listed;

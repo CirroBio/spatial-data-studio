@@ -7,7 +7,9 @@ import type { Collection } from '../data/collection';
 import { itemsOf, type CatalogItem, type DatasetRecord } from '../data/model';
 import { mapLimit } from '../lib/async';
 
-const SCAN_CONCURRENCY = 4;
+// Datasets listed at a time: a public project's listings are static files, a Cirro
+// project's are calls to its API.
+const SCAN_CONCURRENCY = { public: 12, cirro: 4 };
 
 export interface CatalogState {
   status: 'loading' | 'scanning' | 'ready' | 'error';
@@ -63,7 +65,7 @@ function load(entry: Entry, reload = false) {
       // Newest first: what someone just made is what they came to see.
       const candidates = datasets.filter((d) => collection.worthScanning(d)).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
       update({ status: 'scanning', datasets, byId: new Map(datasets.map((d) => [d.id, d])), toScan: candidates.length });
-      await mapLimit(candidates, SCAN_CONCURRENCY, async (d) => {
+      await mapLimit(candidates, SCAN_CONCURRENCY[collection.kind], async (d) => {
         try {
           const found = itemsOf(d, await collection.scan(d, signal));
           update({ items: found.length ? [...next.items, ...found] : next.items, scanned: next.scanned + 1 });

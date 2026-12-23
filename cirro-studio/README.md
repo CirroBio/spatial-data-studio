@@ -100,7 +100,10 @@ src/auth.ts         oidc-client-ts against the tenant's authorize page (openid s
                     signInState.ts is what needs no library
 src/tenants.ts      the tenants the log-in box suggests (tenants.json), a typed Cirro
                     address, and where a page load starts
-src/app/            shell, URL routing (route.ts), the catalog store (catalog.ts), the
+src/app/            shell, which starts the zstd decoder's download with the item page's
+                    code (App.tsx), URL routing (route.ts), the catalog store (catalog.ts:
+                    a public project's datasets listed 12 at a time, being static files, and
+                    a Cirro project's 4, being API calls), the
                     project model (library.ts: stages, stores with their versions, figures,
                     lineage links), the studio context (studio.tsx)
 src/cirro/          everything that talks to Cirro: the project as a Collection

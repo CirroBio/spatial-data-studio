@@ -32,6 +32,14 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it('opens a zip with its length and one read of its end', async () => {
+  const ranges = mockFetch();
+  const store = await openZarrStore('https://bucket.example/store.zarr.zip');
+  await expect(store.get('/zarr.json')).rejects.toThrow();
+  const { length } = BYTES;
+  expect(ranges).toEqual(['bytes=0-0', `bytes=${length - 256 * 1024}-${length - 1}`]);
+});
+
 describe('RangeGetReader', () => {
   it('joins nearby reads made in the same tick into one GET and slices them back', async () => {
     const ranges = mockFetch();

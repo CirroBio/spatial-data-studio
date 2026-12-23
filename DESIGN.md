@@ -1516,8 +1516,9 @@ reconciles them. A store with images and no tables at all derives an image-only 
 (`table_keys: []`, each image under the `""` key in its own coordinate system); one whose
 tables lack `obsm/spatial` is still refused, since an image-only view would drop its cells.
 The spatial canvas frames an image display from the image's extent alone
-(`useCanvasViewState`), so a display with no cells to wait for still gets a camera. Contrast defaults come from the coarsest level, as `channel_norm` computes
-them. Its default displays follow `manager.auto_displays`. What the backend bakes and
+(`useCanvasViewState`), so a display with no cells to wait for still gets a camera. The spots,
+image layouts and shape footers are read together. Contrast defaults come from the coarsest
+level, as `channel_norm` computes them. Its default displays follow `manager.auto_displays`. What the backend bakes and
 the browser cannot cheaply derive stays missing: the shapes spatial index (so no boundaries)
 and the CSC gene mirror (so a gene reads the whole CSR matrix).
 
@@ -1530,10 +1531,20 @@ Details that make it work:
   presigned S3 GET URLs which reject HEAD with 403, so zarrita's built-in
   `HTTPRangeReader` would abort the open before reading a chunk; the total length
   comes from the `Content-Range` of a one-byte GET.
+- **Opening a zip is two requests.** `TailReader` (`zipStore.ts`) follows the length probe
+  with one read of the last 256 KB, which in most checkpoints holds the central directory
+  and often the root `zarr.json` the writer puts just before it. A directory or root that starts
+  earlier costs one more read. A longer tail costs a slow connection more than the round
+  trip it saves.
+- **Gene names are read once the coordinates have landed**, so picking a gene waits for its
+  values alone.
 - **A whole array is a few large GETs.** `ZipRangeStore` (`zipStore.ts`) reads a zip
   entry's local header and bytes in one range, where zarrita's `ZipFileStore` reads the
   30-byte header first and the bytes second: two dependent requests per chunk, and a
-  second download of everything between a whole array's headers. Reads asked for in the
+  second download of everything between a whole array's headers. A ranged read (a shard's
+  index or one of its chunks) asks for both together, placing the bytes from the central
+  directory's extra fields; if the local header disagrees, they are read again from where it
+  says. Reads asked for in the
   same task are coalesced by `RangeGetReader` (ranges at most 64 KiB apart join one GET
   of at most 16 MiB), and each span is streamed, so a read is handed its bytes as soon as
   they arrive rather than when the whole span has. The batch closes on a `MessageChannel`

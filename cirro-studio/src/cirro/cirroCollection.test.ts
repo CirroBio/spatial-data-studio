@@ -98,6 +98,13 @@ describe('CirroCollection, adding data', () => {
     expect((await collection().uploadTypes('images')).map((t) => t.id)).toEqual(['images', 'codex_raw', 'custom_dataset']);
     expect((await collection().uploadTypes('spatial')).map((t) => t.id)).toEqual(['spatialdata_zarr', 'custom_dataset']);
   });
+
+  it('asks for the data types again after Cirro failed to list them', async () => {
+    const getProcesses = vi.fn().mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValue(PROCESSES);
+    const failing = new CirroCollection({ ...session, data: { processes: { getProcesses } } } as unknown as CirroSession, PROJECT, 'Project', 'write');
+    await expect(failing.uploadTypes('spatial')).rejects.toThrow('Failed to fetch');
+    expect((await failing.uploadTypes('spatial')).map((t) => t.id)).toEqual(['spatialdata_zarr', 'custom_dataset']);
+  });
 });
 
 describe('CirroCollection, a project the user can only read', () => {
@@ -316,6 +323,24 @@ describe('CirroCollection, the catalog inside the gallery', () => {
     } as unknown as CirroSession, PROJECT, 'Project', 'write');
     return { c, insertSheetData };
   }
+
+  it('reads the catalog while the datasets are listed', async () => {
+    const querySheetData = vi.fn(async () => ({ columns: [], rows: [], totalRowCount: 0 }));
+    const c = new CirroCollection({
+      ...session,
+      sheetsEnabled: true,
+      data: {
+        ...session.data,
+        sheets: {
+          getSheets: async () => [{ id: 'sheet-1', namespaceName: 'spatial_data_studio', tableName: 'catalog', sheetType: 'TABLE' }],
+          querySheetData,
+        },
+        datasets: { getDatasets: () => new Promise(() => {}) },
+      },
+    } as unknown as CirroSession, PROJECT, 'Project', 'write');
+    void c.datasets();
+    await vi.waitFor(() => expect(querySheetData).toHaveBeenCalledTimes(1));
+  });
 
   it('doesn\'t write what opening a project found until the user saves into it', async () => {
     vi.useFakeTimers();
