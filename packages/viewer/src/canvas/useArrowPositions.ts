@@ -10,6 +10,18 @@ export interface ScatterPositions {
   bounds: { d0min: number; d0max: number; d1min: number; d1max: number; d2min?: number; d2max?: number };
 }
 
+/** A numeric column's values, a missing one as NaN. */
+export function columnValues(column: arrow.Vector): ArrayLike<number> {
+  if (column.nullCount === 0) {
+    const values: unknown = column.toArray();
+    if (values instanceof Float32Array || values instanceof Float64Array || values instanceof Int32Array) return values;
+  }
+  return Float64Array.from({ length: column.length }, (_, i) => {
+    const v: unknown = column.get(i);
+    return v == null ? NaN : Number(v);
+  });
+}
+
 interface AxisIndices {
   xIndex?: number;
   yIndex?: number;
@@ -29,7 +41,10 @@ export function useArrowPositions(
     const yCol = table.getChild(`d${yIndex}`);
     if (!xCol || !yCol) return null;
     const zCol = zIndex !== undefined ? table.getChild(`d${zIndex}`) : null;
-    const is3d = zCol !== null;
+    const xs = columnValues(xCol);
+    const ys = columnValues(yCol);
+    const zs = zCol && columnValues(zCol);
+    const is3d = zs !== null;
     const stride = is3d ? 3 : 2;
 
     const n = table.numRows;
@@ -39,8 +54,8 @@ export function useArrowPositions(
     let d2min = Infinity, d2max = -Infinity;
 
     for (let i = 0; i < n; i++) {
-      const x = xCol.get(i) as number;
-      const y = yCol.get(i) as number;
+      const x = xs[i];
+      const y = ys[i];
       positions[i * stride] = x;
       positions[i * stride + 1] = y;
       if (x < d0min) d0min = x;
@@ -48,7 +63,7 @@ export function useArrowPositions(
       if (y < d1min) d1min = y;
       if (y > d1max) d1max = y;
       if (is3d) {
-        const z = zCol.get(i) as number;
+        const z = zs[i];
         positions[i * stride + 2] = z;
         if (z < d2min) d2min = z;
         if (z > d2max) d2max = z;

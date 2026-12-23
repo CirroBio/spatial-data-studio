@@ -10,6 +10,7 @@ import { useDataSource } from '../data/context';
 import type { DataSource } from '../data/types';
 import { wx, wy, type Affine } from './imageAffine';
 import { effectiveZoom } from './viewFit';
+import { columnValues } from './useArrowPositions';
 
 // The boundary fetch, once a source is known to provide one. Neither implementation
 // closes over `this`, so detaching it from the source is safe.
@@ -24,16 +25,33 @@ type FetchShapes = NonNullable<DataSource['getShapesGeoArrow']>;
 // no-layer case.
 export const POLYGON_LIMIT = 20000;
 // Debounce viewport moves before firing a fetch, and pad the fetched bbox past the
-// viewport so a small pan reuses the cached table instead of refetching.
+// viewport so a small pan stays inside it and needs no other (see boxToHold).
 const SETTLE_MS = 180;
 const BBOX_PAD = 0.5;
+// Zoomed in until the box is this many times the size a fresh one would be, most of its
+// polygons are off screen: fetch a smaller one.
+const MAX_BOX_EXCESS = 2;
 
-type Bbox = [number, number, number, number];
+export type Bbox = [number, number, number, number];
 
 // Module-level LRU of fetched GeoArrow tables (geometry only — color is applied at
 // render time, so a recolor never refetches). Keyed by session:element:version:bbox.
-const CACHE_MAX = 48;
+// Bounded by size, since a table can hold one polygon or POLYGON_LIMIT of them.
+const CACHE_MAX_BYTES = 64 * 2 ** 20;
 const cache = new Map<string, arrow.Table>();
+const tableBytes = (t: arrow.Table) => t.batches.reduce((sum, batch) => sum + batch.data.byteLength, 0);
+
+/** Drops the least recently used tables until the rest fit in `maxBytes`, always keeping
+ * the newest: it is the one being drawn. */
+export function trimCache(tables: Map<string, arrow.Table>, maxBytes: number): void {
+  let total = 0;
+  for (const t of tables.values()) total += tableBytes(t);
+  for (const [key, t] of tables) {
+    if (total <= maxBytes || tables.size === 1) return;
+    tables.delete(key);
+    total -= tableBytes(t);
+  }
+}
 // In-flight fetches, each holding every caller waiting on that key: a second canvas
 // mounting mid-fetch joins the existing request, and must still be bumped when it
 // settles or its memo never leaves loading:true.
@@ -65,7 +83,7 @@ function getTable(key: string, fetchShapes: FetchShapes, element: string, bbox: 
       .then((t) => {
         pending.delete(key);
         cache.set(key, t);
-        if (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value as string);
+        trimCache(cache, CACHE_MAX_BYTES);
         for (const notify of waiters) notify();
       })
       // Bump on failure too, so the memo re-runs and drops its loading:true value.
@@ -85,6 +103,7 @@ function getTable(key: string, fetchShapes: FetchShapes, element: string, bbox: 
 // table row) or out of range → transparent.
 function buildFillColors(table: arrow.Table, colors: Uint8Array): arrow.Vector {
   const idxCol = table.getChild('cell_index');
+  const cellIndex = idxCol && columnValues(idxCol);
   const nCells = colors.length / 4;
   const listType = new arrow.FixedSizeList(4, new arrow.Field('item', new arrow.Uint8(), false));
   const chunks: arrow.Data<arrow.FixedSizeList<arrow.Uint8>>[] = [];
@@ -93,7 +112,7 @@ function buildFillColors(table: arrow.Table, colors: Uint8Array): arrow.Vector {
     const n = batch.numRows;
     const buf = new Uint8Array(n * 4);
     for (let i = 0; i < n; i++) {
-      const ci = idxCol ? Number(idxCol.get(row)) : -1;
+      const ci = cellIndex ? cellIndex[row] : -1;
       if (ci >= 0 && ci < nCells) buf.set(colors.subarray(ci * 4, ci * 4 + 4), i * 4);
       row++;
     }
@@ -107,9 +126,22 @@ function viewportBbox(vs: OrthographicViewState, size: { width: number; height: 
   const zoom = effectiveZoom(vs);
   const target = vs.target as number[];
   const unitsPerPx = Math.pow(2, -zoom);
-  const hw = (size.width / 2) * unitsPerPx * (1 + BBOX_PAD);
-  const hh = (size.height / 2) * unitsPerPx * (1 + BBOX_PAD);
+  const hw = (size.width / 2) * unitsPerPx;
+  const hh = (size.height / 2) * unitsPerPx;
   return [target[0] - hw, target[1] - hh, target[0] + hw, target[1] + hh];
+}
+
+/** The box to draw polygons for when the view settles on `view`: `held`, the one already
+ * fetched, while it reaches past the view by half the padding or more, so the next pan has
+ * polygons to show, and isn't far larger than the view needs; otherwise the view padded by
+ * BBOX_PAD. */
+export function boxToHold(view: Bbox, held: Bbox | null): Bbox {
+  const padX = ((view[2] - view[0]) / 2) * BBOX_PAD;
+  const padY = ((view[3] - view[1]) / 2) * BBOX_PAD;
+  const padded: Bbox = [view[0] - padX, view[1] - padY, view[2] + padX, view[3] + padY];
+  const covers = held && held[0] <= view[0] - padX / 2 && held[1] <= view[1] - padY / 2
+    && held[2] >= view[2] + padX / 2 && held[3] >= view[3] + padY / 2;
+  return covers && held[2] - held[0] < MAX_BOX_EXCESS * (padded[2] - padded[0]) ? held : padded;
 }
 
 // The viewport bbox is in the canvas coordinate space, which is image-pixel space when
@@ -164,6 +196,9 @@ export function usePolygonBbox(
   // from a different dataset must not linger.
   const lastLayer = useRef<Layer | null>(null);
   const lastIdentity = useRef<string>('');
+  // Whether the settled box gave polygons to draw. One still loading, failed, or holding
+  // more than POLYGON_LIMIT is not worth keeping: a smaller box may draw.
+  const settledDrawn = useRef(false);
 
   const zoom = effectiveZoom(viewState);
   const target = viewState?.target as number[] | undefined;
@@ -173,11 +208,15 @@ export function usePolygonBbox(
   useEffect(() => {
     if (!enabled || !viewState || !size) { setSettled(null); return; }
     if (timer.current) clearTimeout(timer.current);
-    timer.current = setTimeout(() => setSettled(viewportBbox(viewState, size)), SETTLE_MS);
+    timer.current = setTimeout(() => {
+      const view = viewportBbox(viewState, size);
+      setSettled((held) => boxToHold(view, settledDrawn.current ? held : null));
+    }, SETTLE_MS);
     return () => { if (timer.current) clearTimeout(timer.current); };
-    // viewState/size are read at fire time; the primitive deps drive re-arming.
+    // viewState/size are read at fire time; the primitive deps drive re-arming. Another
+    // element settles again, since the held box may be too large for its polygons.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, zoom, tx, ty, size?.width, size?.height]);
+  }, [enabled, element, zoom, tx, ty, size?.width, size?.height]);
 
   return useMemo(() => {
     const identity = `${sourceId}:${element}:${version}`;
@@ -193,6 +232,7 @@ export function usePolygonBbox(
     const b = bboxToWorld(settled, pixelToWorld).map(Math.round) as Bbox;
     const key = `${sourceId}:${element}:${version}:${b.join(',')}`;
     const { table, failed: fetchFailed } = getTable(key, fetchShapes, element, b, bump);
+    settledDrawn.current = !!table?.numRows;
     if (!table) return { layer: lastLayer.current, loading: !fetchFailed };
     // Over budget (viewport holds > POLYGON_LIMIT cells) → the backend returns a
     // 0-row table. Report no layer (not an empty one) so the caller shows just the

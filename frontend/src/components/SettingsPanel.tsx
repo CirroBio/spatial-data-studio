@@ -1,4 +1,5 @@
 import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store/sessionStore';
 import { disconnectFromCirro, getCirroAuth } from '../api';
 import { reportError } from '@cirrobio/spatial-viewer';
@@ -83,12 +84,30 @@ export default function SettingsPanel({ onNewSession }: Props) {
   const [showCirroUpload, setShowCirroUpload] = useState(false);
   const [showCirroConnect, setShowCirroConnect] = useState(false);
   const {
-    activeSessionId, sessionState, theme, setTheme, blockingJob,
+    activeSessionId, summary, theme, setTheme, blockingJob,
     cirroAuth, setCirroAuth, cirroUploads, snapshotHandler, menuOpen, setMenuOpen,
     snapshotsOpen, snapshotsInitialSelect, openSnapshots, closeSnapshots,
     snapshotExport, closeSnapshotExport,
-  } = useAppStore();
-  const unsaved = !!activeSessionId && sessionState?.summary.saved === false;
+  } = useAppStore(useShallow((s) => ({
+    activeSessionId: s.activeSessionId,
+    summary: s.sessionState?.summary,
+    theme: s.theme,
+    setTheme: s.setTheme,
+    blockingJob: s.blockingJob,
+    cirroAuth: s.cirroAuth,
+    setCirroAuth: s.setCirroAuth,
+    cirroUploads: s.cirroUploads,
+    snapshotHandler: s.snapshotHandler,
+    menuOpen: s.menuOpen,
+    setMenuOpen: s.setMenuOpen,
+    snapshotsOpen: s.snapshotsOpen,
+    snapshotsInitialSelect: s.snapshotsInitialSelect,
+    openSnapshots: s.openSnapshots,
+    closeSnapshots: s.closeSnapshots,
+    snapshotExport: s.snapshotExport,
+    closeSnapshotExport: s.closeSnapshotExport,
+  })));
+  const unsaved = !!activeSessionId && summary?.saved === false;
   const { canEdit, reason: editReason } = useEditGate();
   // Read from the URL, not the data source: the source is opened asynchronously, and
   // the tour's first-visit effect below fires on mount — it would have started before
@@ -118,7 +137,7 @@ export default function SettingsPanel({ onNewSession }: Props) {
 
   const saveDisabledReason = !activeSessionId || canEdit
     ? undefined
-    : sessionState?.summary.read_only
+    : summary?.read_only
     ? 'Viewing a read-only snapshot — save a new session from New Session instead.'
     : `${editReason} — they have to unlock it before the session can be saved.`;
 

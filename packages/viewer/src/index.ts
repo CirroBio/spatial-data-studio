@@ -9,6 +9,7 @@ export {
 // ---- Canvases ---------------------------------------------------------------
 export { default as SpatialCanvas, type SpatialCanvasControls } from './canvas/SpatialCanvas';
 export { default as EmbeddingCanvas, type EmbeddingCanvasControls } from './canvas/EmbeddingCanvas';
+export { default as DeckCanvas } from './canvas/DeckCanvas';
 
 // ---- The host contract ------------------------------------------------------
 export {

@@ -1,11 +1,11 @@
-import { useState, type ReactNode } from 'react';
+import { useImperativeHandle, useState, type ReactNode, type RefObject } from 'react';
 import { VIRIDIS_CSS_GRADIENT } from './colorUtils';
 import { isolateOnClick } from './isolate';
 import {
-  CELL_LEGEND, CELL_READOUT, CHANNEL_LEGEND, DRAW_HINT, LEGEND_ROW, LOADING_CUE, SWATCH, TILE_STATUS,
+  CELL_LEGEND, CELL_READOUT, CHANNEL_LEGEND, DRAW_HINT, LEGEND_ROW, LOADING_CUE, READ_FAILURE, SWATCH, TILE_STATUS,
   TRUNCATE, overlayFrame, themeColor,
 } from './overlayStyles';
-import type { CellReadoutAt } from './useCellReadout';
+import type { CellReadoutAt, ShowReadout } from './useCellReadout';
 import type { Channel } from './useImageChannels';
 import type { ColorLegend, ColorSource } from './useSpotColors';
 import type { TileLoadProgress } from './useTileLoadProgress';
@@ -46,6 +46,21 @@ export function LoadingCue({
       </span>
     </div>
   );
+}
+
+/* What the canvas couldn't read — bottom center, above the image progress. Without it a
+   failed read looks like cells that are plain grey, or like no cells at all. */
+export function ReadFailure({ message }: { message: string | null }) {
+  if (!message) return null;
+  return <div role="alert" style={READ_FAILURE}>{message}</div>;
+}
+
+/** What to tell the reader when cell positions, or the coloring named `colorName`, couldn't
+ *  be read. */
+export function readFailureMessage(coordsError: string | null, colorError: string | null, colorName: string): string | null {
+  if (coordsError) return `The cells' positions couldn't be read: ${coordsError}`;
+  if (colorError) return `“${colorName}” couldn't be read, so the cells aren't colored by it: ${colorError}`;
+  return null;
 }
 
 /* Image tile-loading progress — bottom center. Shows a progress bar (completed / requested
@@ -218,14 +233,19 @@ function CategoryRows({ items, isolated, onIsolate }: {
 }
 
 /* The cell under the pointer — beside the pointer. It names what the cell's color stands
-   for, its group or its value, so cells can be told apart without telling colors apart. */
-export function CellReadout({ at, title, source, colors }: {
-  at: CellReadoutAt | null;
+   for, its group or its value, so cells can be told apart without telling colors apart. It
+   belongs to the view it was found in: once `view` moves it is hidden until the pointer
+   moves again, rather than naming a cell that has slid out from under it. */
+export function CellReadout({ show, view, title, source, colors }: {
+  show: RefObject<ShowReadout | null>;
+  view: unknown;
   title: string;
   source: ColorSource | null;
   colors: Uint8Array | null;
 }) {
-  if (!at || !source) return null;
+  const [at, setAt] = useState<CellReadoutAt | null>(null);
+  useImperativeHandle(show, () => setAt, []);
+  if (!at || at.view !== view || !source) return null;
   // Positions and coloring arrive separately (useSpotColors), so the row may be past the
   // end of a coloring that hasn't caught up yet.
   let value: string;

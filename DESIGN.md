@@ -1041,8 +1041,10 @@ place of the scatter, with the scatter as the fallback). The legacy value `shape
 - **Cell-boundary overlay (`render_mode: points+shapes`).** When the session has boundary
   polygons, their real outlines replace the points once loaded, from a `GeoArrowPolygonLayer`
   fed by viewport-clipped GeoArrow fetched from `GET
-  /api/sessions/{id}/shapes/{element}/geoarrow?bbox=…` (`usePolygonBbox.ts`, LRU-cached per
-  viewport bbox + data_version). A **Boundary style** control (`boundary_style`, default
+  /api/sessions/{id}/shapes/{element}/geoarrow?bbox=…` (`usePolygonBbox.ts`). The box
+  fetched is padded past the viewport and kept while at least half that padding is left on
+  every side, so the next pan has outlines to show, until zooming in leaves it more than
+  twice the size a new one would be; fetched tables are kept in an LRU of up to 64 MB. A **Boundary style** control (`boundary_style`, default
   `filled`) chooses between filling each polygon with the per-cell color and drawing only
   its boundary stroke at `boundary_line_width` screen pixels (`outline`); either way the
   color is the same per-cell stack as the points, so switching between the two at the zoom
@@ -1060,7 +1062,10 @@ place of the scatter, with the scatter as the fallback). The legacy value `shape
   Below that the viewport would hold more cells than the backend ships anyway, so the
   fetch is deferred and the points are the whole view. When a bbox is over the ship cap the
   backend returns a 0-row table, which `usePolygonBbox` reports as *no layer* — the points
-  simply keep covering the view (no dead "blank band").
+  simply keep covering the view (no dead "blank band"). A box that drew nothing is not
+  kept, so the next move asks again.
+- **Picking costs a GPU readback on every pointer move**, so shape annotations are pickable
+  only while the Annotations tab is active.
 
 Geometry is served in the same world space `/data/obsm:<world_key>` uses, so outlines,
 points, and image overlay; the GeoArrow polygons carry a `cell_index` back to the active

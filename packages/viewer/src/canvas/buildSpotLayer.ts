@@ -70,6 +70,28 @@ class OverlapDepthExtension extends LayerExtension {
 
 const overlapDepth = new OverlapDepthExtension();
 
+interface SpotData { length: number; attributes: Record<string, BinaryAttribute> }
+const spotDataByColors = new WeakMap<Uint8Array, { positions: ScatterPositions; data: SpotData }>();
+
+// The 2D layers' data, the same object for the same buffers: deck.gl uploads every
+// attribute again when `data` changes identity, so a new object for each point size would
+// send every cell's position and color to the GPU at each step of the slider.
+function spotData(positions: ScatterPositions, colors: Uint8Array): SpotData {
+  const known = spotDataByColors.get(colors);
+  if (known?.positions === positions) return known.data;
+  const data = {
+    length: positions.numRows,
+    attributes: {
+      getPosition: { value: positions.positions, size: 2 },
+      // A Uint8 buffer; ScatterplotLayer's instanceFillColors is a 'unorm8' attribute, so it
+      // is normalized to 0..1 automatically.
+      getFillColor: { value: colors, size: 4 },
+    },
+  };
+  spotDataByColors.set(colors, { positions, data });
+  return data;
+}
+
 // The points layer shared by the live spatial + embedding canvases and the
 // read-only snapshot viewer. A two-pass MarkerScatterplotLayer in 2D (radius scaled
 // to the mean inter-point spacing so a given point_size looks the same across
@@ -107,17 +129,11 @@ export function buildSpotLayer(
   }
 
   const worldRadius = pointWorldRadius(positions, pointSize) * radiusScale;
-  // getFillColor is a Uint8 buffer; ScatterplotLayer's instanceFillColors is a
-  // 'unorm8' attribute, so it is normalized to 0..1 automatically.
-  const attributes: Record<string, BinaryAttribute> = {
-    getPosition: { value: positions.positions, size: 2 },
-    getFillColor: { value: colors, size: 4 },
-  };
   // Id carries the marker so a glyph change remounts with the reshaped shader
   // (the shape is baked in at build time; see MarkerScatterplotLayer).
   const shared = {
     markerShape: marker,
-    data: { length: positions.numRows, attributes },
+    data: spotData(positions, colors),
     getRadius: worldRadius,
     radiusUnits: 'common' as const,
     radiusMinPixels: 0.5,

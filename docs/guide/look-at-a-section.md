@@ -10,6 +10,8 @@ in the legend to show its cells on their own, and again to show every cell. Shif
 (or Ctrl- or Cmd-click) other groups to show them alongside it, and Shift-click a shown
 group to hide it again. Point at a
 cell to see what its color stands for: its group, or its value for a gene or other number.
+If the cells' positions, the chosen coloring or the tissue image can't be read, a message
+on the view says which, and why.
 
 ![A Xenium pancreas section open in the web app: every cell drawn over the immunofluorescence image and colored by its cellular neighborhood, with the analysis tasks in a drawer on the left and the display settings in a drawer on the right.](../images/web-app.jpg)
 

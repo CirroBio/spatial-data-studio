@@ -84,7 +84,8 @@ allow, so it fails to load there.
 - `CheckpointViewer` — the whole viewer from an address, above.
 - `SpatialCanvas` / `EmbeddingCanvas` — the deck.gl canvases, with their layers,
   legends, minimap, cell selection (lasso plus the circle/ellipse/square/rectangle
-  tools of `selectionShapes`) and shape-annotation editing.
+  tools of `selectionShapes`) and shape-annotation editing. `DeckCanvas`, which they mount
+  through, is deck.gl's `DeckGL` giving its WebGL context back when it unmounts.
 - `CanvasHostProvider` — the contract a host implements to drive them (see below).
 - `DataSourceProvider` + `openCheckpoint` — the read surface the canvases render
   through, and the reader that implements it with zarrita and no backend at all: a
@@ -164,7 +165,7 @@ a half when the server has never answered.
 ### No stylesheet
 
 The package ships no CSS. The in-canvas overlays (legends, hints, minimap, loading
-cues) carry their own inline styles, which read the host's theme tokens
+cues, notices of a field that couldn't be read) carry their own inline styles, which read the host's theme tokens
 (`--color-surface`, `--color-text`, …, as space-separated RGB channels) when they are
 defined and fall back to a dark palette when they are not.
 

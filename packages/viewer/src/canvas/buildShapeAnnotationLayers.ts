@@ -19,32 +19,24 @@ function dashArray(dash: ShapeAnnotation['stroke']['dash']): [number, number] {
   return [0, 0];
 }
 
-/** Persisted shape-annotation render layers: fill polygons, stroke paths, and
- * arrowhead markers. `overrides` swaps in a live-drag geometry for the shape
- * currently being edited so dragging a handle previews without waiting on the
- * debounced API round trip. `unitsPerPixel` (world units per screen pixel at the
- * current zoom) converts each arrow's pixel size into the world-space triangle
- * geometry, so the arrowhead stays a constant on-screen size like the stroke
- * width — the triangle is world-space geometry that goes through `modelMatrix`.
- * `radiusScale` (common units per world unit, = 1 without an image) converts the
- * world-space text size into the pixel-space common frame, since `sizeUnits:
- * 'common'` is applied post-projection and bypasses `modelMatrix` (mirrors the
- * point-radius conversion in buildSpotLayer). Rendered whenever shapes exist,
- * independent of whether the Annotations tab (and its edit interactions) is active. */
-export function buildShapeAnnotationLayers(
-  shapes: ShapeAnnotation[],
-  overrides: Record<string, ShapeGeometry> = {},
-  unitsPerPixel = 1,
+interface ShapeLayerOptions {
   // World->pixel transform when the canvas is in image-pixel space (undefined = world).
-  modelMatrix?: Matrix4,
-  radiusScale = 1,
-): Layer[] {
-  if (!shapes.length) return [];
+  modelMatrix?: Matrix4;
+  // Only while the shapes are being edited: with a pickable layer on the canvas, every
+  // pointer move draws a picking pass and waits to read it back from the GPU.
+  pickable: boolean;
+}
 
-  const resolved = shapes.map((s) => ({ ...s, geometry: overrides[s.id] ?? s.geometry }));
-  const filled = resolved.filter((s) => s.fill?.enabled);
+// Persisted shape annotations draw in three parts, in this order: fills and strokes,
+// arrowheads, text labels. They are built apart because only the arrowheads depend on the
+// zoom. All render whenever shapes exist, independent of whether the Annotations tab (and
+// its edit interactions) is active.
+
+/** Fill polygons and stroke paths. */
+export function buildShapeOutlineLayers(shapes: ShapeAnnotation[], { modelMatrix, pickable }: ShapeLayerOptions): Layer[] {
   const layers: Layer[] = [];
 
+  const filled = shapes.filter((s) => s.fill?.enabled);
   if (filled.length) {
     layers.push(new PolygonLayer<typeof filled[number]>({
       id: 'shape-fill',
@@ -53,28 +45,37 @@ export function buildShapeAnnotationLayers(
       getFillColor: (d) => [...hexToRgb(d.fill!.color), Math.round(d.fill!.alpha * 255)],
       filled: true,
       stroked: false,
-      pickable: true,
+      pickable,
       parameters: OVERLAY_PARAMS, modelMatrix,
     }));
   }
 
-  // A text label has no stroked outline (it renders via its own TextLayer below).
-  const stroked = resolved.filter((s) => s.geometry.kind !== 'text');
-  layers.push(new PathLayer<typeof stroked[number], PathStyleExtensionProps<typeof stroked[number]>>({
-    id: 'shape-stroke',
-    data: stroked,
-    getPath: (d) => (d.geometry.kind === 'line' ? shapeOutline(d.geometry) : [...shapeOutline(d.geometry), shapeOutline(d.geometry)[0]]),
-    getColor: (d) => [...hexToRgb(d.stroke.color), 255],
-    getWidth: (d) => d.stroke.width,
-    getDashArray: (d) => dashArray(d.stroke.dash),
-    widthUnits: 'pixels',
-    pickable: true,
-    parameters: OVERLAY_PARAMS, modelMatrix,
-    extensions: [new PathStyleExtension({ dash: true })],
-  }));
+  // A text label has no stroked outline (it renders via buildShapeTextLayers).
+  const stroked = shapes.filter((s) => s.geometry.kind !== 'text');
+  if (stroked.length) {
+    layers.push(new PathLayer<typeof stroked[number], PathStyleExtensionProps<typeof stroked[number]>>({
+      id: 'shape-stroke',
+      data: stroked,
+      getPath: (d) => (d.geometry.kind === 'line' ? shapeOutline(d.geometry) : [...shapeOutline(d.geometry), shapeOutline(d.geometry)[0]]),
+      getColor: (d) => [...hexToRgb(d.stroke.color), 255],
+      getWidth: (d) => d.stroke.width,
+      getDashArray: (d) => dashArray(d.stroke.dash),
+      widthUnits: 'pixels',
+      pickable,
+      parameters: OVERLAY_PARAMS, modelMatrix,
+      extensions: [new PathStyleExtension({ dash: true })],
+    }));
+  }
+  return layers;
+}
 
+/** Arrowhead markers. `unitsPerPixel` (world units per screen pixel at the current zoom)
+ * converts each arrow's pixel size into the world-space triangle geometry, so the
+ * arrowhead stays a constant on-screen size like the stroke width — the triangle is
+ * world-space geometry that goes through `modelMatrix`. */
+export function buildArrowheadLayers(shapes: ShapeAnnotation[], unitsPerPixel: number, modelMatrix?: Matrix4): Layer[] {
   const arrowheads: { id: string; points: Point[]; color: [number, number, number] }[] = [];
-  for (const s of resolved) {
+  for (const s of shapes) {
     if (s.geometry.kind !== 'line') continue;
     const [v0, v1] = s.geometry.vertices;
     const size = s.stroke.arrowSize * unitsPerPixel;
@@ -82,44 +83,46 @@ export function buildShapeAnnotationLayers(
     if (s.stroke.arrowEnd) arrowheads.push({ id: `${s.id}-end`, points: arrowheadTriangle(v0, v1, size), color });
     if (s.stroke.arrowStart) arrowheads.push({ id: `${s.id}-start`, points: arrowheadTriangle(v1, v0, size), color });
   }
-  if (arrowheads.length) {
-    layers.push(new PolygonLayer<typeof arrowheads[number]>({
-      id: 'shape-arrowheads',
-      data: arrowheads,
-      getPolygon: (d) => d.points,
-      getFillColor: (d) => [...d.color, 255],
-      filled: true,
-      stroked: false,
-      pickable: false,
-      parameters: OVERLAY_PARAMS, modelMatrix,
-    }));
-  }
+  if (!arrowheads.length) return [];
+  return [new PolygonLayer<typeof arrowheads[number]>({
+    id: 'shape-arrowheads',
+    data: arrowheads,
+    getPolygon: (d) => d.points,
+    getFillColor: (d) => [...d.color, 255],
+    filled: true,
+    stroked: false,
+    pickable: false,
+    parameters: OVERLAY_PARAMS, modelMatrix,
+  })];
+}
 
-  const texts = resolved.filter((s) => s.geometry.kind === 'text');
-  if (texts.length) {
-    layers.push(new TextLayer<typeof texts[number]>({
-      id: 'shape-text',
-      data: texts,
-      getPosition: (d) => (d.geometry.kind === 'text' ? d.geometry.position : [0, 0]),
-      getText: (d) => (d.geometry.kind === 'text' ? d.geometry.text : ''),
-      getSize: (d) => (d.geometry.kind === 'text' ? d.geometry.fontSize * radiusScale : 16),
-      // Stored rotation is radians CW about the anchor (world/screen y is down here);
-      // TextLayer getAngle is degrees CCW, hence the negation.
-      getAngle: (d) => (d.geometry.kind === 'text' ? -(d.geometry.rotation * 180) / Math.PI : 0),
-      getColor: (d) => [...hexToRgb(d.stroke.color), 255],
-      // World-space size (fontSize is stored in world units, scaled to the common
-      // frame by radiusScale): the label keeps a constant span relative to the image
-      // and scales with zoom, unlike the pixel-constant stroke/arrowheads above.
-      sizeUnits: 'common',
-      getTextAnchor: 'middle',
-      getAlignmentBaseline: 'center',
-      characterSet: 'auto', // render whatever characters the user typed
-      pickable: true,
-      parameters: OVERLAY_PARAMS, modelMatrix,
-    }));
-  }
-
-  return layers;
+/** Text labels. `radiusScale` (common units per world unit, = 1 without an image)
+ * converts the world-space text size into the pixel-space common frame, since `sizeUnits:
+ * 'common'` is applied post-projection and bypasses `modelMatrix` (mirrors the
+ * point-radius conversion in buildSpotLayer). */
+export function buildShapeTextLayers(shapes: ShapeAnnotation[], radiusScale: number, { modelMatrix, pickable }: ShapeLayerOptions): Layer[] {
+  const texts = shapes.filter((s) => s.geometry.kind === 'text');
+  if (!texts.length) return [];
+  return [new TextLayer<typeof texts[number]>({
+    id: 'shape-text',
+    data: texts,
+    getPosition: (d) => (d.geometry.kind === 'text' ? d.geometry.position : [0, 0]),
+    getText: (d) => (d.geometry.kind === 'text' ? d.geometry.text : ''),
+    getSize: (d) => (d.geometry.kind === 'text' ? d.geometry.fontSize * radiusScale : 16),
+    // Stored rotation is radians CW about the anchor (world/screen y is down here);
+    // TextLayer getAngle is degrees CCW, hence the negation.
+    getAngle: (d) => (d.geometry.kind === 'text' ? -(d.geometry.rotation * 180) / Math.PI : 0),
+    getColor: (d) => [...hexToRgb(d.stroke.color), 255],
+    // World-space size (fontSize is stored in world units, scaled to the common
+    // frame by radiusScale): the label keeps a constant span relative to the image
+    // and scales with zoom, unlike the pixel-constant stroke/arrowheads above.
+    sizeUnits: 'common',
+    getTextAnchor: 'middle',
+    getAlignmentBaseline: 'center',
+    characterSet: 'auto', // render whatever characters the user typed
+    pickable,
+    parameters: OVERLAY_PARAMS, modelMatrix,
+  })];
 }
 
 /** Edit-handle overlay for a shape being edited: a connector arm from its centroid out

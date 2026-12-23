@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, type RefObject } from 'react';
 import type { PickingInfo } from '@deck.gl/core';
 import type { ScatterPositions } from './useArrowPositions';
 import { estimateMeanSpacing, pointWorldRadius } from './buildSpotLayer';
@@ -90,14 +90,18 @@ export interface CellReadoutAt {
   left: boolean;
   above: boolean;
   row: number;
+  /** The view it was found in. */
+  view: unknown;
 }
 
+/** Shows a readout, or none: CellReadout's handle. It keeps the readout itself, so a
+ *  pointer moving over cells re-renders the readout and not the canvas around it. */
+export type ShowReadout = (at: CellReadoutAt | null) => void;
+
 /**
- * The cell under the pointer, for CellReadout. Off while `enabled` is false: the host
- * didn't ask for it, a drawing tool has the pointer, or the view is 3D, where a screen
- * point has no one cell under it. A readout belongs to the view it was found in: once the view
- * moves it is hidden until the pointer moves again, rather than naming a cell that has
- * slid out from under it.
+ * Finds the cell under the pointer and shows it in CellReadout. Off while `enabled` is
+ * false: the host didn't ask for it, a drawing tool has the pointer, or the view is 3D,
+ * where a screen point has no one cell under it.
  */
 export function useCellReadout({ enabled, positions, pointSize, worldPerPixel, view, pointOf, hidden }: {
   enabled: boolean;
@@ -107,9 +111,9 @@ export function useCellReadout({ enabled, positions, pointSize, worldPerPixel, v
   view: unknown;
   pointOf: (info: PickingInfo) => Point | null;
   hidden?: ReadonlySet<number> | null;
-}): { at: CellReadoutAt | null; onHover: ((info: PickingInfo) => void) | undefined } {
+}): { show: RefObject<ShowReadout | null>; onHover: ((info: PickingInfo) => void) | undefined } {
   const grid = useMemo(() => (enabled && positions ? buildCellGrid(positions) : null), [enabled, positions]);
-  const [found, setFound] = useState<{ at: CellReadoutAt; view: unknown } | null>(null);
+  const show = useRef<ShowReadout | null>(null);
   const onHover = useCallback((info: PickingInfo) => {
     // deck.gl reports the pointer leaving the canvas as a hover at (-1, -1), which still
     // unprojects to a point just past the corner.
@@ -118,18 +122,16 @@ export function useCellReadout({ enabled, positions, pointSize, worldPerPixel, v
       ? cellAt(grid, positions.positions, point[0], point[1],
         Math.max(pointWorldRadius(positions, pointSize), POINTER_REACH_PX * worldPerPixel), hidden)
       : -1;
-    if (row < 0 || !info.viewport) { setFound(null); return; }
+    if (row < 0 || !info.viewport) { show.current?.(null); return; }
     const { width, height } = info.viewport;
-    setFound({
+    show.current?.({
+      x: info.x,
+      y: info.y,
+      left: info.x > width / 2,
+      above: info.y > height / 2,
+      row,
       view,
-      at: {
-        x: info.x,
-        y: info.y,
-        left: info.x > width / 2,
-        above: info.y > height / 2,
-        row,
-      },
     });
   }, [grid, positions, pointSize, worldPerPixel, view, pointOf, hidden]);
-  return { at: enabled && found && found.view === view ? found.at : null, onHover: enabled ? onHover : undefined };
+  return { show, onHover: enabled ? onHover : undefined };
 }
