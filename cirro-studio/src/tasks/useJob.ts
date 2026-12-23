@@ -1,7 +1,6 @@
 // One analysis at a time in a task panel: read its inputs, run it in the worker, show its
 // progress from the first click, let the user cancel it, and keep the error if it fails.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { runInBlocks, type BlockArgs, type GeneBlocks, type GeneTestOp } from '../analysis/blocks';
 import { runInWorker, type RunOptions } from '../analysis/client';
 import type { OpArgs, OpName, OpResult } from '../analysis/ops';
@@ -19,8 +18,8 @@ export interface Job {
   /** Moves the progress bar while `prepare` waits, for a read that says how far it has got. */
   prepareProgress: (fraction: number) => void;
   run: <O extends OpName>(op: O, args: OpArgs<O>) => Promise<OpResult<O> | null>;
-  /** `run` for a test of each gene, over the matrix whole or a block of genes at a time. */
-  testGenes: <O extends GeneTestOp>(op: O, expression: ExpressionMatrix | GeneBlocks, args: BlockArgs<O>) => Promise<OpResult<O> | null>;
+  /** `run` for a test of each gene, a few blocks of genes at a time. */
+  testGenes: <O extends GeneTestOp>(op: O, expression: GeneBlocks, args: BlockArgs<O>) => Promise<OpResult<O> | null>;
   /** Shows the job as running while the page does `work`. Null when it fails, as the job's
    * error, or is cancelled. */
   work: <R>(work: (options: RunOptions) => Promise<R>) => Promise<R | null>;
@@ -90,10 +89,8 @@ export function useJob(): Job {
     }
   }, []);
   const run = useCallback(<O extends OpName>(op: O, args: OpArgs<O>) => work((options) => runInWorker(op, args, options)), [work]);
-  const testGenes = useCallback(<O extends GeneTestOp>(op: O, expression: ExpressionMatrix | GeneBlocks, args: BlockArgs<O>) => (
-    work((options) => ('read' in expression
-      ? runInBlocks(op, expression, args, options)
-      : runInWorker(op, { ...args, matrix: expression } as OpArgs<O>, options)))
+  const testGenes = useCallback(<O extends GeneTestOp>(op: O, expression: GeneBlocks, args: BlockArgs<O>) => (
+    work((options) => runInBlocks(op, expression, args, options))
   ), [work]);
   const cancel = useCallback(() => {
     if (preparing.current) {

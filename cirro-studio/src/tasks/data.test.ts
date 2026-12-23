@@ -1,6 +1,5 @@
 import type { CheckpointHandle, ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { describe, expect, it, vi } from 'vitest';
-import type { GeneBlocks } from '../analysis/blocks';
 import { readExpression, readGenes, readMatrix } from './data';
 
 // No dataset is opened here: each key stands for a store of its own.
@@ -33,17 +32,11 @@ function denseStore({ nCells, nGenes, genesPerChunk, nonzeros }: { nCells: numbe
   return { handle: { source } as unknown as CheckpointHandle, reads, estimate };
 }
 
-async function blocksOf(key: string, handle: CheckpointHandle): Promise<GeneBlocks> {
-  const expression = await readExpression(key, handle);
-  if (!('read' in expression)) throw new Error('read whole');
-  return expression;
-}
-
 describe('a dense matrix with too many nonzeros to hold', () => {
   it('is read for gene tests in blocks of whole chunks that cover every gene', async () => {
     // The AtlasXomics stomach section's shape and chunks.
     const { handle, reads } = denseStore({ nCells: 38_957, nGenes: 24_919, genesPerChunk: 16, nonzeros: 9.5e8 });
-    const blocks = await blocksOf('stomach', handle);
+    const blocks = await readExpression('stomach', handle);
     expect(blocks).toMatchObject({ count: 60, atOnce: 4 });
     for (let b = 0; b < blocks.count; b++) await blocks.read(b);
     expect(reads.slice(0, 2)).toEqual([[0, 416], [416, 832]]);
@@ -52,7 +45,7 @@ describe('a dense matrix with too many nonzeros to hold', () => {
 
   it('is tested fewer blocks at a time the more a chunk of genes holds', async () => {
     const atOnce = async (key: string, nCells: number, genesPerChunk: number) => (
-      await blocksOf(key, denseStore({ nCells, nGenes: 20_000, genesPerChunk, nonzeros: 1e9 }).handle)).atOnce;
+      await readExpression(key, denseStore({ nCells, nGenes: 20_000, genesPerChunk, nonzeros: 1e9 }).handle)).atOnce;
     expect(await atOnce('wide', 40_000, 780)).toBe(2);
     expect(await atOnce('wider', 500_000, 625)).toBe(1);
   });
@@ -104,20 +97,35 @@ describe('a dense matrix with too many nonzeros to hold', () => {
   });
 });
 
+it('keeps the matrix of the dataset on screen when a read for one left since comes in', async () => {
+  const left = denseStore({ nCells: 1000, nGenes: 100, genesPerChunk: 10, nonzeros: 1e5 });
+  const open = denseStore({ nCells: 1000, nGenes: 100, genesPerChunk: 10, nonzeros: 1e5 });
+  const late = readExpression('left', left.handle);
+  const matrix = await readMatrix('open', open.handle);
+  await late;
+  expect(await readMatrix('open', open.handle)).toBe(matrix);
+});
+
 describe('a dense matrix that fits', () => {
   it('is read whole, its nonzeros estimated only when its values are too many', async () => {
     const small = denseStore({ nCells: 1000, nGenes: 100, genesPerChunk: 10, nonzeros: 1e5 });
     expect(await readExpression('small', small.handle)).toMatchObject({ nCells: 1000 });
     expect(small.estimate).not.toHaveBeenCalled();
     const sparse = denseStore({ nCells: 1e5, nGenes: 1e4, genesPerChunk: 10, nonzeros: HELD });
-    const whole = await readExpression('mostly-zeros', sparse.handle);
+    const blocks = await readExpression('mostly-zeros', sparse.handle);
+    const whole = await readMatrix('mostly-zeros', sparse.handle);
     expect(await readGenes('mostly-zeros', sparse.handle, ['g1'])).toBe(whole);
+    expect(blocks.genes).toBe(whole.genes);
+    await blocks.read(0);
     expect(sparse.estimate).toHaveBeenCalledTimes(1);
     expect(sparse.reads).toEqual([null]);
   });
 
   it('is not held with one nonzero more than the limit', async () => {
-    const { handle } = denseStore({ nCells: 1e5, nGenes: 1e4, genesPerChunk: 10, nonzeros: HELD + 1 });
-    expect(await readExpression('over', handle)).toHaveProperty('read');
+    const { handle, reads } = denseStore({ nCells: 1e5, nGenes: 1e4, genesPerChunk: 10, nonzeros: HELD + 1 });
+    const blocks = await readExpression('over', handle);
+    expect(reads).toEqual([]);
+    await blocks.read(0);
+    expect(reads).toEqual([[0, 160]]);
   });
 });

@@ -64,9 +64,33 @@ describe('knnGraph', () => {
     expect(recall(first.indices, bruteKnn(points, n, 10, 10).indices, n, 10)).toBeGreaterThan(0.98);
     expect(knnGraph(points, n, 10, 10, 3).indices).toEqual(first.indices);
   });
+
+  it.each([NaN, Infinity, 1e19])('refuses a point at %s, which it could find no neighbours for', (bad) => {
+    const { points, n } = gaussianBlobs(2, 50, 4, 5, 1);
+    points[4 * 7 + 2] = bad;
+    expect(() => knnGraph(points, n, 4, 5, 0)).toThrow('Cell 8 can\'t be compared');
+  });
 });
 
 describe('umapConnectivities', () => {
+  it('lists each cell\'s neighbours once, in order, with the same weight both ways', () => {
+    // Every point is near point 25, which is thus on many rows it does not list itself.
+    const n = 50;
+    const points = Float32Array.from({ length: 2 * n }, (_, i) => {
+      const angle = (2 * Math.PI * (i >> 1)) / n;
+      return i >> 1 === 25 ? 0 : (i % 2 ? Math.sin(angle) : Math.cos(angle)) * 10;
+    });
+    const { indptr, indices, weights } = umapConnectivities(bruteKnn(points, n, 2, 8), n, 8);
+    const weightOf = new Map<string, number>();
+    for (let i = 0; i < n; i++) {
+      for (let e = indptr[i]; e < indptr[i + 1]; e++) {
+        if (e > indptr[i]) expect(indices[e]).toBeGreaterThan(indices[e - 1]);
+        weightOf.set(`${i},${indices[e]}`, weights[e]);
+      }
+    }
+    for (const [pair, w] of weightOf) expect(weightOf.get(pair.split(',').reverse().join())).toBe(w);
+  });
+
   it('matches scanpy neighbors(method="umap") connectivities', () => {
     // scanpy `neighbors(n_neighbors=11, use_rep='X')` (exact kNN at this size) on 200
     // uniform points in 5-D drawn from mulberry32(8); given the same exact kNN here.

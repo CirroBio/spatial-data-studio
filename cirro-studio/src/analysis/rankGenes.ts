@@ -21,6 +21,15 @@ export interface GeneTest {
 
 const FOLD_EPSILON = 1e-9;
 
+// Values are ranked by a radix sort on the bits of the float32: with the sign bit set for a
+// positive value and every bit flipped for a negative one, the bits as an unsigned integer
+// are in the values' own order. Three passes of 11 bits cover all 32.
+const RADIX_BITS = 11;
+const RADIX = 1 << RADIX_BITS;
+const RADIX_PASSES = 3;
+const SIGN = 0x80000000;
+const ZERO_KEY = SIGN;
+
 /** Group A (membership 1) against group B (membership 2); cells marked 0 are left out. */
 export function compareGroups(m: ExpressionMatrix, membership: Uint8Array, progress: Progress = silent): GeneTest[] {
   const codes = new Int32Array(membership.length);
@@ -51,66 +60,37 @@ export function markersForAll(m: ExpressionMatrix, codes: Int32Array, nGroups: n
 
   let maxNnz = 0;
   for (let g = 0; g < nGenes; g++) maxNnz = Math.max(maxNnz, indptr[g + 1] - indptr[g]);
+  // One gene's stored values, as radix sort keys, and the group of each.
   const values = new Float32Array(maxNnz);
-  const groupOf = new Int32Array(maxNnz);
-  const sortedBuffer = new Float32Array(maxNnz);
-  const runRank = new Float64Array(maxNnz);
+  const bits = new Uint32Array(values.buffer);
+  let keys = new Uint32Array(maxNnz);
+  let groupOf = new Int32Array(maxNnz);
+  let sortedKeys = new Uint32Array(maxNnz);
+  let sortedGroups = new Int32Array(maxNnz);
+  const digitCount = new Uint32Array(RADIX_PASSES * RADIX);
   const rankSum = new Float64Array(nGroups);
   const storedIn = new Float64Array(nGroups);
   const tieDenominator = n * n * n - n;
 
   for (let g = 0; g < nGenes; g++) {
     let stored = 0;
-    for (let p = indptr[g]; p < indptr[g + 1]; p++) {
-      const code = codes[indices[p]];
-      if (code < 0) continue;
-      values[stored] = data[p];
-      groupOf[stored] = code;
-      stored++;
-    }
-    const sorted = sortedBuffer.subarray(0, stored);
-    sorted.set(values.subarray(0, stored));
-    sorted.sort();
-
-    // Average ranks over the full set of n labelled cells: the implicit zeros join any
-    // stored zeros in one tie block, placed between the negative and positive values.
-    const implicitZeros = n - stored;
-    let zeroRank = 0;
-    let zeroPlaced = false;
-    let below = 0;
-    let tieSum = 0;
-    let i = 0;
-    while (i < stored || !zeroPlaced) {
-      if (!zeroPlaced && (i === stored || sorted[i] >= 0)) {
-        let j = i;
-        while (j < stored && sorted[j] === 0) j++;
-        const t = j - i + implicitZeros;
-        zeroRank = below + (t + 1) / 2;
-        runRank.fill(zeroRank, i, j);
-        tieSum += t * t * t - t;
-        below += t;
-        i = j;
-        zeroPlaced = true;
-        continue;
-      }
-      const v = sorted[i];
-      let j = i + 1;
-      while (j < stored && sorted[j] === v) j++;
-      const t = j - i;
-      runRank.fill(below + (t + 1) / 2, i, j);
-      tieSum += t * t * t - t;
-      below += t;
-      i = j;
-    }
-
-    rankSum.fill(0);
-    storedIn.fill(0);
     let total = 0;
     let positive = 0;
-    for (let s = 0; s < stored; s++) {
-      const v = values[s];
-      const group = groupOf[s];
-      rankSum[group] += runRank[lowerBound(sorted, v)];
+    storedIn.fill(0);
+    digitCount.fill(0);
+    for (let p = indptr[g]; p < indptr[g + 1]; p++) {
+      const group = codes[indices[p]];
+      if (group < 0) continue;
+      // Adding 0 turns -0 into 0, whose bits differ though the two are equal.
+      const v = data[p] + 0;
+      values[stored] = v;
+      const key = (bits[stored] & SIGN ? ~bits[stored] : bits[stored] | SIGN) >>> 0;
+      keys[stored] = key;
+      groupOf[stored] = group;
+      stored++;
+      digitCount[key & (RADIX - 1)]++;
+      digitCount[RADIX + ((key >>> RADIX_BITS) & (RADIX - 1))]++;
+      digitCount[2 * RADIX + (key >>> (2 * RADIX_BITS))]++;
       storedIn[group]++;
       sumIn[group][g] += v;
       total += v;
@@ -121,6 +101,50 @@ export function markersForAll(m: ExpressionMatrix, codes: Int32Array, nGroups: n
     }
     geneSum[g] = total;
     genePositive[g] = positive;
+
+    for (let pass = 0; pass < RADIX_PASSES; pass++) {
+      const next = digitCount.subarray(pass * RADIX, (pass + 1) * RADIX);
+      let before = 0;
+      for (let digit = 0; digit < RADIX; digit++) {
+        const count = next[digit];
+        next[digit] = before;
+        before += count;
+      }
+      const shift = pass * RADIX_BITS;
+      for (let s = 0; s < stored; s++) {
+        const to = next[(keys[s] >>> shift) & (RADIX - 1)]++;
+        sortedKeys[to] = keys[s];
+        sortedGroups[to] = groupOf[s];
+      }
+      [keys, sortedKeys] = [sortedKeys, keys];
+      [groupOf, sortedGroups] = [sortedGroups, groupOf];
+    }
+
+    // Average ranks over the full set of n labelled cells: the implicit zeros join any
+    // stored zeros in one tie block, placed between the negative and positive values.
+    const implicitZeros = n - stored;
+    let zeroRank = 0;
+    let zeroPlaced = false;
+    let below = 0;
+    let tieSum = 0;
+    rankSum.fill(0);
+    let i = 0;
+    while (i < stored || !zeroPlaced) {
+      const atZero = !zeroPlaced && (i === stored || keys[i] >= ZERO_KEY);
+      const key = atZero ? ZERO_KEY : keys[i];
+      let j = i;
+      while (j < stored && keys[j] === key) j++;
+      const t = j - i + (atZero ? implicitZeros : 0);
+      const rank = below + (t + 1) / 2;
+      if (atZero) {
+        zeroRank = rank;
+        zeroPlaced = true;
+      }
+      for (let s = i; s < j; s++) rankSum[groupOf[s]] += rank;
+      tieSum += t * t * t - t;
+      below += t;
+      i = j;
+    }
 
     const tieCorrection = tieDenominator > 0 ? 1 - tieSum / tieDenominator : 1;
     for (let group = 0; group < nGroups; group++) {
@@ -156,15 +180,4 @@ export function markersForAll(m: ExpressionMatrix, codes: Int32Array, nGroups: n
     });
     return rows.sort((a, b) => b.score - a.score);
   });
-}
-
-function lowerBound(sorted: Float32Array, v: number): number {
-  let lo = 0;
-  let hi = sorted.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (sorted[mid] < v) lo = mid + 1;
-    else hi = mid;
-  }
-  return lo;
 }

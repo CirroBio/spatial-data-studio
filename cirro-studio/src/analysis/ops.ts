@@ -4,8 +4,8 @@ import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { ENRICHMENT_PERMUTATIONS, MORAN_MIN_CELLS, NICHE_COUNT, NICHE_NEIGHBOURS, SPATIAL_NEIGHBOURS } from './defaults';
 import { highlyVariableGenes, pca } from './embedding';
 import { labelCount } from './labels';
-import { leiden } from './leiden';
-import { logNormalize, looksLikeCounts } from './matrix';
+import { leiden, type WeightedGraph } from './leiden';
+import { addCellTotals, logNormalize, looksLikeCounts, requireFinite } from './matrix';
 import { knnGraph, umapConnectivities } from './neighbors';
 import { stage, type Progress } from './progress';
 import { compareGroups, markersForAll } from './rankGenes';
@@ -13,9 +13,14 @@ import { scoreGenes } from './score';
 import { kmeans, moransI, neighborhoodEnrichment, nicheComposition, spatialKnn } from './spatial';
 import { transferables } from './transfer';
 
-export interface ClusterResult {
+export interface LeidenResult {
   labels: Int32Array;
   nClusters: number;
+}
+
+/** What clustering makes before Leiden, none of which depends on the resolution: kept, it
+ * lets the `leiden` op cluster again at another one. */
+export interface CellGraph {
   // Row-major nCells × nComps, as obsm['X_pca'].
   pca: Float32Array;
   nComps: number;
@@ -24,7 +29,11 @@ export interface ClusterResult {
   genes: Int32Array;
   // True when the stored values were taken as counts and log-normalized first.
   normalized: boolean;
+  // UMAP connectivities of each cell's nearest neighbours in the PCA.
+  graph: WeightedGraph;
 }
+
+export type ClusterResult = LeidenResult & CellGraph;
 
 export interface NicheResult {
   // Niche of each cell; -1 where no labelled cell is within its neighbourhood.
@@ -45,11 +54,26 @@ interface GeneTestArgs {
 /** The values an expression analysis runs on: log-normalized when they look like counts.
  * The worker owns the matrix it was sent (client.ts), so it is normalized in place. */
 function analysisMatrix(m: ExpressionMatrix, cellTotals?: Float64Array | null): ExpressionMatrix {
+  requireFinite(m);
   if (cellTotals) return logNormalize(m, undefined, true, cellTotals);
   return cellTotals === undefined && looksLikeCounts(m) ? logNormalize(m, undefined, true) : m;
 }
 
+/** Gives a buffer's memory back now rather than whenever it is next collected, in a
+ * browser that can. */
+function release({ buffer }: Int32Array | Float32Array): void {
+  (buffer as ArrayBuffer & { transfer?: (length: number) => ArrayBuffer }).transfer?.(0);
+}
+
+function communities(graph: WeightedGraph, resolution: number, seed: number, progress: Progress): LeidenResult {
+  const labels = leiden(graph, { resolution, seed }, progress);
+  return { labels, nClusters: labelCount(labels) };
+}
+
 export const ops = {
+  /** Each cell's sum over the genes of the matrix. */
+  cellTotals: ({ matrix }: { matrix: ExpressionMatrix }) => addCellTotals(matrix, new Float64Array(matrix.nCells)),
+
   compareGroups: (args: GeneTestArgs & { membership: Uint8Array }, progress: Progress) =>
     compareGroups(analysisMatrix(args.matrix, args.cellTotals), args.membership, progress),
 
@@ -101,6 +125,7 @@ export const ops = {
     return { labels, nNiches: found, profiles };
   },
 
+  /** The whole of clustering. The worker owns the matrix, and frees it once the PCA is made. */
   cluster: (
     args: { matrix: ExpressionMatrix; resolution?: number; nTopGenes?: number; nComps?: number; k?: number; seed?: number },
     progress: Progress,
@@ -108,23 +133,29 @@ export const ops = {
     // k excludes the cell itself, so the default 14 is scanpy's n_neighbors=15.
     const { matrix, resolution = 1, nTopGenes = 2000, nComps = 50, k = 14, seed = 0 } = args;
     const normalized = looksLikeCounts(matrix);
-    const m = normalized ? logNormalize(matrix, undefined, true) : matrix;
+    const m = analysisMatrix(matrix);
     progress(0.02, 'Selecting variable genes');
     const genes = highlyVariableGenes(m, nTopGenes);
     const comps = Math.min(nComps, genes.length - 1, m.nCells - 1);
     const { scores, varianceRatio } = pca(m, genes, comps, seed, stage(progress, 0.05, 0.2));
+    release(m.indices);
+    release(m.data);
     const knn = knnGraph(scores, m.nCells, comps, k, seed, stage(progress, 0.2, 0.9));
-    const labels = leiden(umapConnectivities(knn, m.nCells, k), { resolution, seed }, stage(progress, 0.9, 1));
+    const graph = umapConnectivities(knn, m.nCells, k);
     return {
-      labels,
-      nClusters: labelCount(labels),
+      ...communities(graph, resolution, seed, stage(progress, 0.9, 1)),
       pca: scores,
       nComps: comps,
       varianceRatio,
       genes: Int32Array.from(genes),
       normalized,
+      graph,
     };
   },
+
+  /** The clusters `cluster` finds at `resolution`, from the graph it made. */
+  leiden: ({ graph, resolution = 1, seed = 0 }: { graph: WeightedGraph; resolution?: number; seed?: number }, progress: Progress): LeidenResult =>
+    communities(graph, resolution, seed, progress),
 
   scoreGenes: (args: { matrix: ExpressionMatrix; genes: number[]; seed?: number; ctrlSize?: number; nBins?: number }) =>
     scoreGenes(analysisMatrix(args.matrix), args.genes, args.seed ?? 0, { ctrlSize: args.ctrlSize, nBins: args.nBins }),

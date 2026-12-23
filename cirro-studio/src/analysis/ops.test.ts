@@ -21,6 +21,38 @@ describe('analysis ops', () => {
     expect(result.nClusters).toBe(new Set(result.labels).size);
   });
 
+  it('clusters again at another resolution from the graph it made', () => {
+    const { matrix } = simulatedTypes(5, 1500, 150, 10, 1);
+    const run = (resolution: number) => ops.cluster({ matrix: { ...matrix, indices: matrix.indices.slice(), data: matrix.data.slice() }, nComps: 20, resolution }, silent);
+    const { graph, labels, nClusters } = run(1);
+    expect(ops.leiden({ graph, resolution: 1 }, silent)).toEqual({ labels, nClusters });
+    const finer = run(4);
+    expect(finer.nClusters).toBeGreaterThan(nClusters);
+    expect(ops.leiden({ graph, resolution: 4 }, silent)).toEqual({ labels: finer.labels, nClusters: finer.nClusters });
+  });
+
+  it('frees the matrix it owns once clustering has no more use for it', () => {
+    const { matrix } = simulatedTypes(3, 300, 60, 10, 2);
+    ops.cluster({ matrix, nComps: 10 }, silent);
+    expect(matrix.data).toHaveLength(0);
+    expect(matrix.indices).toHaveLength(0);
+  });
+
+  it.each([['counts', 1], ['log-normalized values', 0.5]])('refuses a missing value among %s, naming its gene', (_, scale) => {
+    const args = () => {
+      const { matrix, types } = simulatedTypes(3, 300, 60, 10, 2);
+      const data = matrix.data.map((v) => v * scale);
+      data[matrix.indptr[17] + 1] = NaN;
+      return { matrix: { ...matrix, data }, types };
+    };
+    const xy = Float32Array.from({ length: 600 }, (_, i) => (i % 2 ? Math.floor(i / 40) : (i >> 1) % 20));
+    const missing = 'missing or infinite, such as NaN in gene gene17';
+    expect(() => ops.cluster({ matrix: args().matrix, nComps: 10 }, silent)).toThrow(missing);
+    expect(() => ops.markersForAll({ matrix: args().matrix, codes: args().types, nGroups: 3 }, silent)).toThrow(missing);
+    expect(() => ops.compareGroups({ matrix: args().matrix, membership: Uint8Array.from(args().types, (t) => t) }, silent)).toThrow(missing);
+    expect(() => ops.moransI({ matrix: args().matrix, xy }, silent)).toThrow(missing);
+  });
+
   it('finds niches from neighbourhood make-up and leaves cells with no labelled neighbours out', () => {
     // Left half: types 0 and 1 interleaved; right half: type 2 only; one far, unlabelled cell.
     const side = 30;

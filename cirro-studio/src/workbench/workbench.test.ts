@@ -6,6 +6,7 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { CellGraph } from '../analysis/ops';
 import type { NewVersion } from '../data/collection';
 import { PublicProject } from '../data/publicProject';
 import { FIGURE_FORMAT, keepFigure, readFigures, removeFigure, type FigureSpec } from '../figures/spec';
@@ -15,7 +16,7 @@ import { StackEditor } from '../stack/editor';
 import { LayeredStore, MemoryLayer } from '../stack/layeredStore';
 import { FIGURES, LAYER_MANIFEST, RESULTS, UNS_ROOT } from '../stack/manifest';
 import { versionFiles } from '../stack/version';
-import { readGroups, readMatrix } from '../tasks/data';
+import { keepGraph, keptGraph, readExpression, readGroups, readMatrix } from '../tasks/data';
 import { applyEdit, discardDraft, retryOpen, saveDraft, storeOf, useWorkbench, type Workbench } from './workbench';
 
 // The draft is kept in IndexedDB, which the test DOM doesn't have.
@@ -530,5 +531,25 @@ describe('reading the expression matrix', () => {
     expect(await readMatrix(store.wb!.key, store.wb!.handle!)).toBe(matrix);
     expect(await readMatrix(version.wb!.key, version.wb!.handle!)).toBe(matrix);
     expect(reads).toEqual([store.wb!.key]);
+  }, OPEN_TIMEOUT_MS);
+
+  it('keeps what was made of it until another store\'s is read', async () => {
+    const matrix: ExpressionMatrix = { nCells: 1, genes: ['A'], indptr: Float64Array.of(0, 1), indices: Int32Array.of(0), data: Float32Array.of(2) };
+    const graph = { graph: {} } as CellGraph;
+    const [one, two] = [await openDemo('matrix-one'), await openDemo('matrix-two')].map(({ wb }) => {
+      const { key, handle } = wb!;
+      const read = vi.fn(async () => ({ ...matrix }));
+      handle!.source.getDenseMatrixLayout = async () => null;
+      handle!.source.getExpressionMatrix = read;
+      return { key, handle: handle!, read };
+    });
+    const blocks = await readExpression(one.key, one.handle);
+    keepGraph(one.key, graph);
+    expect(await readExpression(one.key, one.handle)).toBe(blocks);
+    expect(keptGraph(one.key)).toBe(graph);
+    await readExpression(two.key, two.handle);
+    expect(keptGraph(one.key)).toBeUndefined();
+    expect(await readExpression(one.key, one.handle)).not.toBe(blocks);
+    expect([one.read, two.read].map((r) => r.mock.calls.length)).toEqual([2, 1]);
   }, OPEN_TIMEOUT_MS);
 });

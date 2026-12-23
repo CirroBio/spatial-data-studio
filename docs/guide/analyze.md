@@ -88,15 +88,20 @@ can't run. An analysis shows that it is running, with **Cancel**, from the momen
 start it. The first gene analysis on a store reads its expression matrix, with a
 progress bar: for the larger public examples that is around 100 MB, about ten seconds on
 a good connection. The page stays usable while it reads, and later analyses of the same
-store, or of any version of it, reuse it. Clustering is the slowest: seconds for tens of thousands of cells, about
-half a minute for 200,000.
+store, or of any version of it, reuse it, until you analyze a different store. Clustering
+is the slowest: seconds for tens of thousands of cells, about half a minute for 200,000.
+Finding clusters again at another resolution takes a few seconds, since only the last step
+is repeated.
+
+An analysis stops when the matrix has missing or infinite values, and names a gene that
+has one.
 
 Some matrices are too large for a browser to hold, such as the gene scores of a spatial
 ATAC-seq section, which have a value for nearly every gene in every cell. **Compare
 groups**, **Marker genes** and **Spatially variable genes** still run on them, reading a
 few hundred genes at a time, and give the same results. Each run reads the matrix again
-(twice, if it holds counts), so expect a minute or more: 3.4 GB for the public AtlasXomics
-stomach sections.
+(twice the first time, if it holds counts), so how long it takes depends on your
+connection: it is 3.4 GB for the public AtlasXomics stomach sections.
 **Find clusters** and **Score** need every gene at once, and say that they can't run.
 
 <details>

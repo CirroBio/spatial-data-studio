@@ -1575,13 +1575,17 @@ Details that make it work:
   adjusts the p-values over every gene. Wider chunks make larger blocks and fewer at once,
   down to one, to keep about 2^26 values in the tab. A test that takes each gene alone
   (Wilcoxon, Moran's I) gives its whole-matrix result this way. Counts need each cell's
-  total over every gene first, which takes a pass of its own. Reports read only the genes
+  total over every gene first, which takes a pass of its own, once per store. A held matrix
+  is tested the same way, in blocks of about 2^22 nonzeros, up to eight at once, so its
+  tests use several cores and copy only the blocks under way. Reports read only the genes
   they draw, each chunk once, and keep them. Clustering and gene-set scores need the matrix
   whole and refuse. A dense matrix that is mostly zeros fits, and is unpacked at most 2^26
-  values at a time on its way to being held. Two clusters of the stomach store compare in
-  about a minute on a fast connection, with the tab's process under 3 GB; one block at a
-  time took over three minutes, since ranking a gene with a value in every cell is slower
-  than reading it.
+  values at a time on its way to being held.
+- **What a run made is kept for the next.** The web app keeps the matrix, its cell totals
+  and the clustering graph (`tasks/data.ts`) of the last store analyzed, and forgets them
+  when another store's matrix is read, since each can run to a gigabyte. Leiden is the only
+  step of clustering that depends on the resolution, so a second run at another one is the
+  `leiden` op over the kept graph: about 1 s against 8 s for 50,000 cells.
 - The image is Viv's own `loadOmeZarrFromStore` over a prefix view of the zip store,
   so the native `MultiscaleImageLayer` path (§9.4) — tiling, cache budget, prefetch,
   channel shader uniforms — is shared verbatim.

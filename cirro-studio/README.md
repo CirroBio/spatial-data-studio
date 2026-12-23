@@ -141,9 +141,9 @@ src/reports/        each analysis's report, drawn from the result kept in uns (s
                     its report (CompositionReport.tsx) live
 src/analysis/       the analyses, run in a Web Worker (ops.ts is the table of operations;
                     client.ts hands the expression matrix over as a transferred copy, which
-                    the worker normalizes in place: the tab holds it twice during a run, not
-                    three and a half times); blocks.ts, the per-gene tests over a matrix
-                    too large to hold, a few blocks of genes at a time; composition.ts, a
+                    the worker normalizes in place: clustering holds it twice, until its PCA
+                    is made); blocks.ts, the per-gene tests a few blocks of genes at a
+                    time, whether the matrix is held or too large to be; composition.ts, a
                     count and a test per pair of groups, runs on the page
 src/charts/         SVG charts (volcano, heatmap, dot plot, bar list, stacked bars,
                     histogram, scree) and the tissue thumbnails reports draw

@@ -262,34 +262,34 @@ export function neighborhoodEnrichment(
   if (neighbors.length !== n * k) throw new RangeError(`expected ${n * k} neighbour indices, got ${neighbors.length}`);
   for (const code of codes) if (code >= nCategories) throw new RangeError(`category code ${code} is outside 0..${nCategories - 1}`);
   const pairCount = nCategories * nCategories;
-  const count = (labels: Int32Array, into: Float64Array) => {
-    into.fill(0);
+  const trial = new Int32Array(pairCount);
+  const countPairs = (labels: Int16Array) => {
+    trial.fill(0);
     for (let i = 0; i < n; i++) {
       const a = labels[i];
       if (a < 0) continue;
+      const row = a * nCategories;
       for (let e = i * k; e < i * k + k; e++) {
         const b = labels[neighbors[e]];
-        if (b >= 0) into[a * nCategories + b]++;
+        if (b >= 0) trial[row + b]++;
       }
     }
   };
-  const counts = new Float64Array(pairCount);
-  count(codes, counts);
+  // Two bytes a label, so that more of the labels these loops jump between stay in cache.
+  const permuted = Int16Array.from(codes);
+  countPairs(permuted);
+  const counts = Float64Array.from(trial);
 
   const labelledCells = Int32Array.from(codes.keys()).filter((i) => codes[i] >= 0);
-  const labels = codes.filter((code) => code >= 0);
-  const permuted = Int32Array.from(codes);
+  const labels = permuted.filter((code) => code >= 0);
   const random = mulberry32(seed);
-  const trial = new Float64Array(pairCount);
   // Welford's running mean and sum of squared deviations.
   const mean = new Float64Array(pairCount);
   const m2 = new Float64Array(pairCount);
   for (let p = 1; p <= permutations; p++) {
     shuffle(labels, random);
-    labelledCells.forEach((cell, t) => {
-      permuted[cell] = labels[t];
-    });
-    count(permuted, trial);
+    for (let t = 0; t < labels.length; t++) permuted[labelledCells[t]] = labels[t];
+    countPairs(permuted);
     for (let c = 0; c < pairCount; c++) {
       const delta = trial[c] - mean[c];
       mean[c] += delta / p;
@@ -327,7 +327,9 @@ export function nicheComposition(codes: Int32Array, nCategories: number, neighbo
 }
 
 /** Lloyd's k-means with k-means++ seeding on row-major n × dim data; labels are
- * renumbered so cluster 0 is the largest. Stops when no point changes cluster. */
+ * renumbered so cluster 0 is the largest. Stops when no point changes cluster. Bounds on
+ * each point's distances (Hamerly 2010) spare measuring the points that can't change
+ * cluster, which leaves the labels as they would be without them. */
 export function kmeans(
   data: Float32Array, n: number, dim: number, nClusters: number, seed: number, maxIter = 300, progress: Progress = silent,
 ): Int32Array {
@@ -373,19 +375,36 @@ export function kmeans(
   const labels = new Int32Array(n).fill(-1);
   const sums = new Float64Array(nClusters * dim);
   const sizes = new Float64Array(nClusters);
+  // At most how far each point is from its own centre, and at least how far from any other.
+  const upper = new Float64Array(n);
+  const lower = new Float64Array(n);
+  // Far more than the bounds' rounding errors add up to.
+  const slack = 1e-9 * data.reduce((largest, v) => Math.max(largest, Math.abs(v)), 0);
+  const previous = new Float64Array(nClusters * dim);
+  const moved = new Float64Array(nClusters);
   for (let iter = 0; iter < maxIter; iter++) {
     let changed = 0;
     for (let i = 0; i < n; i++) {
+      if (iter > 0) {
+        if (upper[i] + slack < lower[i]) continue;
+        upper[i] = Math.sqrt(distanceTo(i, labels[i]));
+        if (upper[i] + slack < lower[i]) continue;
+      }
       let best = 0;
       let bestDistance = Infinity;
+      let secondDistance = Infinity;
       for (let c = 0; c < nClusters; c++) {
         const d = distanceTo(i, c);
         if (d < bestDistance) {
+          secondDistance = bestDistance;
           bestDistance = d;
           best = c;
+        } else if (d < secondDistance) {
+          secondDistance = d;
         }
       }
-      nearest[i] = bestDistance;
+      upper[i] = Math.sqrt(bestDistance);
+      lower[i] = Math.sqrt(secondDistance);
       if (labels[i] !== best) {
         labels[i] = best;
         changed++;
@@ -400,6 +419,8 @@ export function kmeans(
       sizes[c]++;
       for (let t = 0; t < dim; t++) sums[c * dim + t] += data[i * dim + t];
     }
+    if (sizes.includes(0)) for (let i = 0; i < n; i++) nearest[i] = distanceTo(i, labels[i]);
+    previous.set(centres);
     for (let c = 0; c < nClusters; c++) {
       if (sizes[c] > 0) {
         for (let t = 0; t < dim; t++) centres[c * dim + t] = sums[c * dim + t] / sizes[c];
@@ -410,6 +431,18 @@ export function kmeans(
       for (let i = 1; i < n; i++) if (nearest[i] > nearest[far]) far = i;
       setCentre(c, far);
       nearest[far] = 0;
+    }
+    let furthest = 0;
+    for (let c = 0; c < nClusters; c++) {
+      let d = 0;
+      for (let t = c * dim; t < (c + 1) * dim; t++) d += (centres[t] - previous[t]) ** 2;
+      moved[c] = Math.sqrt(d);
+      if (moved[c] > moved[furthest]) furthest = c;
+    }
+    const nextFurthest = moved.reduce((most, d, c) => (c === furthest ? most : Math.max(most, d)), 0);
+    for (let i = 0; i < n; i++) {
+      upper[i] += moved[labels[i]];
+      lower[i] -= labels[i] === furthest ? nextFurthest : moved[furthest];
     }
   }
   progress(1, 'k-means');

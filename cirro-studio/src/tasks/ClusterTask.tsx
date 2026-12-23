@@ -2,6 +2,7 @@
 // graph, Leiden), run in the browser. The labels go into the draft as a group column, and
 // the run is kept with the data and opens as its report.
 import { useState } from 'react';
+import type { ClusterResult } from '../analysis/ops';
 import { useStudio } from '../app/studio';
 import { formatBytes } from '../app/ui';
 import { describeError } from '../cirro/session';
@@ -9,7 +10,7 @@ import type { ClustersSummary } from '../reports/ClustersReport';
 import { openReport } from '../reports/parts';
 import { keepResult } from '../reports/store';
 import { applyEdit } from '../workbench/workbench';
-import { freeName, readMatrix } from './data';
+import { freeName, keepGraph, keptGraph, readMatrix } from './data';
 import { JobStatus, writeObsColumn } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -29,9 +30,19 @@ export default function ClusterTask({ wb, unit }: TaskProps) {
   const run = async () => {
     setProblem(null);
     try {
-      const matrix = await job.prepare('Reading the expression matrix', readMatrix(wb.key, handle, job.prepareProgress));
-      const result = await job.run('cluster', { matrix, resolution });
-      if (!result) return;
+      const made = keptGraph(wb.key);
+      let result: ClusterResult;
+      if (made) {
+        const communities = await job.run('leiden', { graph: made.graph, resolution });
+        if (!communities) return;
+        result = { ...made, ...communities };
+      } else {
+        const matrix = await job.prepare('Reading the expression matrix', readMatrix(wb.key, handle, job.prepareProgress));
+        const clustered = await job.run('cluster', { matrix, resolution });
+        if (!clustered) return;
+        keepGraph(wb.key, clustered);
+        result = clustered;
+      }
       const column = name.trim();
       const clusters = Array.from({ length: result.nClusters }, (_, i) => String(i));
       const note = `Leiden, resolution ${resolution}${result.normalized ? ', counts log-normalized first' : ''}`;
@@ -44,7 +55,7 @@ export default function ClusterTask({ wb, unit }: TaskProps) {
       for (const l of result.labels) if (l >= 0) sizes[l] += 1;
       const summary: ClustersSummary = {
         column, clusters, sizes: Array.from(sizes), cells: result.labels.length, resolution,
-        genes_used: result.genes.length, genes_total: matrix.genes.length, n_comps: result.nComps, normalized: result.normalized, pca_key: pcaKey,
+        genes_used: result.genes.length, genes_total: handle.fields.var_names_count, n_comps: result.nComps, normalized: result.normalized, pca_key: pcaKey,
       };
       const kept = await keepResult(wb.key, handle.tableKey, {
         table: { index: clusters, columns: { size: sizes } },

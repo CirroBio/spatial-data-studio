@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { mulberry32 } from './random';
+import { relabelBySize } from './labels';
+import { mulberry32, randomInt, shuffle } from './random';
 import { kmeans, moransI, neighborhoodEnrichment, nicheComposition, spatialKnn } from './spatial';
 import { adjustedRandIndex, cscFromDense, gaussianBlobs } from './testData';
 
@@ -153,6 +154,34 @@ describe('neighborhoodEnrichment', () => {
     expect(counts.reduce((a, b) => a + b, 0)).toBe(labelledEdges);
   });
 
+  it('gives the z-scores of the permutations counted one pair at a time', () => {
+    const { n, xy, quadrant } = referenceLayout();
+    const codes = quadrant.map((q, i) => (i % 5 === 0 ? -1 : q));
+    const neighbors = spatialKnn(xy, n, 6);
+    const pairs = (labels: Int32Array) => {
+      const counts = new Array<number>(16).fill(0);
+      neighbors.forEach((j, e) => {
+        const i = Math.floor(e / 6);
+        if (labels[i] >= 0 && labels[j] >= 0) counts[labels[i] * 4 + labels[j]]++;
+      });
+      return counts;
+    };
+    const random = mulberry32(3);
+    const labels = codes.filter((c) => c >= 0);
+    const trials = Array.from({ length: 40 }, () => {
+      shuffle(labels, random);
+      let next = 0;
+      return pairs(codes.map((c) => (c < 0 ? -1 : labels[next++])));
+    });
+    const { counts, z } = neighborhoodEnrichment(codes, 4, neighbors, 6, 40, 3);
+    expect(Array.from(counts)).toEqual(pairs(codes));
+    counts.forEach((count, c) => {
+      const mean = trials.reduce((sum, t) => sum + t[c], 0) / 40;
+      const sd = Math.sqrt(trials.reduce((sum, t) => sum + (t[c] - mean) ** 2, 0) / 40);
+      expect(z[c]).toBeCloseTo((count - mean) / sd, 9);
+    });
+  });
+
   it('is reproducible for a seed', () => {
     const { n, xy, quadrant } = referenceLayout();
     const neighbors = spatialKnn(xy, n, 6);
@@ -160,11 +189,75 @@ describe('neighborhoodEnrichment', () => {
   });
 });
 
+/** `kmeans` with every distance measured in every iteration. */
+function plainKmeans(data: Float32Array, n: number, dim: number, nClusters: number, seed: number): { labels: Int32Array; emptied: number } {
+  const random = mulberry32(seed);
+  const point = (i: number) => Array.from(data.subarray(i * dim, (i + 1) * dim));
+  const distance = (i: number, centre: number[]) => centre.reduce((d, v, t) => d + (data[i * dim + t] - v) ** 2, 0);
+  const cells = Array.from({ length: n }, (_, i) => i);
+  const centres = [point(randomInt(random, n))];
+  while (centres.length < nClusters) {
+    const nearest = cells.map((i) => Math.min(...centres.map((c) => distance(i, c))));
+    const total = nearest.reduce((a, b) => a + b, 0);
+    let pick = randomInt(random, n);
+    if (total > 0) {
+      let target = random() * total;
+      const at = nearest.findIndex((d) => (target -= d) <= 0 && d > 0);
+      if (at >= 0) pick = at;
+    }
+    centres.push(point(pick));
+  }
+  let labels = new Int32Array(n).fill(-1);
+  let emptied = 0;
+  for (;;) {
+    const distances = cells.map((i) => centres.map((c) => distance(i, c)));
+    const next = Int32Array.from(distances, (d) => d.indexOf(Math.min(...d)));
+    if (next.every((c, i) => c === labels[i])) return { labels: relabelBySize(labels), emptied };
+    labels = next;
+    const nearest = distances.map((d) => Math.min(...d));
+    for (let c = 0; c < nClusters; c++) {
+      const members = cells.filter((i) => labels[i] === c);
+      if (members.length) {
+        centres[c] = centres[c].map((_, t) => members.reduce((sum, i) => sum + data[i * dim + t], 0) / members.length);
+        continue;
+      }
+      emptied++;
+      const far = nearest.indexOf(Math.max(...nearest));
+      centres[c] = point(far);
+      nearest[far] = 0;
+    }
+  }
+}
+
 describe('niches', () => {
   it('describes each neighbourhood by its category fractions, counting the cell itself', () => {
     const codes = Int32Array.from([0, 1, 1, -1]);
     const neighbors = Int32Array.from([1, 2, 0, 3, 3, 0, 1, 2]);
     expect(Array.from(nicheComposition(codes, 2, neighbors, 2))).toEqual([1 / 3, 2 / 3, 1 / 2, 1 / 2, 1 / 2, 1 / 2, 0, 1].map(Math.fround));
+  });
+
+  it('k-means gives the labels of measuring every distance every time', () => {
+    const random = mulberry32(10);
+    const scattered = Float32Array.from({ length: 900 * 3 }, () => random() * 1000);
+    // As neighbourhood fractions are: many of them equal.
+    const fractions = Float32Array.from({ length: 900 * 3 }, () => Math.floor(random() * 4) / 11);
+    for (const data of [scattered, fractions]) {
+      for (const k of [1, 2, 9, 60]) {
+        for (let seed = 0; seed < 4; seed++) expect(kmeans(data, 900, 3, k, seed), `k ${k}, seed ${seed}`).toEqual(plainKmeans(data, 900, 3, k, seed).labels);
+      }
+    }
+  });
+
+  it.each([
+    // Found by search: random points seldom leave a centre with none.
+    ['a centre that loses its last point', 8, 1902, (random: () => number) => random() * 1000],
+    ['more centres than different points', 8, 0, (random: () => number) => Math.floor(random() * 2)],
+  ])('k-means restarts %s where measuring every distance would', (_, k, seed, coordinate) => {
+    const random = mulberry32(10);
+    const data = Float32Array.from({ length: 60 }, () => coordinate(random));
+    const plain = plainKmeans(data, 30, 2, k, seed);
+    expect(plain.emptied).toBeGreaterThan(0);
+    expect(kmeans(data, 30, 2, k, seed)).toEqual(plain.labels);
   });
 
   it('k-means recovers separated blobs, largest cluster first', () => {
