@@ -821,9 +821,10 @@ to remember which images it already resolved, so this locality check — and any
 rebuild it forces — only ever happens once per element per session: idempotent for
 reload (a store already under `WORK_DIR` is a no-op) and for a reshaping compute that
 adopts a new object carrying the same already-normalized refs forward. Element
-coordinate transforms are preserved so §9.3 reconciliation still holds, and because
-the rebound in-memory elements are tile-chunked, `save` (§13) inherits the tile
-chunking too. The cache dir shares the `extract_dir` lifecycle — cleaned on close,
+coordinate transforms are preserved so §9.3 reconciliation still holds, and the
+cache store is then sharded exactly as a checkpoint is (§14.1), by moving its encoded chunks
+into shards rather than encoding them again, so a full `save` (§13) takes these files as
+they are. The cache dir shares the `extract_dir` lifecycle — cleaned on close,
 ownership transferred to a subset child (§8.3).
 
 Two-tier memory safety for rendering: image compositing is capped by a global
@@ -955,8 +956,11 @@ A server-composited WebP **thumbnail** endpoint (`/image/{element}/thumbnail`) r
 only by the DataInspector element preview — not by the canvas. See `docs/CONTRACT.md` for the
 info/route schemas.
 
-The `raster_store` route reads one compressed chunk file per browser request, so a
-pan back over already-seen tiles would re-read each chunk under the session read lock.
+The `raster_store` route reads only the bytes a request names: a tiled image and a saved
+checkpoint are both sharded, so their tiles are ranges of files of up to ~100 MB. An image
+left in another layout, already tile-chunked when it was opened, is one compressed chunk
+file per request, and a pan back over already-seen tiles would re-read each chunk under the
+session read lock.
 A byte-budgeted server-side LRU of raw chunk bytes (`SDS_RASTER_CHUNK_CACHE_MB`, default
 256; `imaging._raster_chunk_cache`) caps that repeat cost. It is keyed by `(id(sdata),
 element, key)` so it is evicted on the same object-adoption/close boundary as the tile
@@ -1422,15 +1426,17 @@ the store as plain SpatialData (§14.2), which reads each boundary element whole
 by viewport and reads genes from the whole matrix, and without consolidated metadata it could not even name the table, because
 a Zarr v3 store carries no child index.
 
-- **`_shard_rasters`** rewrites image/label arrays with the Zarr v3 sharding codec
-  (inner chunk `_SHARD_INNER` 512, shard `_SHARD_SIZE` 4096), region-by-region so
-  peak memory is one shard rather than a whole multi-GB level. The inner chunk stays
-  **one channel** (`(1, 512, 512)`), matching what `rasters.normalize_rasters` writes
-  (§9.3): Viv requests tiles per channel, and a multi-channel inner chunk would
-  decode every channel to serve one. Sharding is about the *zip central directory* —
-  the browser downloads it in full before the first tile, and an unsharded Xenium s0
-  puts tens of thousands of entries in it. On the Visium test checkpoint it took the
-  image from 2172 entries to 22, and slightly *reduced* total size.
+- **`shard_rasters`** rewrites image/label arrays with the Zarr v3 sharding codec
+  (inner chunk `_SHARD_INNER` 512, shard `_SHARD_SIZE` 4096). A level already chunked at 512
+  has its encoded chunks moved into the shards; any other is re-encoded region by region,
+  so peak memory is one shard rather than a whole multi-GB level. It runs when an image is
+  tiled at import, and at a save only for rasters not already stored this way. The inner
+  chunk stays **one channel** (`(1, 512, 512)`), matching what `rasters.normalize_rasters`
+  writes (§9.3): Viv requests tiles per channel, and a multi-channel inner chunk would
+  decode every channel to serve one. Sharding is about the *zip central directory* — the
+  browser downloads it in full before the first tile, and an unsharded Xenium s0 puts tens
+  of thousands of entries in it. On the Visium test checkpoint it took the image from 2172
+  entries to 22, and slightly *reduced* total size.
 - **`_index_shapes`** rewrites each polygonal `shapes/<el>/shapes.parquet` as
   spatially indexed GeoParquet 1.1, so the browser can range-read a viewport's
   boundaries. spatialdata writes them with a bare `to_parquet()`: WKB geometry, snappy,
@@ -2036,6 +2042,12 @@ session picker's delete) keys off that row's own lock instead.
   job** (§24.5) so it captures a consistent snapshot serialized against in-flight
   compute. Saving blocks the UI behind a spinner; a Stop button cancels it while still
   queued (a save already writing to disk can't be interrupted).
+- **Full save:** a raster whose levels are still the untouched files of a stored element in
+  the checkpoint layout is not encoded again (`store._write_store`). Its metadata is written
+  from the live object and its files are linked in: symlinks in the temporary store a
+  `.zarr.zip` is made from, hard links (or copies across filesystems) for a `.zarr`
+  directory. A cropped, trimmed or computed raster, or one in another layout, is encoded in
+  full.
 - **Incremental save:** a session loaded from a `.zarr.zip` is unpacked into a writable
   directory store (its `extract_dir`) that backs the live object. Re-saving such a
   session rewrites only the elements that changed since the last save — a changed

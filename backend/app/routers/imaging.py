@@ -100,10 +100,10 @@ async def raster_store(sid: str, element: str, path: str, request: Request):
         # (session.py::_run_call), perform_subset, and close() all rmtree/replace the
         # raster cache dir under the write lock, so reading the bytes into memory here
         # (rather than streaming a FileResponse lazily after the handler returns) is what
-        # guarantees the store can't be deleted mid-read. A freshly tiled image is one
-        # 512-chunk per file, requested whole and cached; a saved checkpoint is sharded
+        # guarantees the store can't be deleted mid-read. The store is sharded
         # (persistence/store.py), so its files run to ~100 MB and only the bytes asked
-        # for are read.
+        # for are read. An image left in another layout (a store already tile-chunked
+        # when it was opened) is one chunk per file, requested whole and cached.
         store_dir = sess.raster_stores.get(element)
         if store_dir is None or not Path(store_dir).is_dir():
             return None

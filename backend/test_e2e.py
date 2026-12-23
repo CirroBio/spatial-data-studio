@@ -3,6 +3,7 @@ Exercises: load -> compute -> compute -> Arrow fetch -> plot -> save -> reload.
 """
 import contextlib
 import datetime
+import errno
 import importlib.util
 import io
 import json
@@ -3267,6 +3268,254 @@ def run_sharded_raster_range_flow(client, checkpoint_path):
     print(f"[ok] raster route read ranges out of a {size / 1e6:.1f} MB shard without loading it")
 
 
+def run_save_reuses_rasters_flow(client):
+    """A freshly tiled image is stored as a checkpoint stores it, and a save puts those
+    files in the new store instead of encoding the pixels again. What it writes here is byte
+    for byte what the full write gives, including a transform moved since the import. A
+    raster that is not wholly on disk that way (cropped, changed, trimmed, another layout,
+    Zarr v2) is still encoded, a read-only source doesn't make a read-only copy, and a
+    session closed during a save doesn't take the files with it."""
+    import zipfile
+    from unittest import mock
+
+    import numpy as np
+    import spatialdata as sd
+    import zarr
+    from spatialdata._io.format import SpatialDataContainerFormatV01
+    from spatialdata.transformations import Scale, set_transformation
+    from app import imaging
+    from app.deps import MANAGER
+    from app.persistence import store
+    from app.sessions import appstate
+
+    def files(root):
+        return {str(p.relative_to(root)): p.read_bytes()
+                for p in pathlib.Path(root).rglob("*") if p.is_file()}
+
+    def pixels(el):
+        levels = len(imaging.scale_names(el)) if imaging.is_multiscale(el) else 1
+        return [imaging.level_array(el, i).data.compute() for i in range(levels)]
+
+    def assert_same_pixels(el, saved):
+        want, got = pixels(el), pixels(saved)
+        assert len(want) == len(got) and all(map(np.array_equal, want, got))
+
+    sid = new_session(client, XENIUM)
+    sess = MANAGER.get(sid)
+    sdata = sess.sdata
+    image, label = next(iter(sdata.images)), next(iter(sdata.labels))
+    cache = pathlib.Path(sess.raster_stores[image], "images", image)
+    codecs = json.loads((cache / "s0" / "zarr.json").read_text())["codecs"]
+    assert [c["name"] for c in codecs] == ["sharding_indexed"], codecs
+    set_transformation(sdata.images[image], Scale([2.0, 3.0], axes=("x", "y")), "moved")
+    app_state = appstate.fresh()
+
+    with tempfile.TemporaryDirectory(dir=str(config.DATA_DIR)) as d:
+        linked, encoded = os.path.join(d, "linked.zarr"), os.path.join(d, "encoded.zarr")
+        with mock.patch.object(store, "_zstd_level", side_effect=AssertionError("re-encoded")):
+            archive = store.save_spatialdata(sdata, os.path.join(d, "a.zarr.zip"), app_state)
+            store.save_spatialdata(sdata, linked, app_state)
+        with mock.patch.object(store, "_checkpoint_levels", return_value=None):
+            store.save_spatialdata(sdata, encoded, app_state)
+        want = files(encoded)
+        assert files(linked) == want
+        with zipfile.ZipFile(archive) as zf:
+            assert {n: zf.read(n) for n in zf.namelist()} == want
+        assert not any(p.is_symlink() for p in pathlib.Path(linked).rglob("*"))
+        saved = sd.read_zarr(linked)
+        assert "moved" in sd.transformations.get_transformation(saved.images[image], get_all=True)
+
+        # A store opened by a relative path, as the CLI may.
+        relative = store.save_spatialdata(sd.read_zarr(os.path.relpath(linked)),
+                                          os.path.join(d, "relative.zarr.zip"), app_state)
+        with zipfile.ZipFile(relative) as zf:
+            assert zf.read(f"images/{image}/s0/zarr.json") == want[f"images/{image}/s0/zarr.json"]
+
+        # Rewriting a chunk of the saved store must not reach the session's own file.
+        shard = next(p for p in (cache / "s0" / "c").rglob("*") if p.is_file())
+        before = shard.read_bytes()
+        zarr.open_array(os.path.join(linked, "images", image, "s0"), mode="r+")[..., :512, :512] = 7
+        assert shard.read_bytes() == before, "a saved store shares writes with the session's cache"
+
+        # Folders copied read-only from their source would stop the second and third saves.
+        level_dirs = [p for p in cache.rglob("*") if p.is_dir()]
+        for p in level_dirs:
+            p.chmod(0o555)
+        try:
+            for _ in range(3):
+                store.save_spatialdata(sdata, os.path.join(d, "again.zarr"), app_state)
+        finally:
+            for p in level_dirs:
+                p.chmod(0o755)
+        assert not [p.name for p in pathlib.Path(d).iterdir() if p.name.startswith("again.zarr.")]
+
+        level0 = imaging.level_array(sdata.images[image], 0)
+        label0 = imaging.level_array(sdata.labels[label], 0)
+        v2 = os.path.join(d, "v2.zarr")
+        sd.SpatialData(images={image: sdata.images[image]}, labels={label: sdata.labels[label]}).write(
+            v2, sdata_formats=[SpatialDataContainerFormatV01()])
+        others = {
+            "cropped": sd.SpatialData(images={image: level0.isel(y=slice(100, 1500), x=slice(0, 900))}),
+            "cropped label": sd.SpatialData(labels={label: label0.isel(y=slice(100, 1500), x=slice(0, 900))}),
+            "changed label": sd.SpatialData(labels={label: label0.copy(data=label0.data + 1)}),
+            "trimmed": sd.SpatialData(images={image: store.trim_pyramid(sdata.images[image], 1)}),
+            "another layout": sd.read_zarr(XENIUM),
+            "zarr v2": sd.read_zarr(v2),
+        }
+        for case, other in others.items():
+            path = os.path.join(d, f"{case}.zarr.zip")
+            store.save_spatialdata(other, path, app_state)
+            back, _, _, extracted, _ = store.load_spatialdata(path)
+            for kind in ("images", "labels"):
+                for name, el in getattr(other, kind).items():
+                    assert_same_pixels(el, getattr(back, kind)[name])
+            shutil.rmtree(extracted)
+
+        want = pixels(sdata.images[image])
+        path = os.path.join(d, "closed.zarr.zip")
+        zipping, real_zip_dir = threading.Event(), store._zip_dir
+
+        def slow_zip_dir(*args):
+            zipping.set()
+            time.sleep(1)
+            return real_zip_dir(*args)
+
+        with mock.patch.object(store, "_zip_dir", slow_zip_dir):
+            assert client.post(f"/api/sessions/{sid}/save", json={"path": path}).status_code == 200
+            assert zipping.wait(60), "the save never reached the archive"
+            assert client.delete(f"/api/sessions/{sid}").status_code == 200
+        assert not cache.exists(), "closing the session left its raster cache behind"
+        back, _, _, extracted, _ = store.load_spatialdata(path)
+        assert all(map(np.array_equal, want, pixels(back.images[image])))
+        shutil.rmtree(extracted)
+    print(f"[ok] a save reused the {len(want)} levels of a freshly tiled image, byte for byte")
+
+
+def run_reshard_check():
+    """`_reshard_array` leaves the files zarr's own sharding writer would, whether it moves
+    encoded chunks into the shards (chunks already the size of the inner ones) or encodes
+    them again: with partial edge chunks, chunks and a whole shard that hold only the fill
+    value (which are not stored), and a label's two axes as well as an image's three."""
+    from unittest import mock
+
+    import numpy as np
+    import zarr
+    from app.persistence import store
+
+    def files(root):
+        return {str(p.relative_to(root)): p.read_bytes()
+                for p in pathlib.Path(root).rglob("*") if p.is_file()}
+
+    image = np.random.default_rng(0).integers(0, 50, (2, 4700, 5000), dtype="uint16")
+    image[:, 4096:, 4096:] = 0
+    image[1, :600, :1100] = 0
+    for pixels, dims in ((image, ("c", "y", "x")), (image[0].astype("uint32"), ("y", "x"))):
+        inner, shard = store._shard_layout(pixels.shape)
+        with tempfile.TemporaryDirectory(dir=str(config.WORK_DIR)) as d:
+            codec = zarr.codecs.ZstdCodec(level=0)
+            expected = zarr.create_array(os.path.join(d, "expected"), shape=pixels.shape, chunks=inner,
+                                         shards=shard, dtype=pixels.dtype, dimension_names=dims,
+                                         compressors=codec)
+            expected[...] = pixels
+            for name, chunks, moved in (("same", inner, True), ("other", (*inner[:-1], 300), False)):
+                path = os.path.join(d, name)
+                zarr.create_array(path, shape=pixels.shape, chunks=chunks, dtype=pixels.dtype,
+                                  dimension_names=dims, compressors=codec)[...] = pixels
+                with mock.patch.object(store, "_join_chunks", wraps=store._join_chunks) as join:
+                    store._reshard_array(path)
+                assert join.called == moved, (name, dims)
+                assert files(path) == files(os.path.join(d, "expected")), (name, dims)
+                assert np.array_equal(zarr.open_array(path, mode="r")[...], pixels), (name, dims)
+    print("[ok] resharding leaves the files zarr's sharding writer would")
+
+
+def run_reshard_disk_full_check():
+    """A chunk that a filling disk takes only part of fails the reshard, and is not deleted;
+    the moves still running then finish on the shard, not on whatever file opens next."""
+    from unittest import mock
+
+    import numpy as np
+    import zarr
+    from app.persistence import store
+
+    real_pwrite = os.pwrite
+    written_to = []
+    all_running = threading.Barrier(4)  # a move that hasn't started is cancelled instead
+
+    def filling_disk(fd, encoded, offset):
+        all_running.wait(30)
+        if offset == 0:
+            return real_pwrite(fd, encoded[:-1], offset)
+        time.sleep(0.2)
+        written_to.append(os.fstat(fd).st_ino)
+        return real_pwrite(fd, encoded, offset)
+
+    with tempfile.TemporaryDirectory(dir=str(config.WORK_DIR)) as d:
+        path = os.path.join(d, "s0")
+        pixels = np.random.default_rng(0).integers(0, 50, (1024, 1024), dtype="uint16")
+        zarr.create_array(path, shape=pixels.shape, chunks=(512, 512), dtype=pixels.dtype,
+                          compressors=zarr.codecs.ZstdCodec(level=0))[...] = pixels
+        with mock.patch.object(os, "pwrite", filling_disk):
+            try:
+                store._reshard_array(path)
+            except OSError as e:
+                assert e.errno == errno.ENOSPC, e
+            else:
+                raise AssertionError("a partly written chunk passed for a whole one")
+        assert os.path.exists(os.path.join(path, "c", "0", "0")), "the chunk was deleted"
+        shard = os.stat(os.path.join(path + ".resharded", "c", "0", "0")).st_ino
+        assert written_to == [shard] * 3, (written_to, shard)
+    print("[ok] a chunk only partly written fails the reshard")
+
+
+def run_unsafe_archive_entry_check():
+    """A hash-named archive's entries land inside the extraction directory or not at all,
+    whatever their names: `../`, absolute, a sibling that shares the directory's prefix,
+    or a path through an entry stored as a symlink."""
+    import stat
+    import zipfile
+    from app.persistence import store
+
+    with tempfile.TemporaryDirectory(dir=str(config.WORK_DIR)) as d:
+        outside = pathlib.Path(d, "outside")
+        outside.mkdir()
+        extract_dir = pathlib.Path(d, "x")
+
+        def extract(*entries):
+            shutil.rmtree(extract_dir, ignore_errors=True)
+            extract_dir.mkdir()
+            path = os.path.join(d, "a.zarr.zip")
+            with zipfile.ZipFile(path, "w") as zf:
+                for entry, body in entries:
+                    zf.writestr(entry, body)
+            return store._extract_zip_verifying(path, str(extract_dir), "0" * store.HASH_LEN)
+
+        for name in ("../outside/evil", "a/../../outside/evil", f"{outside}/evil", "../x-evil/f",
+                     "..", "../outside/"):
+            try:
+                extract((name, b"evil"))
+            except ValueError as e:
+                assert "escapes extract dir" in str(e), e
+            else:
+                raise AssertionError(f"extracted an archive entry named {name!r}")
+        link = zipfile.ZipInfo("link")
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        extract((link, str(outside)))
+        assert (extract_dir / "link").is_file() and not (extract_dir / "link").is_symlink()
+        try:
+            extract((link, str(outside)), ("link/evil", b"evil"))
+        except OSError:
+            pass
+        else:
+            raise AssertionError("wrote an entry through a symlink entry")
+        assert not list(outside.iterdir()) and not pathlib.Path(d, "x-evil").exists()
+
+        extract(("a/b/../c", b"kept"), ("..a/d..", b"kept"))
+        assert (extract_dir / "a" / "c").read_bytes() == b"kept"
+        assert (extract_dir / "..a" / "d..").read_bytes() == b"kept"
+    print("[ok] archive entries that would leave the extraction directory are refused")
+
+
 def run_cell_index_rule_check():
     """`geometry.cell_index` against its rule written out as dict lookups (which
     `plainSpatialData.ts:cellIndexOf` also follows), on the label types and repeats a
@@ -4767,6 +5016,10 @@ def main():
         run_incremental_save_flow(client, out)
         run_display_edit_during_save_flow(client, out)
         run_sharded_raster_range_flow(client, out)
+        run_save_reuses_rasters_flow(client)
+        run_reshard_check()
+        run_reshard_disk_full_check()
+        run_unsafe_archive_entry_check()
         run_killed_worker_flow(client)
         run_worker_killed_sending_check()
         run_compute_worker_reuse_check()

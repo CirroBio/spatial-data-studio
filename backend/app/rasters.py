@@ -15,7 +15,8 @@ doesn't stream). One channel per chunk is the standard OME-NGFF layout Viv reads
 rebuilt elements are written to a per-session cache store (so the tiny-window reads
 actually hit tile-sized store chunks, which an in-memory rechunk alone can't
 achieve) and the live SpatialData is rebound to lazy refs into it. The caller owns
-the returned dir for cleanup.
+the returned dir for cleanup. The cache store has a checkpoint's sharded layout, so that
+a save takes these files as they are (`persistence/store.py::_write_store`).
 
 Each element's rebuild runs in the compute pool (`_child_rebuild`), not in the API
 process — it is the same GIL-isolation argument registry/kernel.py makes for compute,
@@ -36,6 +37,7 @@ from spatialdata.transformations import get_transformation
 
 from . import imaging
 from .config import config
+from .persistence.store import shard_rasters
 from .sessions import compute_pool
 
 TILE = imaging.TILE_SIZE
@@ -117,8 +119,10 @@ def _child_rebuild(el, kind: str, name: str, store: str) -> None:
     bounded by the largest single element — in the worker rather than the API
     process."""
     with dask.config.set(scheduler="threads", num_workers=config.RASTER_REBUILD_WORKERS):
-        rebuilt = _rebuild(el, is_label=(kind == "labels"))
-        sd.SpatialData(**{kind: {name: rebuilt}}).write(store)
+        rebuilt = sd.SpatialData(**{kind: {name: _rebuild(el, is_label=(kind == "labels"))}})
+        rebuilt.write(store, consolidate_metadata=False)
+        shard_rasters(store)
+        rebuilt.write_consolidated_metadata()
     del rebuilt
     gc.collect()
 

@@ -682,7 +682,8 @@ race a store deletion. A byte-budgeted server-side LRU of the raw chunk bytes
 (`SDS_RASTER_CHUNK_CACHE_MB`, default 256; `imaging._raster_chunk_cache`, evicted by
 `evict_caches` on the same adoption/close boundary as the tile cache) short-circuits the
 re-read when a pan returns over already-seen tiles. Only whole-file requests use that cache:
-a range, which is how a saved checkpoint's ~100 MB shards are read, reads just its bytes,
+a range, which is how the ~100 MB shards of a tiled image or saved checkpoint are read,
+reads just its bytes,
 and a matching `If-None-Match` is answered before any read.
 
 It expects a `.venv-introspect/` virtualenv at the repo root (Python 3.11; squidpy
@@ -979,7 +980,11 @@ is the first suspect.
   `run_xenium_subset_space_flow` covers micron spots against a pixel 'global'), the
   client-compositing raster route + `/info` manifest (raw zarr served with Range
   206) on `xenium.zarr`, byte ranges out of a sharded raster
-  (`run_sharded_raster_range_flow`), a killed compute worker failing only its own
+  (`run_sharded_raster_range_flow`), a full save reusing a tiled image's files byte for byte
+  (`run_save_reuses_rasters_flow`), resharding matching zarr's own writer
+  (`run_reshard_check`) and failing on a chunk a full disk took only part of
+  (`run_reshard_disk_full_check`), unsafe archive entry names refused
+  (`run_unsafe_archive_entry_check`), a killed compute worker failing only its own
   job, and an import that loses its worker ending errored (`run_killed_worker_flow`), idle
   workers giving their memory back before a job, import or load is refused
   (`run_idle_workers_released_flow`), a worker reused at full threads and replaced once too
@@ -1014,8 +1019,8 @@ is the first suspect.
   `nextflow/bin/dataset_metrics.py` on that checkpoint and asserts it summarises the
   chosen table rather than whichever sorts first.
 - `cd backend && PYTHONPATH=. python test_compression.py` — dataset-free unit test
-  for `SelectiveGZipMiddleware`: which content types compress, round-trip/passthrough
-  correctness, and the regression guard that gzip runs off the event loop (a
+  for `SelectiveGZipMiddleware`: which content types compress and at which gzip
+  level, round-trip/passthrough correctness, and the regression guard that gzip runs off the event loop (a
   concurrent request is not stalled for the whole compress on the single worker).
 - `nextflow lint nextflow/` — Nextflow's own linter over every `.nf` and
   `nextflow.config` in the repo. Required to be clean (see `CLAUDE.md`): it catches what

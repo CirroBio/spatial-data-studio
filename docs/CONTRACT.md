@@ -121,7 +121,9 @@ Responses whose content type is `application/vnd.apache.arrow.stream` or
 or on the `*` that would otherwise cover it is a refusal and the body goes out as
 identity. Every response of those two content types carries `Vary: Accept-Encoding`,
 gzipped or not, so a shared cache keeps the two representations apart; browsers decode
-transparently. The gene/obs columns and rounded GeoArrow polygons compress heavily; the
+transparently. Arrow bodies use gzip level 1 and JSON level 6: on a 140,000-cell table
+level 1 takes about a fifth of the time for about a sixth more bytes. The gene/obs columns
+and rounded GeoArrow polygons compress heavily; the
 already-compressed WebP tiles, the Range-served raster chunks
 (`application/octet-stream`), and the `text/event-stream` SSE channel are deliberately
 left untouched so Range semantics and live streaming are preserved.
