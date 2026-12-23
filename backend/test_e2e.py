@@ -5016,7 +5016,6 @@ def main():
         run_incremental_save_flow(client, out)
         run_display_edit_during_save_flow(client, out)
         run_sharded_raster_range_flow(client, out)
-        run_save_reuses_rasters_flow(client)
         run_reshard_check()
         run_reshard_disk_full_check()
         run_unsafe_archive_entry_check()
@@ -5063,6 +5062,8 @@ def main():
         run_steinbock_channel_names_flow(client)
         if have_fixture(XENIUM, "subset coordinate-space flow"):
             run_xenium_subset_space_flow(client)
+        if have_fixture(XENIUM, "raster-reuse save flow"):
+            run_save_reuses_rasters_flow(client)
         if have_fixture(XENIUM, "segmentation flow"):
             run_segmentation_flow(client)
         if have_fixture(XENIUM, "raster flow"):

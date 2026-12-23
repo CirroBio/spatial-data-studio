@@ -45,7 +45,19 @@ describe('analysis ops', () => {
 
   it('frees the matrix it owns once clustering has no more use for it', () => {
     const { matrix } = simulatedTypes(3, 300, 60, 10, 2);
-    ops.cluster({ matrix, nComps: 10 }, silent);
+    // Node 20 has no `transfer`, as an older browser doesn't.
+    const missing = !('transfer' in ArrayBuffer.prototype);
+    if (missing) {
+      Object.defineProperty(ArrayBuffer.prototype, 'transfer', {
+        configurable: true,
+        value(this: ArrayBuffer) { return structuredClone(this, { transfer: [this] }); },
+      });
+    }
+    try {
+      ops.cluster({ matrix, nComps: 10 }, silent);
+    } finally {
+      if (missing) Reflect.deleteProperty(ArrayBuffer.prototype, 'transfer');
+    }
     expect(matrix.data).toHaveLength(0);
     expect(matrix.indices).toHaveLength(0);
   });

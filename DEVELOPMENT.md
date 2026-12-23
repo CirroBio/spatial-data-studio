@@ -997,10 +997,10 @@ is the first suspect.
   own cell across FOVs, before and after a cell filter (`run_cosmx_cell_outlines_flow`),
   and rendering a snapshot figure end to end
   (preview, PDF+PNG render with the minimap inset, gallery list, download, embedded
-  metadata, delete — `run_snapshot_flow`). The six Xenium-backed flows (zarr-import,
-  custom methods, segmentation, raster, raster-survives-reshape, xenium subset-space)
-  skip with a `[skip]` line when their fixture is absent, so CI runs only the
-  Visium-backed subset; regenerate the Xenium fixtures locally via
+  metadata, delete — `run_snapshot_flow`). The seven Xenium-backed flows (zarr-import,
+  custom methods, segmentation, raster, raster-survives-reshape, raster-reuse save,
+  xenium subset-space) skip with a `[skip]` line when their fixture is absent, so CI runs
+  only the Visium-backed subset; regenerate the Xenium fixtures locally via
   `scripts/prepare_xenium_*.py` to exercise them.
 - `cd backend && python test_cli.py` — offline CLI round trip: loads
   `visium_hne.zarr`, runs a compute + plot recipe headlessly, and asserts the output
