@@ -396,7 +396,9 @@ It then binds and coerces params (validate against JSON Schema, coerce JSON→Py
 resolve convention-bound references against the **current** object — validate-on-
 dequeue), applies the managed pins from the Term Dictionary, enters an execution
 context (per-job log capture, key-set snapshot for the structural diff), invokes the
-callable, and handles the effect by class:
+callable, and handles the effect by class. The whole `SpatialData` is sent to the compute
+worker only when the function takes one: most take the table alone, and the boundary
+geometries beside it are often several times its size.
 
 - **compute** → object mutated in place; compute the structural diff (after − before).
   If it returns a data object (always-copies despite pinned `copy=False`), adopt it as
@@ -405,7 +407,9 @@ callable, and handles the effect by class:
   e.g. `sc.pp.filter_cells` / `filter_genes`), the same whole-object adoption applies:
   the facet-merge writeback can only carry same-length columns back, so a shortened
   column would index-align and silently NaN-fill the dropped rows (corrupting integer
-  keys like a table's `instance_key`). Both are uniform fallbacks, not per-function
+  keys like a table's `instance_key`). When only the table was sent, the object to adopt
+  is the live one with the new table in place and every other element shared
+  (`kernel._with_reshaped_table`). Both are uniform fallbacks, not per-function
   branches. An adopted object's tables stop annotating any region element none of their
   rows belong to any more (`transform.prune_table_regions`): a filter can empty a whole
   region — a CosMx FOV of zero-count cells — and spatialdata refuses to write a table
@@ -846,7 +850,8 @@ for every visible channel.
 **Client-side (Viv) compositing — the only canvas image path.** The browser composites the
 image on the **GPU** with Viv's own `MultiscaleImageLayer`: it reads the session's normalized
 raster **Zarr v3** store directly — zarrita over a byte-range route
-`GET /api/sessions/{id}/raster/{element}/{key}` (Range/HEAD) — and blends channels additively
+`GET /api/sessions/{id}/raster/{element}/{key}` (Range/HEAD; a range reads only its own
+bytes, since a saved checkpoint's shards run to ~100 MB) — and blends channels additively
 on black, with per-channel color and contrast as shader uniforms, so contrast/color/visibility
 edits are instant with no server round-trip. An RGB/H&E image is composited the same way, its
 three channels just defaulting to red/green/blue (so the additive blend reproduces true color)
@@ -1894,9 +1899,11 @@ structures). Therefore: **monitor closely, expose live, guard at boundaries.**
   duration, and the largest raster during an ingest re-tile (§9.3) — so process-local RSS
   is blind to it and admission would keep saying yes while the container filled. The
   cgroup charges shared pages (interpreter, libraries) once, whereas summing each
-  process's RSS charges them once *per worker*: ~324 MB of mostly-shared RSS per idle
-  worker, which across a core-count-sized pool invents gigabytes of pressure that isn't
-  there. Reclaimable page cache is excluded — reading a multi-GB checkpoint fills it, but
+  process's RSS charges them once *per worker*: ~380 MB of mostly-shared RSS per idle
+  worker, which would be pressure that isn't there. Workers stay loaded between jobs
+  (§24.8), so what they keep after one (about 1.2 GB after neighbors and UMAP on
+  140,000 cells; a worker over 2 GB is stopped) is part of the baseline until admission
+  needs it back. Reclaimable page cache is excluded — reading a multi-GB checkpoint fills it, but
   the kernel frees it rather than let us be OOM-killed. Outside a cgroup (local dev) it
   falls back to this process's RSS, where the workers stay invisible. A compute that
   rewrites `X` (§6.4) also ships the new matrix back through the same pickle transfer
@@ -1915,11 +1922,16 @@ structures). Therefore: **monitor closely, expose live, guard at boundaries.**
   boundary gates on.
 - **Load-admission control:** before loading a dataset, estimate its **resident** cost
   from Zarr metadata (tables load eagerly and dominate; images/labels are lazy). If it
-  won't fit in the effective-memory headroom, block the load.
+  won't fit in the effective-memory headroom, once idle compute workers have given
+  theirs back (below), block the load.
 - **Boundary admission (`ADMISSION_PCT`):** if effective usage is already ≥ the threshold,
   refuse to dequeue the next job (and refuse tile renders) and warn. Admission only gates
-  *new* work; an already-running job that spikes is bounded only by the OS hard limit — an
-  OOM kill, after which supervisord restarts the backend — not by any in-process cap.
+  *new* work; an already-running job that spikes is bounded only by the OS hard limit, not
+  by any in-process cap. An OOM kill of the compute worker fails that job and no other; an
+  OOM kill of the API process ends every session, and supervisord restarts it (§23.3).
+  Before refusing a job, an import, a load or a thumbnail, the server stops the compute
+  workers that are running nothing, waits for them to be gone, and measures again
+  (`compute_pool.release_idle`). A worker running a job is never touched.
 
 ### 16.4 Session death
 
@@ -2229,7 +2241,7 @@ closed (a 406 does not auto-reconnect), so SSE remains the path wherever it work
     boundary rather than relying on the UI to hide the control.
 12. The boundary-admission check is always active: new work is refused once effective
     memory reaches `ADMISSION_PCT` of the container limit. An in-flight spike past that is
-    bounded only by the cgroup OOM killer (followed by a supervised restart).
+    bounded only by the cgroup OOM killer (§23.3).
 13. uvicorn runs exactly one worker; sessions are never spread across worker processes.
     This is also what makes the edit lock and viewer presence (§16.5) sound: both live in
     process memory, so a second worker would give each its own idea of who holds a lock.
@@ -2305,10 +2317,15 @@ corollary: this one process is a single point of failure.
 
 ### 23.3 Failure taxonomy & recovery
 
-- **Job-level (common):** bad params, exceptions, `MemoryError` from the ceiling.
-  Contained — caught, job → `FAILED`, log captured, process unaffected.
-- **Process-level (rare):** native segfault, cgroup OOM kill, unhandled fatal error.
-  Kills uvicorn and all in-memory sessions. Supervisor auto-restarts uvicorn (registry
+- **Job-level (common):** bad params, exceptions, `MemoryError`, and the death of the
+  compute worker running the job (an OOM kill, or a native segfault inside a library).
+  Contained: job → `FAILED`, log captured, API process unaffected. Each worker has a
+  loky executor of its own, because an executor that loses a worker fails every job it
+  holds; so no other session's job is affected, and the next job starts a new worker if
+  none is idle. An import that loses its worker ends as an `errored` session.
+- **Process-level (rare):** a native segfault or cgroup OOM kill of the API process itself,
+  or an unhandled fatal error. Kills uvicorn and all in-memory sessions. Supervisor
+  auto-restarts uvicorn (registry
   rebuilds on boot, cheap); the frontend `EventSource` auto-reconnects and re-syncs from
   REST (`useSSE.ts`), once what the server still held has been replayed: the session list,
   the open session (or the subset that replaced it), and what became of its jobs and of a
@@ -2364,8 +2381,8 @@ corollary: this one process is a single point of failure.
   cache size (`SDS_RASTER_CHUNK_CACHE_MB`), checkpoint policy, liveness tuning, edge SSE
   buffering, the default Cirro domain (`CIRRO_BASE_URL`; users supply their own
   credentials from the browser, §15).
-- **Accepted residual risk:** with one container per box, a native segfault takes down
-  all co-resident sessions until restart. Mitigated by fast supervised restart + the
+- **Accepted residual risk:** with one container per box, a native segfault of the API
+  process (not of a compute worker, §23.3) takes down all co-resident sessions until restart. Mitigated by fast supervised restart + the
   checkpoint policy (the primary durability lever), not eliminated. A max-concurrent-
   sessions cap bounds blast radius and memory contention.
 
@@ -2381,7 +2398,7 @@ exclusivity. Everything below maximizes parallelism *around* that narrow window.
 
 1. **Cross-session parallelism (full):** sessions own independent objects, so their
    worker threads run truly in parallel for the GIL-releasing numerical work that
-   dominates `squidpy`/`scanpy`. Unrestricted except by the global thread budget (§24.3).
+   dominates `squidpy`/`scanpy`. Unrestricted except by the number of compute workers (§24.8).
 2. **Per-session read/write lock** (`RWLock`), held only for the commit: the worker runs
    the compute lock-free (the subprocess holds the copy) and takes the **write** lock
    only for the brief commit phase — applying the child's changed facets
@@ -2394,10 +2411,19 @@ exclusivity. Everything below maximizes parallelism *around* that narrow window.
    gives up with a retryable **503** the client re-issues with backoff (`fetchWhenIdle`)
    rather than block past a fronting proxy's origin timeout — but that window is now
    sub-second, not the whole compute.
-3. **Within-job parallelism + global thread budget:** `n_jobs` is surfaced as a form
-   field; a process-wide thread budget (a global semaphore capping concurrent compute
-   jobs + per-job `OMP_NUM_THREADS`/`OPENBLAS_NUM_THREADS`/`NUMBA_NUM_THREADS`) prevents
-   oversubscription across sessions.
+
+   **Displays are outside this lock.** `app_state["displays"]` is replaced, never modified
+   (`Session.edit_displays`), under the bookkeeping lock `_book`, so a display edit does not
+   wait for a save, and does not hold back the readers that would queue behind a waiting
+   writer. A save writes the list it started with, and an edit made meanwhile
+   goes into the next one. Display edits never change `saved`: the browser stores the camera
+   on every pan. A thread that needs both locks takes the read/write lock first,
+   then `_book`, and nothing acquires the read/write lock while holding `_book`.
+3. **Within-job parallelism + thread budget:** `n_jobs` is surfaced as a form
+   field; each compute worker starts with `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`,
+   `MKL_NUM_THREADS` and `NUMBA_NUM_THREADS` set to the CPU allocation (a value already in
+   the environment wins), so a job on a larger host does not start a thread per host core. Processes a job starts
+   for itself divide the budget. Jobs that overlap each have one, and share the cores.
 4. **Non-blocking event loop:** Arrow serialization, sparse-matrix encoding, zarr I/O,
    tile generation, and matplotlib rendering run in a thread-pool executor
    (`run_in_executor`), never inline in the request coroutine.
@@ -2425,7 +2451,15 @@ exclusivity. Everything below maximizes parallelism *around* that narrow window.
    return via the cache store on disk, which the parent reopens lazily. Measured on a
    364 MB checkpoint: time the API spends stalled during someone else's load drops from
    ~1.4 s to ~0.24 s, worst single stall from ~210 ms to ~25 ms.
-8. **Honest limits:** the GIL still serializes any pure-Python hot loop; running jobs are
+8. **Compute workers are kept warm.** One starts with the server. A job takes the most
+   recently used idle worker, and another starts only when all are busy, up to one per
+   allocated core (`SDS_COMPUTE_POOL_WORKERS`; the offline CLI uses one). A new worker
+   spends seconds importing the libraries and then compiles each numba function it meets,
+   so someone working alone stays on one worker, and spare ones cost nothing until jobs
+   overlap. The count is also how many jobs and raster rebuilds run at once across all
+   sessions. A worker is stopped after 15 minutes idle, when it holds more than 2 GB after a
+   job, when admission needs its memory (§16.3), and when its server process exits.
+9. **Honest limits:** the GIL still serializes any pure-Python hot loop; running jobs are
    not interruptible; within-session *mutation* is serial by design (concurrent mutation
    of one object is unsafe and is not attempted); an extract in the read lane reads the
    committed state as of its snapshot, so it can be one operation stale.
@@ -2536,7 +2570,7 @@ A structured adversarial pass over the design. Each item is tagged **Resolved**
   even though the backend was still working. The load now runs as the session's first
   worker job (`Session._run_load`), so the POST returns a `loading` shell at once and the
   client follows `session.loading` to completion. **Resolved** (§17).
-- **Thread oversubscription** across sessions. Global thread budget + per-job thread-count
+- **Thread oversubscription** across sessions. A cap on concurrent jobs + per-job thread-count
   env. **Resolved** (§24.3).
 - **matplotlib pyplot global state** across concurrent plot jobs. Process-global plotting
   lock + Agg. **Resolved** (§4.6).

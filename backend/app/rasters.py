@@ -195,8 +195,8 @@ def normalize_rasters(sdata, progress=None,
     # running them together sums their footprints (all four Xenium rasters at once peak
     # ~8.8 GB) — one at a time keeps the peak at the largest single element (~2.1 GB for
     # the 3.8 GB morphology image). The rebuild itself runs in the compute pool
-    # (_child_rebuild); waiting on the future blocks this worker thread but releases the
-    # GIL, which is the whole point.
+    # (_child_rebuild); waiting for it blocks this worker thread but releases the GIL,
+    # which is the whole point.
     #
     # A failure part-way leaves a half-written cache the caller never receives (it only
     # learns the dir name from this return), so drop it here rather than orphaning tmpfs
@@ -205,8 +205,7 @@ def normalize_rasters(sdata, progress=None,
         for i, (kind, name) in enumerate(todo):
             report(f"Preparing image {i + 1}/{len(todo)}…")
             store = os.path.join(cache_dir, f"{i}.zarr")  # write() needs a non-existing path
-            compute_pool.executor().submit(
-                _child_rebuild, getattr(sdata, kind)[name], kind, name, store).result()
+            compute_pool.run(_child_rebuild, getattr(sdata, kind)[name], kind, name, store)
             getattr(sdata, kind)[name] = getattr(sd.read_zarr(store), kind)[name]
             stores[name] = store
     except BaseException:

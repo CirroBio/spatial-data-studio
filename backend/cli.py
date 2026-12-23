@@ -299,6 +299,9 @@ def main(argv=None) -> int:
     os.environ["SDS_DATA_DIR"] = str(Path(args.input).resolve().parent)
     os.environ.setdefault("SDS_CONTAINER_MEM_MB", "65536")
     os.environ.setdefault("SDS_MAX_SESSIONS", "64")
+    # Steps run one at a time, so a second compute worker would only import and compile
+    # the libraries again.
+    os.environ.setdefault("SDS_COMPUTE_POOL_WORKERS", "1")
 
     from app.registry.introspect import REGISTRY
     from app.sessions.manager import SessionManager

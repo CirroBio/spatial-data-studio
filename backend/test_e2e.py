@@ -1,6 +1,7 @@
 """End-to-end backend test against the real visium_hne dataset (no Docker/frontend).
 Exercises: load -> compute -> compute -> Arrow fetch -> plot -> save -> reload.
 """
+import contextlib
 import datetime
 import importlib.util
 import io
@@ -9,8 +10,10 @@ import os
 import pathlib
 import re
 import shutil
+import signal
 import sys
 import tempfile
+import threading
 import time
 
 import pyarrow.ipc as ipc
@@ -1481,6 +1484,249 @@ def run_incremental_save_flow(client, checkpoint_path):
     print("[ok] incremental-saved table change survived reload")
 
 
+def run_display_edit_during_save_flow(client, checkpoint_path):
+    """A display edited while a save is writing lands at once and holds back no read; the
+    file keeps the display list it started with, and the next save writes the edit. Like
+    any display edit, it leaves `saved` alone: the browser stores the camera on every pan."""
+    from app.persistence import store
+
+    sid = new_session(client, checkpoint_path)
+    out = os.path.join(str(config.DATA_DIR), "display_edit_session.zarr.zip")
+
+    def displays_in_file():
+        sdata, app_state, _, extract_dir, _ = store.load_spatialdata(out)
+        shutil.rmtree(extract_dir)
+        return app_state["displays"]
+
+    def state():
+        return client.get(f"/api/sessions/{sid}").json()
+
+    writing, release = threading.Event(), threading.Event()
+    stringify = store._stringify_uns_recarrays
+
+    def held_before_write(sdata):
+        writing.set()
+        assert release.wait(60), "the save was never released"
+        return stringify(sdata)
+
+    original = state()["app_state"]["displays"]
+    edited = {**original[0], "encoding": {**original[0]["encoding"], "point_size": 11.5}}
+    done = []
+
+    def edit_then_read():
+        done.append(client.put(f"/api/sessions/{sid}/displays/{edited['id']}", json=edited))
+        done.append(client.get(f"/api/sessions/{sid}/data/obsm:spatial"))
+
+    store._stringify_uns_recarrays = held_before_write
+    try:
+        job = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()["job_id"]
+        assert writing.wait(60), "the save never started writing"
+        # In a thread: a regression blocks these until the save is released.
+        requests = threading.Thread(target=edit_then_read)
+        requests.start()
+        requests.join(15)
+        assert [r.status_code for r in done] == [200, 200], \
+            f"a display edit and a read waited on the save: {done}"
+        assert state()["app_state"]["displays"][0] == edited
+        assert client.get(f"/api/sessions/{sid}/jobs/{job}").json()["status"] == "running"
+    finally:
+        release.set()
+        store._stringify_uns_recarrays = stringify
+    assert wait_job(client, sid, job)["status"] == "completed"
+    assert displays_in_file() == original, "the save mixed in an edit made while it wrote"
+    st = state()
+    assert st["app_state"]["displays"] == [edited, *original[1:]], "the edit was lost"
+    assert st["summary"]["saved"] is True, "a display edit marked the session unsaved"
+
+    job = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()["job_id"]
+    assert wait_job(client, sid, job)["status"] == "completed"
+    assert displays_in_file() == [edited, *original[1:]]
+    assert client.delete(f"/api/sessions/{sid}").status_code == 200
+    print("[ok] a display edit during a save blocked no read and went into the next save")
+
+
+@contextlib.contextmanager
+def hold_or_kill_workers(gate, *, hold=(), kill=()):
+    """In the compute worker, ahead of a library call: a path in `kill` kills the worker,
+    and one in `hold` creates the file `gate` and waits for the test to delete it."""
+    from app.registry import kernel
+    child_library_call = kernel._child_library_call
+
+    def hooked(library, path, *args):
+        from app.registry import kernel  # the worker's own copy, which is not patched
+        if path in kill:
+            os.kill(os.getpid(), signal.SIGKILL)
+        if path in hold:
+            pathlib.Path(gate).touch()
+            while os.path.exists(gate):
+                time.sleep(0.05)
+        return kernel._child_library_call(library, path, *args)
+
+    kernel._child_library_call = hooked
+    try:
+        yield
+    finally:
+        kernel._child_library_call = child_library_call
+
+
+def wait_for_gate(gate, timeout=60):
+    deadline = time.time() + timeout
+    while not os.path.exists(gate):
+        assert time.time() < deadline, "the job never reached its worker"
+        time.sleep(0.05)
+
+
+def run_killed_worker_flow(client):
+    """The OS killing a compute worker fails the job it was running and no other, and an
+    import that loses its worker ends as an errored session."""
+    a, b = new_session(client), new_session(client)
+
+    def submit(sid, function):
+        return client.post(f"/api/sessions/{sid}/jobs", json={
+            "namespace": "sc.pp", "function": function, "params": {}}).json()["job_id"]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        gate = os.path.join(tmp, "gate")
+        with hold_or_kill_workers(gate, hold=("pp.log1p",),
+                                  kill=("pp.normalize_total", "xenium")):
+            held = submit(a, "log1p")
+            wait_for_gate(gate)
+            killed = submit(b, "normalize_total")
+            assert wait_job(client, b, killed)["status"] == "failed"
+            os.unlink(gate)
+            assert wait_job(client, a, held)["status"] == "completed", \
+                "a killed worker took another session's job with it"
+            log = client.get(f"/api/sessions/{b}/jobs/{killed}/log").text
+            assert "ran out of memory" in log, log
+
+            sid = client.post("/api/sessions", json={"source": {
+                "kind": "read", "namespace": "io", "function": "xenium",
+                "params": {"path": DATA}}}).json()["id"]
+            st = poll(client, sid, lambda s: s["summary"]["status"] != "loading", timeout=60)
+            assert st["summary"]["status"] == "errored", st["summary"]
+            assert "ran out of memory" in st["summary"]["error"], st["summary"]
+    assert wait_job(client, b, submit(b, "normalize_total"))["status"] == "completed"
+    for s in (a, b, sid):
+        assert client.delete(f"/api/sessions/{s}").status_code == 200
+    print("[ok] a killed worker failed only its own job, and its import ended errored")
+
+
+def run_worker_killed_sending_check():
+    """A worker the OS kills while it is sending a result back fails its call, like one
+    killed at any other time, and the next call gets another worker."""
+    from concurrent.futures import BrokenExecutor
+
+    from app.sessions import compute_pool
+
+    def die_sending():
+        from multiprocessing.connection import Connection
+
+        def send_part(self, buf, write=os.write):
+            write(self._handle, bytes(buf[:len(buf) // 2]))
+            os.kill(os.getpid(), signal.SIGKILL)
+
+        Connection._send = send_part
+
+    ended = []
+
+    def call():
+        try:
+            ended.append(compute_pool.run(die_sending))
+        except BrokenExecutor as e:
+            ended.append(str(e))
+
+    waiting = threading.Thread(target=call, daemon=True)
+    waiting.start()
+    waiting.join(60)
+    assert ended, "the call never ended"
+    assert "ran out of memory" in ended[0], ended
+    assert compute_pool.run(os.getpid) != os.getpid()
+    print("[ok] a worker killed while sending its result failed its call")
+
+
+def run_compute_worker_reuse_check():
+    """One caller stays on one worker, which starts every job with its full thread budget
+    and leaves a job's own processes to divide it, and a worker over the size limit is
+    replaced."""
+    from app.sessions import compute_pool
+
+    def threads():
+        import numba
+        from threadpoolctl import threadpool_info
+        return (os.getpid(), numba.get_num_threads(),
+                [pool["num_threads"] for pool in threadpool_info()], os.environ.get("OMP_NUM_THREADS"))
+
+    def use_one_thread():
+        import numba
+        numba.set_num_threads(1)
+
+    before = compute_pool.run(threads)
+    worker, n_threads, pools, inherited = before
+    assert n_threads == int(os.environ.get("NUMBA_NUM_THREADS", config.CPU_COUNT))
+    assert all(n <= config.CPU_COUNT for n in pools), pools
+    assert inherited == os.environ.get("OMP_NUM_THREADS")
+    compute_pool.run(use_one_thread)
+    assert compute_pool.run(threads) == before, \
+        "a job inherited the last one's worker or threads wrongly"
+
+    limit = compute_pool._MAX_IDLE_WORKER_BYTES
+    compute_pool._MAX_IDLE_WORKER_BYTES = 0
+    try:
+        assert compute_pool.run(os.getpid) == worker
+    finally:
+        compute_pool._MAX_IDLE_WORKER_BYTES = limit
+    assert compute_pool.run(os.getpid) != worker, "a worker over the limit was kept"
+    print("[ok] a compute worker is reused at full threads, and replaced once too large")
+
+
+def run_idle_workers_released_flow(client, checkpoint_path):
+    """Memory held only by idle compute workers holds back no job, import or load: the
+    workers are stopped first. One that is running a job is left alone."""
+    import psutil
+    from app.deps import MANAGER
+
+    def worker_exists():
+        for child in psutil.Process().children():
+            with contextlib.suppress(psutil.Error):  # it exited since it was listed
+                if "popen_loky_posix" in " ".join(child.cmdline()):
+                    return True
+        return False
+
+    sid, other = new_session(client), new_session(client)
+
+    def submit(session_id):
+        return client.post(f"/api/sessions/{session_id}/jobs", json={
+            "namespace": "sc.pp", "function": "log1p", "params": {}}).json()["job_id"]
+
+    opened = []
+    MANAGER._effective_mb = lambda: float(config.CONTAINER_MEM_MB if worker_exists() else 0)
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            gate = os.path.join(tmp, "gate")
+            with hold_or_kill_workers(gate, hold=("pp.log1p",)):
+                running = submit(sid)
+                wait_for_gate(gate)
+                waiting = submit(other)
+                time.sleep(3)  # past one retry of the admission check
+                status = client.get(f"/api/sessions/{other}/jobs/{waiting}").json()["status"]
+                assert status == "queued", f"a job was admitted past the boundary: {status}"
+                os.unlink(gate)
+                assert wait_job(client, sid, running)["status"] == "completed", \
+                    "freeing memory stopped a worker that was running a job"
+                wait_for_gate(gate)
+                os.unlink(gate)
+                assert wait_job(client, other, waiting)["status"] == "completed"
+        for path in (DATA, checkpoint_path):
+            assert worker_exists(), "the last job's worker should still be loaded"
+            opened.append(new_session(client, path))
+            assert wait_job(client, sid, submit(sid))["status"] == "completed"
+    finally:
+        del MANAGER._effective_mb
+    for s in (sid, other, *opened):
+        assert client.delete(f"/api/sessions/{s}").status_code == 200
+    print("[ok] idle workers gave their memory back to a job, an import and a load")
+
+
 def run_full_save_stays_full_flow(client, checkpoint_path):
     """Once a save of a loaded checkpoint has taken the full route, every later save does
     too. The full write leaves the live object backed by the store it was unpacked from,
@@ -2794,6 +3040,7 @@ def run_filter_reshape_flow(client):
     # filter_cells thresholds on per-cell .X sums (not obs['total_counts']); pick a
     # threshold strictly inside that range so some (not all) spots are dropped.
     x = MANAGER.get(sid).active_table().X
+    others = {**MANAGER.get(sid).sdata.images, **MANAGER.get(sid).sdata.shapes}
     per_cell = np.asarray(x.sum(axis=1)).ravel()
     min_counts = int(np.quantile(per_cell, 0.25)) + 1
     client.post(f"/api/sessions/{sid}/jobs", json={
@@ -2808,6 +3055,9 @@ def run_filter_reshape_flow(client):
     assert ik.isnull().sum() == 0 and ik.dtype.kind in "iu", \
         f"instance_key corrupted after filter: dtype={ik.dtype} nulls={int(ik.isnull().sum())}"
     print(f"[ok] filter_cells reshaped obs {before} -> {after} with instance_key intact")
+    sdata = MANAGER.get(sid).sdata
+    assert others and all(sdata[name] is element for name, element in others.items()), \
+        "a function that takes only the table replaced the elements beside it"
 
     # a wholesale object swap has no facet diff to drive canvas refetch, so the
     # adopt path must bump the table's field versions explicitly (else the canvas
@@ -2976,6 +3226,98 @@ def run_segmentation_flow(client):
     print("[ok] visium_hne: no polygon shapes; geoarrow 404s")
 
     print("\nSEGMENTATION E2E CHECKS PASSED")
+
+
+def run_sharded_raster_range_flow(client, checkpoint_path):
+    """A saved checkpoint's image chunks sit many to a file, and the browser asks for each
+    by byte range: the route returns those bytes without reading the file into its cache."""
+    from app import imaging
+    from app.deps import MANAGER
+
+    sid = new_session(client, checkpoint_path)
+    name, store_dir = next(iter(MANAGER.get(sid).raster_stores.items()))
+    shard = max((p for p in pathlib.Path(store_dir, "images", name).rglob("c/**/*") if p.is_file()),
+                key=lambda p: p.stat().st_size)
+    data = shard.read_bytes()
+    url = f"/api/sessions/{sid}/raster/{name}/{shard.relative_to(store_dir).as_posix()}"
+    size = len(data)
+    cached = imaging._raster_chunk_bytes
+    middle = size // 2
+    for spec, start, end in ((f"{middle}-{middle + 999}", middle, middle + 999),
+                             ("-100", size - 100, size - 1),
+                             (f"{size - 10}-", size - 10, size - 1),
+                             (f"{size - 10}-{size + 10}", size - 10, size - 1)):
+        r = client.get(url, headers={"Range": f"bytes={spec}"})
+        assert r.status_code == 206 and r.content == data[start:end + 1], (spec, r.status_code)
+        assert r.headers["content-range"] == f"bytes {start}-{end}/{size}", r.headers
+        head = client.head(url, headers={"Range": f"bytes={spec}"})
+        assert head.status_code == 206 and not head.content, (spec, head.status_code)
+        assert head.headers["content-length"] == str(end - start + 1), head.headers
+    for spec in (f"{size}-", "9-3"):
+        r = client.get(url, headers={"Range": f"bytes={spec}"})
+        assert r.status_code == 416 and r.headers["content-range"] == f"bytes */{size}", spec
+    unchanged = client.get(url, headers={"Range": "bytes=0-9", "If-None-Match": r.headers["etag"]})
+    assert unchanged.status_code == 304 and not unchanged.content, unchanged.status_code
+    assert imaging._raster_chunk_bytes == cached, "a range read pulled the shard into the cache"
+
+    for ignored in ("bytes=abc-", "bytes=-", "lines=1-2"):
+        whole = client.get(url, headers={"Range": ignored})
+        assert whole.status_code == 200 and whole.content == data, (ignored, whole.status_code)
+    assert client.delete(f"/api/sessions/{sid}").status_code == 200
+    print(f"[ok] raster route read ranges out of a {size / 1e6:.1f} MB shard without loading it")
+
+
+def run_cell_index_rule_check():
+    """`geometry.cell_index` against its rule written out as dict lookups (which
+    `plainSpatialData.ts:cellIndexOf` also follows), on the label types and repeats a
+    vectorized lookup is most likely to get wrong."""
+    import types
+    import numpy as np
+    import pandas as pd
+    from app.transport import geometry
+
+    def by_lookup(obs, instance_key, labels):
+        names = {label: i for i, label in enumerate(obs.index)}
+        instances = {}
+        if instance_key in obs.columns:
+            for i, v in enumerate(obs[instance_key].to_numpy()):
+                instances.setdefault(v, i)
+        return [names.get(label, instances.get(label, -1)) for label in labels]
+
+    big = 2**53
+    cases = {
+        "names": (["a", "b", "c"], [7, 8, 9], ["c", "a", "zz"]),
+        "instance ids": (["a", "b", "c"], [7, 8, 9], [9, 7, 1]),
+        "repeated names": (["a", "b", "a"], [7, 8, 9], ["a", "b", "a"]),
+        "repeated instance ids": (["a", "b", "c"], [7, 7, 9], [7, 9, 7]),
+        "name before instance id": (["x", "y"], ["y", "x"], ["x", "y"]),
+        "integer names": ([3, 1, 2], [1, 2, 3], [1, 2, 3, 4]),
+        "digits are not integers": (["1", "2"], [2, 1], [1, "1", 2, "2"]),
+        "string instance ids": (["1", "2"], ["u", "v"], ["v", "1", "u"]),
+        "float labels": (["a", "b"], [1, 2], [2.0, 1.5, 1.0]),
+        "float instance ids with a gap": (["a", "b", "c"], [1.0, np.nan, 3.0], [3, 1, 2]),
+        "ids past float precision": (["a", "b"], np.array([big, big + 1], "uint64"),
+                                     np.array([big + 1, big, big + 2], "int64")),
+        "narrow integer ids": (["a", "b"], np.array([5, 6], "uint32"), [6, 5]),
+        "booleans": (["a", "b"], [0, 1], [True, False]),
+        "categorical instance ids": (["a", "b"], pd.Categorical(["u", "v"]), ["v", "u"]),
+        "no labels": (["a"], [1], []),
+        "no cells": ([], [], ["a", 1]),
+    }
+    for case, (names, instances, labels) in cases.items():
+        obs = pd.DataFrame({"instance": instances}, index=pd.Index(names))
+        for key in ("instance", "absent", None):
+            table = types.SimpleNamespace(
+                obs=obs, uns={"spatialdata_attrs": {"instance_key": key}})
+            got = geometry.cell_index(table, labels)
+            assert got.dtype == "int32" and got.tolist() == by_lookup(obs, key, labels), \
+                (case, key, got.tolist(), by_lookup(obs, key, labels))
+    table = types.SimpleNamespace(
+        obs=pd.DataFrame({"instance": [1.0, np.nan]}, index=["a", "b"]),
+        uns={"spatialdata_attrs": {"instance_key": "instance"}})
+    assert geometry.cell_index(table, [np.nan, 1.0]).tolist() == [-1, 0], \
+        "a shape with no label was given a cell with no instance id"
+    print(f"[ok] cell_index follows the lookup rule on {len(cases)} kinds of label")
 
 
 def run_raster_flow(client):
@@ -4423,6 +4765,13 @@ def main():
         run_shape_annotations_flow(client)
         run_transform_flow(client)
         run_incremental_save_flow(client, out)
+        run_display_edit_during_save_flow(client, out)
+        run_sharded_raster_range_flow(client, out)
+        run_killed_worker_flow(client)
+        run_worker_killed_sending_check()
+        run_compute_worker_reuse_check()
+        run_idle_workers_released_flow(client, out)
+        run_cell_index_rule_check()
         run_full_save_stays_full_flow(client, out)
         run_selective_save_flow(client, out)
         run_content_hash_flow(client)

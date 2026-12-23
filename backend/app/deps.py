@@ -158,6 +158,6 @@ async def render_image(sess, fn):
     past the admission boundary so a render can't push an already-loaded container into
     OOM. The 503 is retryable: the caller asks again once memory has freed."""
     async with _IMAGE_RENDER_SEM:
-        if get_manager().over_memory_boundary():
+        if await in_executor(get_manager().over_memory_boundary):
             raise HTTPException(503, "image render deferred: memory boundary reached")
         return await read_locked(sess, fn)

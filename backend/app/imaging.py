@@ -46,8 +46,9 @@ _norm_cache: "OrderedDict[tuple, np.ndarray]" = OrderedDict()
 _norm_cache_lock = threading.Lock()
 _NORM_CACHE_MAX = 256  # per-channel norm arrays kept in memory (LRU)
 
-# Raw Viv chunk bytes (the default client-compositing path). The raster_store route
-# reads one compressed chunk file per browser request; without this, panning back
+# Raw Viv chunk bytes (the default client-compositing path). For a freshly tiled image
+# the raster_store route reads one compressed chunk file per browser request (a saved
+# checkpoint's shards are read by range, and not kept here); without this, panning back
 # over already-seen tiles re-reads each chunk (a syscall + read-lock round trip, and
 # a real disk read when WORK_DIR is not RAM-backed). Same (id(sdata), ...) keying as
 # _norm_cache, so evict_caches drops it on the same adoption/close boundary.

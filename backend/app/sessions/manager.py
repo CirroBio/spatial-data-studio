@@ -4,12 +4,13 @@ sampler (§11.3). One shared process; one worker thread per session.
 """
 import copy
 import os
+import threading
 import time
 import uuid
 
 import psutil
 
-from . import appstate, regions, transform
+from . import appstate, compute_pool, regions, transform
 from .presence import PRESENCE
 from .session import Session
 from ..config import cgroup_mem_usage, config, resolve_within_data_dir
@@ -33,6 +34,7 @@ class SessionManager:
     def __init__(self, registry):
         self.registry = registry
         self.sessions: dict[str, Session] = {}
+        self._creating = threading.Lock()
         self._proc = psutil.Process()
         # Cache of Process handles for the CPU rollup (see _cpu_pct): the API process
         # plus its compute-worker children. Kept across samples because psutil's
@@ -53,20 +55,16 @@ class SessionManager:
         / over-budget load still fails fast with a clear 400 instead of a background
         session that never becomes ready. `read_only` opens the session frozen — it rejects
         every mutating route once adopted."""
-        self._check_capacity()
         resolved = str(resolve_within_data_dir(path))  # validated path for every fs op below
         self._check_admission(estimate_resident_mb(resolved))
-        sid = str(uuid.uuid4())
-        sess = Session(sid, name or _basename(resolved), None, appstate.fresh(), self,
-                      store_path=resolved, read_only=read_only)
-        self.sessions[sid] = sess
+        sess = self._new_session(name or _basename(resolved), store_path=resolved,
+                                 read_only=read_only)
         # heavy load is the first queue job (§12)
         sess.enqueue_load(resolved, load_id, adopt_name=name is None)
-        BUS.publish("session.created", {"session_id": sid, "summary": self.summary(sess)})
+        BUS.publish("session.created", {"session_id": sess.id, "summary": self.summary(sess)})
         return sess
 
     def create_from_read(self, descriptor: dict, name: str | None = None) -> Session:
-        self._check_capacity()
         # No cheap size estimate exists for a raw reader input (the bulk is a lazy
         # image, not resident), so gate on current headroom instead: refuse to start
         # a read when we're already at the admission boundary. create_from_load has
@@ -76,11 +74,9 @@ class SessionManager:
             raise RuntimeError(
                 f"read blocked: memory at {pct*100:.0f}% (>= {config.ADMISSION_PCT*100:.0f}%)")
         validate_reader_params(descriptor.get("params", {}))
-        sid = str(uuid.uuid4())
-        sess = Session(sid, name or descriptor.get("function", "session"), None, appstate.fresh(), self)
-        self.sessions[sid] = sess
+        sess = self._new_session(name or descriptor.get("function", "session"))
         sess.enqueue_descriptor(descriptor, bootstrap=True)  # read bootstrap is the first queue job (§12)
-        BUS.publish("session.created", {"session_id": sid, "summary": self.summary(sess)})
+        BUS.publish("session.created", {"session_id": sess.id, "summary": self.summary(sess)})
         return sess
 
     def auto_displays(self, sess: Session):
@@ -102,6 +98,7 @@ class SessionManager:
                 color = f"obs:{c}"
                 break
         present = {d["type"] for d in sess.app_state["displays"]}
+        missing = []
         if "spatial_canvas" not in present:
             # world_key, not "spatial": a table annotating several region elements
             # holds region-*local* coordinates there, and plotting them stacks every
@@ -109,7 +106,7 @@ class SessionManager:
             coords = (f"obsm:{transform.world_key(sess.sdata, ad)}" if "spatial" in ad.obsm
                       else (f"obsm:{next(iter(ad.obsm))}" if len(ad.obsm) else None))
             images = list(sess.sdata.images.keys())
-            sess.app_state["displays"].append({
+            missing.append({
                 "id": str(uuid.uuid4()), "type": "spatial_canvas",
                 "encoding": {"coords": coords, "color_by": color,
                              "image_layer": images[0] if images else None, "shapes_layer": None,
@@ -122,7 +119,7 @@ class SessionManager:
         emb_key = next((k for k in _PREFERRED_EMBEDDINGS if k in ad.obsm),
                        next((k for k in ad.obsm if k != "spatial"), None))
         if emb_key is not None and "embedding_canvas" not in present:
-            sess.app_state["displays"].append({
+            missing.append({
                 "id": str(uuid.uuid4()), "type": "embedding_canvas",
                 "encoding": {"obsm_key": emb_key, "x_component": 0, "y_component": 1,
                              "z_component": 2, "is_3d": False, "color_by": color,
@@ -130,6 +127,7 @@ class SessionManager:
                              "legend_visible": True, "legend_title": ""},
                 "viewport": None,
             })
+        sess.edit_displays(lambda displays: displays + missing)
 
     # ---- queries ----------------------------------------------------------
     def get(self, sid: str) -> Session | None:
@@ -162,20 +160,14 @@ class SessionManager:
             fields = describe_fields(sess.active_table(), sess.sdata)
         except RuntimeError:
             pass
-        # regions.assign (sessions/regions.py) mutates app_state["regions"] and each
-        # display's nested `encoding` IN PLACE under the write lock — appending
-        # region entries, rebinding entry["categories"], writing enc["color_by"] and
-        # nested enc["category_colors"][...] — so the shallow dict(d) display copies
-        # below would still share (and FastAPI would serialize, post-lock) the live
-        # sub-dicts mid-mutation. Deep-copy just those substructures, under the
-        # caller's read lock so the copy itself can't tear either; plots/history can
-        # be huge, so the whole app_state is deliberately NOT deep-copied.
+        # regions.assign (sessions/regions.py) mutates app_state["regions"] IN PLACE
+        # under the write lock — appending region entries, rebinding
+        # entry["categories"] — so FastAPI would serialize (post-lock) the live
+        # sub-dicts mid-mutation. Deep-copy just that, under the caller's read lock so
+        # the copy itself can't tear either; plots/history can be huge, so the whole
+        # app_state is deliberately NOT deep-copied. Displays need no copy: a published
+        # list never changes (Session.edit_displays).
         regions_copy = copy.deepcopy(app_state.get("regions", []))
-        displays_copy = [
-            {**d, "encoding": copy.deepcopy(d["encoding"])}
-            if d.get("encoding") is not None else dict(d)
-            for d in list(app_state.get("displays", []))
-        ]
         # Snapshot the mutable collections: the worker thread appends to / rewrites
         # compute_history/plots and bumps data_versions as bookkeeping AFTER releasing
         # the write lock, so returning the live app_state would let FastAPI serialize
@@ -193,7 +185,6 @@ class SessionManager:
             **app_state,
             "compute_history": [_public(r) for r in list(app_state.get("compute_history", []))],
             "plots": [_public(r) for r in list(app_state.get("plots", []))],
-            "displays": displays_copy,
             "regions": regions_copy,
             "data_versions": dict(app_state.get("data_versions", {})),
         }
@@ -478,7 +469,7 @@ class SessionManager:
 
     def _cpu_pct(self) -> float:
         """Summed CPU% across the API process and its compute-worker children (the loky
-        pool in compute_pool.py). The API process itself sits mostly idle during a job,
+        workers in compute_pool.py). The API process itself sits mostly idle during a job,
         blocked on the worker's future, so measuring it alone (the old reading) badly
         under-reported real CPU use; the heavy squidpy/scanpy work runs in the children.
         100% == one core fully busy, so the total can exceed 100% on a multi-core box
@@ -529,15 +520,24 @@ class SessionManager:
             return 0.0
         return round(nbytes / 1e6, 1)
 
-    def _check_capacity(self):
-        if len(self.sessions) >= config.MAX_SESSIONS:
-            raise RuntimeError(f"max concurrent sessions ({config.MAX_SESSIONS}) reached")
+    def _new_session(self, name: str, **kwargs) -> Session:
+        """A session with no object yet, unless there are already as many as allowed."""
+        with self._creating:  # else two created at once could both take the last place
+            if len(self.sessions) >= config.MAX_SESSIONS:
+                raise RuntimeError(f"max concurrent sessions ({config.MAX_SESSIONS}) reached")
+            sid = str(uuid.uuid4())
+            sess = Session(sid, name, None, appstate.fresh(), self, **kwargs)
+            self.sessions[sid] = sess
+        return sess
 
     def _check_admission(self, resident_mb: float):
         # A non-positive limit disables memory accounting (see `_mem_fraction`); without
         # this, `avail` would be negative and every load refused.
         if config.CONTAINER_MEM_MB <= 0:
             return
+        if resident_mb <= config.CONTAINER_MEM_MB - self._effective_mb():
+            return
+        compute_pool.release_idle()
         avail = config.CONTAINER_MEM_MB - self._effective_mb()
         if resident_mb > avail:
             raise RuntimeError(
@@ -546,13 +546,18 @@ class SessionManager:
     def over_memory_boundary(self) -> bool:
         """True once effective memory has reached the admission boundary — the point
         past which we refuse to start new memory-hungry work (a job, a read, a tile
-        render). Effective memory includes the RAM-backed working set (`_mem_fraction`)."""
+        render). Effective memory includes the RAM-backed working set (`_mem_fraction`).
+        What idle compute workers hold is given back before answering yes, which can take
+        a moment: call it off the event loop."""
+        if self._mem_fraction() < config.ADMISSION_PCT:
+            return False
+        compute_pool.release_idle()
         return self._mem_fraction() >= config.ADMISSION_PCT
 
     def admit_job(self, sess: Session) -> bool:
-        # A job is about to submit to the compute pool, which spawns worker processes if
-        # loky retired them while idle. Expire the child scan so the next resource sample
-        # picks the new workers up rather than under-reporting CPU for the scan interval.
+        # A job is about to take a compute worker, which starts a process if none is idle.
+        # Expire the child scan so the next resource sample picks a new worker up rather
+        # than under-reporting CPU for the scan interval.
         self._cpu_procs_at = 0.0
         if self.over_memory_boundary():
             pct = self._mem_fraction()

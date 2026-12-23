@@ -251,7 +251,8 @@ class Session:
         # that the event-loop thread (endpoints) and the worker thread both touch, so
         # a cancel/dequeue claim is atomic and iteration never races a mutation. It is
         # only ever held for quick dict/list operations — never across an RWLock
-        # acquire — so it cannot deadlock against the compute write lock.
+        # acquire — so it cannot deadlock against the compute write lock. A thread that
+        # needs both takes `lock` first.
         self._book = threading.Lock()
         self._queue: "queue.Queue" = queue.Queue()
         self._jobs = {}                 # job_id -> {kind, descriptor, status}
@@ -290,27 +291,33 @@ class Session:
         imgs = list(getattr(self.sdata, "images", {}).keys())
         return self.sdata.images[imgs[0]] if imgs else None
 
+    def edit_displays(self, edit) -> None:
+        """Replace the display list with `edit(current)`, the one way displays change.
+        `edit` returns a new list and leaves the current one, and every spec in it,
+        untouched: a display list never changes once published, so whoever holds one (a
+        save writing it out for minutes, a figure render) keeps a consistent list with no
+        lock. That is what spares a display edit the object's write lock, where waiting
+        behind a save would hold back every new reader until the save ended."""
+        with self._book:
+            self.app_state["displays"] = edit(self.app_state["displays"])
+
     def add_display(self, spec: dict) -> dict:
-        """Append a display spec (assigning it an id) under the write lock, so displays
-        are mutated on the same footing as every other app_state change rather than
-        being spliced from the HTTP handler."""
+        """Append a display spec, assigning it an id."""
         self._refuse_while_loading(displays=True)
         spec["id"] = str(uuid.uuid4())
-        with self.lock.writing():
-            self.app_state["displays"].append(spec)
+        self.edit_displays(lambda displays: [*displays, spec])
         return spec
 
     def update_display(self, display_id: str, spec: dict) -> bool:
-        """Replace the display identified by `display_id` under the write lock. Returns
-        False if no such display exists."""
+        """Replace the display identified by `display_id`. Returns False if no such
+        display exists."""
         self._refuse_while_loading(displays=True)
-        with self.lock.writing():
-            for i, d in enumerate(self.app_state["displays"]):
-                if d["id"] == display_id:
-                    spec["id"] = display_id
-                    self.app_state["displays"][i] = spec
-                    return True
-        return False
+        if all(d["id"] != display_id for d in self.app_state["displays"]):
+            return False  # a display is never removed, so one found here is still there
+        spec["id"] = display_id
+        self.edit_displays(
+            lambda displays: [spec if d["id"] == display_id else d for d in displays])
+        return True
 
     # ---- enqueue / staging (PENDING lifecycle, spec §5.4) -----------------
     def _refuse_while_loading(self, *, displays: bool = False) -> None:
@@ -558,8 +565,8 @@ class Session:
             elif kind == "load":
                 self._run_load(job_id, payload)
         except BrokenExecutor as e:
-            # loky's TerminatedWorkerError: the OS killed the compute worker, which is
-            # the environment failing rather than the call. The offline CLI tells the
+            # The OS killed the compute worker (compute_pool.run), which is the
+            # environment failing rather than the call. The offline CLI tells the
             # two apart (worker_killed) so a workflow can retry with more memory.
             self._worker_killed.add(job_id)
             self._fail(job_id, kind, str(e))
@@ -631,20 +638,18 @@ class Session:
         fn = REGISTRY.get(f"{descriptor['namespace']}.{descriptor['function']}")
         target = (livelog.job_target(self.id, job_id)
                   if fn is not None and fn.effect_class == "read" else contextlib.nullcontext())
-        with target:
-            result = ADAPTER.execute(descriptor, self)
-
-        if result.status == "failed":
-            # A failed read bootstrap (no object ever adopted) leaves the session unusable.
-            if self.sdata is None:
-                self._mark_errored(result.error or "failed")
-            self._fail(job_id, kind, result.error or "failed", log=result.log)
-            return
-
-        # No object adopted before this call: it is the read bootstrap, and a failure to
-        # adopt its result leaves the session with nothing to show.
+        # No object adopted before this call: it is the read bootstrap, and a failure
+        # leaves the session with nothing to show.
         bootstrap = self.sdata is None
+        result = None
         try:
+            with target:
+                result = ADAPTER.execute(descriptor, self)
+            if result.status == "failed":
+                if bootstrap:
+                    self._mark_errored(result.error or "failed")
+                self._fail(job_id, kind, result.error or "failed", log=result.log)
+                return
             with self.lock.writing():
                 if self.closed:
                     # close() ran while the call computed (it holds no lock), so it found
@@ -762,7 +767,8 @@ class Session:
             # differs): nothing tracks it — close() cleans only self.extract_dir — so
             # drop it here or the unpacked archive leaks. A failure AFTER the swap
             # leaves the dir owned (equal), and close() handles it.
-            if result.extract_dir is not None and result.extract_dir != self.extract_dir:
+            if (result is not None and result.extract_dir is not None
+                    and result.extract_dir != self.extract_dir):
                 shutil.rmtree(result.extract_dir, ignore_errors=True)
             if bootstrap:
                 # _dispatch only fails the job, and the status is what the UI and the MCP

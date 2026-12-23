@@ -694,6 +694,9 @@ def save_spatialdata(sdata, path: str, app_state: dict, hash_name: bool = False,
         # selection can change it — by leaving it out, or merely by listing another table
         # ahead of it, since the view's table order follows `include`.
         displays_table = next(iter(sdata.tables), None)
+        # Both prunes below go back to the display list by position, and a display edit
+        # may swap the live one between their reads (`Session.edit_displays`).
+        app_state = dict(app_state)
         sdata = select_elements(sdata, include, levels, slots)
         app_state = appstate.prune_to_elements(
             app_state, {f: set(getattr(sdata, f)) for f in sdata_facets()})

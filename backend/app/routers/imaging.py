@@ -74,55 +74,36 @@ def _raster_file(store_dir: str, rel: str) -> Path | None:
     return target
 
 
-def _byte_range_response(data: bytes, media: str, range_header: str | None, is_head: bool,
-                         etag: str) -> Response:
-    """Serve in-memory `data` with HTTP Range/HEAD support. The bytes are read under the
-    session read lock (see raster_store) and handed here already in memory, so a
-    concurrent rmtree of the live store can't race a lazily-streamed file read. `etag` is
-    a weak validator computed fresh per request from the backing file's current
-    mtime/size (not a session-lifetime assumption), so a swapped store's new file
-    naturally gets a new ETag — a client that already has this exact file cached can 304
-    (see raster_store), one that doesn't gets a normal 200/206."""
-    total = len(data)
-    headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-cache", "ETag": etag}
-    if range_header and range_header.startswith("bytes="):
-        spec = range_header[len("bytes="):].split(",")[0].strip()
-        start_s, _, end_s = spec.partition("-")
-        try:
-            if start_s == "":  # suffix range: last N bytes
-                start, end = max(0, total - int(end_s)), total - 1
-            else:
-                start = int(start_s)
-                end = int(end_s) if end_s else total - 1
-        except ValueError:
-            # An unparseable Range ("bytes=abc-", "bytes=-") is one RFC 9110 says to
-            # ignore, serving the full body — not a 500 out of the handler.
-            headers["Content-Length"] = str(total)
-            return Response(content=b"" if is_head else data, media_type=media, headers=headers)
-        if start > end or start >= total:
-            return Response(status_code=416, headers={**headers, "Content-Range": f"bytes */{total}"})
-        end = min(end, total - 1)
-        headers["Content-Range"] = f"bytes {start}-{end}/{total}"
-        headers["Content-Length"] = str(end - start + 1)
-        return Response(content=b"" if is_head else data[start:end + 1], status_code=206,
-                        media_type=media, headers=headers)
-    headers["Content-Length"] = str(total)
-    return Response(content=b"" if is_head else data, media_type=media, headers=headers)
+def _requested_range(range_header: str | None, total: int) -> tuple[int, int] | None:
+    """The first and last byte of a file of `total` bytes a Range header asks for, or
+    None for the whole file: no header, or an unparseable one ("bytes=abc-", "bytes=-"),
+    which RFC 9110 says to ignore. A range starting past the end, or ending before it
+    starts, comes back as it is for the caller to refuse."""
+    if not (range_header and range_header.startswith("bytes=")):
+        return None
+    start_s, _, end_s = range_header[len("bytes="):].split(",")[0].strip().partition("-")
+    try:
+        if start_s == "":  # suffix range: last N bytes
+            return max(0, total - int(end_s)), total - 1
+        return int(start_s), min(int(end_s), total - 1) if end_s else total - 1
+    except ValueError:
+        return None
 
 
 @router.api_route("/api/sessions/{sid}/raster/{element}/{path:path}", methods=["GET", "HEAD"])
 async def raster_store(sid: str, element: str, path: str, request: Request):
     sess = get_session(sid)
     is_head = request.method == "HEAD"
-    range_header = request.headers.get("range")
 
-    def _read():
+    def _serve() -> Response | None:
         # Resolve AND read while holding the read lock (via read_locked): object-adoption
         # (session.py::_run_call), perform_subset, and close() all rmtree/replace the
         # raster cache dir under the write lock, so reading the bytes into memory here
         # (rather than streaming a FileResponse lazily after the handler returns) is what
-        # guarantees the store can't be deleted mid-read. Files are one 512-chunk each
-        # (<= a few MB), so a single in-memory read never stalls a writer.
+        # guarantees the store can't be deleted mid-read. A freshly tiled image is one
+        # 512-chunk per file, requested whole and cached; a saved checkpoint is sharded
+        # (persistence/store.py), so its files run to ~100 MB and only the bytes asked
+        # for are read.
         store_dir = sess.raster_stores.get(element)
         if store_dir is None or not Path(store_dir).is_dir():
             return None
@@ -132,19 +113,37 @@ async def raster_store(sid: str, element: str, path: str, request: Request):
         if target is None or not target.is_file():
             return None
         media = "application/json" if target.name.endswith(".json") else "application/octet-stream"
+        # A weak validator from the backing file's current mtime/size (not a
+        # session-lifetime assumption), so a swapped store's new file gets a new ETag.
         st = target.stat()
-        etag = f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'
-        cached = imaging.raster_chunk_get(sess.sdata, element, path)
-        if cached is not None:
-            return cached, media, etag
-        data = target.read_bytes()
-        imaging.raster_chunk_put(sess.sdata, element, path, data)
-        return data, media, etag
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-cache",
+                   "ETag": f'W/"{st.st_mtime_ns:x}-{st.st_size:x}"'}
+        if request.headers.get("if-none-match") == headers["ETag"]:
+            return Response(status_code=304, headers=headers)
+        span = _requested_range(request.headers.get("range"), st.st_size)
+        if span is None:
+            data = b""
+            if not is_head:
+                data = imaging.raster_chunk_get(sess.sdata, element, path)
+                if data is None:
+                    data = target.read_bytes()
+                    imaging.raster_chunk_put(sess.sdata, element, path, data)
+            return Response(content=data, media_type=media,
+                            headers={**headers, "Content-Length": str(st.st_size)})
+        start, end = span
+        if start > end or start >= st.st_size:
+            return Response(status_code=416,
+                            headers={**headers, "Content-Range": f"bytes */{st.st_size}"})
+        data = b""
+        if not is_head:
+            with open(target, "rb") as f:
+                f.seek(start)
+                data = f.read(end - start + 1)
+        return Response(content=data, status_code=206, media_type=media, headers={
+            **headers, "Content-Range": f"bytes {start}-{end}/{st.st_size}",
+            "Content-Length": str(end - start + 1)})
 
-    result = await read_locked(sess, _read)
-    if result is None:
+    response = await read_locked(sess, _serve)
+    if response is None:
         raise HTTPException(404, "not found")
-    data, media, etag = result
-    if request.headers.get("if-none-match") == etag:
-        return Response(status_code=304, headers={"ETag": etag, "Cache-Control": "no-cache"})
-    return _byte_range_response(data, media, range_header, is_head, etag)
+    return response

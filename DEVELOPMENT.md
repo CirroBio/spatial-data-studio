@@ -30,7 +30,9 @@ the Analysis Workspace.
   GIL *or* the per-session write lock: the worker takes the write lock only for the
   brief commit (applying the child's result back onto the live object), so reads keep
   serving the last-committed object throughout a running job instead of stalling on it
-  (see `session._run_call`; DESIGN §24). *Extracts* (`sc.get.*` — read a value out, write
+  (see `session._run_call`; DESIGN §24). The workers (`sessions/compute_pool.py`) are
+  kept between jobs. One starts with the server, and more start only when jobs overlap; one
+  that the OS kills fails its own job and no other. *Extracts* (`sc.get.*` — read a value out, write
   nothing back) skip the serial queue and run concurrently in a read lane
   (`session._run_read_lane`) on a cheap shallow snapshot of the active table. Plots stay on
   the serial mutation path (they persist a `uns` color cache), so they block behind a
@@ -674,12 +676,14 @@ requires no change. The raw-raster route
 (`/api/sessions/{id}/raster/{element}/{key}`) serves the session's normalized zarr store
 (on disk, or in RAM when `WORK_DIR` is a tmpfs); because object-adoption, subset, and
 close `rmtree` that store under the session write lock, the route resolves the path AND
-reads the file bytes into memory while holding `sess.lock.reading()` (returning them with
+reads the requested bytes into memory while holding `sess.lock.reading()` (returning them with
 manual Range handling rather than a lazily-streamed `FileResponse`), so a read can never
 race a store deletion. A byte-budgeted server-side LRU of the raw chunk bytes
 (`SDS_RASTER_CHUNK_CACHE_MB`, default 256; `imaging._raster_chunk_cache`, evicted by
 `evict_caches` on the same adoption/close boundary as the tile cache) short-circuits the
-re-read when a pan returns over already-seen tiles.
+re-read when a pan returns over already-seen tiles. Only whole-file requests use that cache:
+a range, which is how a saved checkpoint's ~100 MB shards are read, reads just its bytes,
+and a matching `If-None-Match` is answered before any read.
 
 It expects a `.venv-introspect/` virtualenv at the repo root (Python 3.11; squidpy
 does not support 3.13+), created with [uv](https://docs.astral.sh/uv/) (`uv venv`
@@ -974,7 +978,13 @@ is the first suspect.
   it with the real `spatialdata_io.visium` reader for the multi-system case;
   `run_xenium_subset_space_flow` covers micron spots against a pixel 'global'), the
   client-compositing raster route + `/info` manifest (raw zarr served with Range
-  206) on `xenium.zarr`, an image tile keeping its signal after a reshaping compute
+  206) on `xenium.zarr`, byte ranges out of a sharded raster
+  (`run_sharded_raster_range_flow`), a killed compute worker failing only its own
+  job, and an import that loses its worker ending errored (`run_killed_worker_flow`), idle
+  workers giving their memory back before a job, import or load is refused
+  (`run_idle_workers_released_flow`), a worker reused at full threads and replaced once too
+  large (`run_compute_worker_reuse_check`), a display edit during a save blocking no read
+  and going into the next save (`run_display_edit_during_save_flow`), an image tile keeping its signal after a reshaping compute
   (filter_cells) — i.e. the per-session raster store isn't deleted while the
   adopted object still references it — a reshaping compute that empties one region of
   a multi-region CosMx table still saving and reopening (`run_cosmx_empty_fov_save_flow`),
@@ -1149,8 +1159,8 @@ entry with its log — the same model the live app uses for a queued function th
 the log is printed and saved into the output checkpoint, and the next step runs. The exit
 status is 0 for any run whose input loaded (the failure count is reported on the last
 lines of stdout); only a failed read/load is fatal. Reopening the output in the app shows
-each failed step and its log. A read or step whose compute worker the OS killed (loky's
-`TerminatedWorkerError`, in practice the OOM killer) is the exception: `Session` records
+each failed step and its log. A read or step whose compute worker the OS killed
+(`compute_pool.run` raises `BrokenExecutor`; in practice the OOM killer) is the exception: `Session` records
 it (`worker_killed`) and the CLI exits 137 without saving, the same status a SIGKILLed
 task reports, so the workflow retries it with more memory instead of publishing a
 `failed` or `partial` dataset.

@@ -46,9 +46,8 @@ def cgroup_mem_usage() -> tuple[float, float] | None:
     table for the length of a job (and the largest raster during an ingest re-tile), and
     process-local RSS is blind to all of it, so admission would keep saying yes while the
     container filled up. Shared pages (interpreter, libraries) are charged once here,
-    whereas summing each process's RSS counts them once *per worker* — measured at ~324 MB
-    of mostly-shared RSS per idle worker, which across a core-count-sized pool would
-    invent gigabytes of pressure that isn't there.
+    whereas summing each process's RSS counts them once *per worker* — measured at ~380 MB
+    of mostly-shared RSS per idle worker, which would be pressure that isn't there.
 
     Reclaimable page cache is deliberately left out (only `anon` + `shmem` is counted):
     reading a multi-GB checkpoint fills the cache, but the kernel frees it under pressure
@@ -220,7 +219,7 @@ class Config:
     # only where an integer worker/thread count is needed (see below); kept as a float
     # here so the resource strip can show "cores used / cores available".
     CPU_LIMIT, CPU_LIMIT_SOURCE = _container_cpus()
-    _CPU_INT = max(1, round(CPU_LIMIT))  # integer core budget for worker/thread counts
+    CPU_COUNT = max(1, round(CPU_LIMIT))  # integer core budget for worker/thread counts
 
     MAX_SESSIONS = int(os.environ.get("SDS_MAX_SESSIONS", "8"))
 
@@ -231,7 +230,7 @@ class Config:
     # Scales with the CPU allocation by default (compositing is CPU-bound) rather than a
     # fixed small number, so a bigger deployment gets more parallelism without a config
     # change; override down via the env var on a memory-constrained container.
-    IMAGE_RENDER_CONCURRENCY = int(os.environ.get("SDS_IMAGE_RENDER_CONCURRENCY", str(_CPU_INT)))
+    IMAGE_RENDER_CONCURRENCY = int(os.environ.get("SDS_IMAGE_RENDER_CONCURRENCY", str(CPU_COUNT)))
 
     # Client-side (Viv) image compositing — the only canvas image path. When on, the
     # /image/{element}/info manifest advertises that the browser reads the session's
@@ -251,7 +250,7 @@ class Config:
     # chunks faster — scales with the CPU allocation by default, same reasoning as
     # IMAGE_RENDER_CONCURRENCY above.
     RASTER_BASE_PX = int(os.environ.get("SDS_RASTER_BASE_PX", "1024"))
-    RASTER_REBUILD_WORKERS = int(os.environ.get("SDS_RASTER_REBUILD_WORKERS", str(_CPU_INT)))
+    RASTER_REBUILD_WORKERS = int(os.environ.get("SDS_RASTER_REBUILD_WORKERS", str(CPU_COUNT)))
 
     # Server-side LRU (MB) of raw Viv chunk bytes read by the client-compositing path
     # (routers/imaging.py raster_store). Caps repeat-view reads of the same chunk under
@@ -263,14 +262,15 @@ class Config:
     # Default for thread-count form params (n_jobs etc.): SDS_N_THREADS if set, else the
     # CPU allocation, so one operation can use every allocated core (the main lever for
     # a single job's CPU utilization) without oversubscribing a CPU-limited task.
-    N_THREADS = int(os.environ.get("SDS_N_THREADS", str(_CPU_INT)))
+    N_THREADS = int(os.environ.get("SDS_N_THREADS", str(CPU_COUNT)))
 
     # Worker processes that run the actual squidpy/scanpy call (registry/kernel.py),
     # keeping the CPU-bound work off the API process's GIL so unrelated requests
-    # (recipe list, other sessions) stay responsive during a long compute. Defaults to
-    # the CPU allocation so concurrent jobs/sessions can spread across the allocated
-    # cores instead of a fixed pair; override down with SDS_COMPUTE_POOL_WORKERS.
-    COMPUTE_POOL_WORKERS = int(os.environ.get("SDS_COMPUTE_POOL_WORKERS", str(_CPU_INT)))
+    # (recipe list, other sessions) stay responsive during a long compute. This is how
+    # many jobs run at once across all sessions. A worker is started only when the ones
+    # already there are busy (sessions/compute_pool.py), so a high number costs nothing
+    # until jobs overlap.
+    COMPUTE_POOL_WORKERS = int(os.environ.get("SDS_COMPUTE_POOL_WORKERS", str(CPU_COUNT)))
 
     # Viewer presence + the per-session edit lock (sessions/presence.py). A viewer that
     # goes silent for this long drops out of the viewer list and releases any lock it
