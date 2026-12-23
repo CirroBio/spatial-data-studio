@@ -64,7 +64,7 @@ export function overallZ(values: ArrayLike<number>, judged: (i: number) => boole
   return Float32Array.from(values, (v, i) => (judged(i) ? robustZ(v, center, deviation) : NaN));
 }
 
-export const isMitochondrial = (gene: string) => /^mt-/i.test(gene);
+const isMitochondrial = (gene: string) => /^mt-/i.test(gene);
 
 /** Every measure the matrix supports, scored. Counts and genes are scored on a log scale,
  * the mitochondrial share as it is. */

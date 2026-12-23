@@ -148,7 +148,7 @@ export default function AcrossReport({ result, table, wb, handle, unit, width }:
           bars={own.map((r) => ({ label: r.from, value: r.reach, color: colors[groups.indexOf(r.from)], note: r.reach ? outTo(r.reach) : 'no more than chance' }))} />
       </Section>
       <Section title={`Who is how far from ${shown}`}
-        note={`Each square is a distance from ${shown}'s ${units}: red where there are more of the row's group than if the labels were shuffled${samples ? ` within each ${samples.column}` : ''}, blue where there are fewer, as a log2 ratio; blank where the difference is within chance. A row that is red only near ${shown} is a group in touch with it. One that is red far out shares its region.`}>
+        note={`Each square is a distance from ${shown}'s ${units}: red where there are more of the row's group than if the labels were shuffled${samples ? ` within each ${samples.column}` : ''}, blue where there are fewer, as a log2 ratio; blank where the difference is within chance. A row that is red only near ${shown} is a group that keeps close to it. One that is red far out shares its region.`}>
         {heat && (
           <div className="task-chart" style={{ width: heatW + 2 }}>
             <Heatmap rows={groups} columns={rings} values={heat} width={heatW} label={`Groups by distance from ${shown}, log2 of observed over expected`} />

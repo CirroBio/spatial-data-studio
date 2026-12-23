@@ -66,10 +66,10 @@ export default function AcrossTask({ wb, unit, startOn }: TaskProps) {
       <p className="muted">Which groups keep company close up, and which only share a region: the same question as neighborhood enrichment, asked at every distance.</p>
       <ColumnSelect handle={handle} wbKey={wb.key} value={column} onChange={setColumn} label="Groups" />
       <label className="field">
-        <span>Look as far as {reach} {unit}s away</span>
+        <span>Look as far as {reach} times the usual gap between {unit}s</span>
         <input type="range" min={10} max={100} step={5} value={reach} onChange={(e) => setReach(Number(e.target.value))} />
       </label>
-      <SampleSelect handle={handle} samples={samples} unit={unit} />
+      <SampleSelect handle={handle} samples={samples} />
       <JobStatus job={job} label="Counting pairs" />
       {problem && <p className="notice notice-danger">{problem}</p>}
       <button type="button" className="button button-primary" disabled={!column || samples.column === null || job.running} onClick={() => void run()}>Compare distances</button>

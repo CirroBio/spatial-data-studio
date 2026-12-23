@@ -56,8 +56,15 @@ export function useJob(): Job {
   // Cancel pressed while the inputs were read: the run that follows doesn't start.
   const preparing = useRef(false);
   const cancelled = useRef(false);
-  // Leaving the task stops what it started.
-  useEffect(() => () => abort.current?.abort(), []);
+  // Leaving the task stops what it started, and what it would start once its inputs are read.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      abort.current?.abort();
+    };
+  }, []);
   useEffect(() => {
     if (!state.running) return;
     countJob(1);
@@ -79,7 +86,7 @@ export function useJob(): Job {
     if (preparing.current && !cancelled.current) setState((s) => ({ ...s, progress }));
   }, []);
   const work = useCallback(async <R,>(steps: (options: RunOptions) => Promise<R>): Promise<R | null> => {
-    const stopped = preparing.current && cancelled.current;
+    const stopped = left.current || (preparing.current && cancelled.current);
     preparing.current = false;
     cancelled.current = false;
     if (stopped) {

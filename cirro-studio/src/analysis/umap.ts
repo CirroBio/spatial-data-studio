@@ -6,7 +6,7 @@ import type { WeightedGraph } from './leiden';
 import { silent, type Progress } from './progress';
 import { gaussian, mulberry32, randomInt } from './random';
 
-export const UMAP_DIMS = 2;
+const UMAP_DIMS = 2;
 // The curve 1 / (1 + a d^2b) that umap-learn fits to scanpy's min_dist 0.5 and spread 1.
 const A = 0.583;
 const B = 1.334;

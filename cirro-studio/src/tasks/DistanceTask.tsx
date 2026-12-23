@@ -127,7 +127,7 @@ export default function DistanceTask({ wb, unit }: TaskProps) {
         <p className="muted">Click around {unit}s on the tissue to select them, or pick groups from a column.</p>
       )}
       <ColumnSelect handle={handle} wbKey={wb.key} value={column} onChange={setColumn} label="Groups to count at each distance" />
-      <SampleSelect handle={handle} samples={samples} unit={unit} />
+      <SampleSelect handle={handle} samples={samples} />
       <JobStatus job={job} label="Measuring distances" />
       {problem && <p className="notice notice-danger">{problem}</p>}
       <button type="button" className="button button-primary" disabled={!from || !follow || samples.column === null || job.running} onClick={() => void run()}>Measure distance</button>

@@ -112,6 +112,19 @@ function NeighborsCard({ label, groups, index, size, total, colors, z, shares, t
   );
 }
 
+/** The pairs of `n` groups the first of which has more of the other where they meet than
+ * chance, and than the other way round, by how much the two differ. All are n × n, row-major:
+ * the directional z-scores, the neighbors of the column's group that each cell with any has,
+ * and the pairs of neighbors. */
+export function oneSidedPairs(n: number, { z, each }: { z: Float64Array; each: Float64Array }, counts: Float64Array): { a: number; b: number; gap: number }[] {
+  const enough = (p: number) => each[p] > 0 && Math.round(counts[p] / each[p]) >= MIN_TOUCHING;
+  return Array.from({ length: n * n }, (_, p) => {
+    const [a, b] = [Math.floor(p / n), p % n];
+    return { a, b, gap: z[p] - z[b * n + a] };
+  }).filter(({ a, b, gap }) => z[a * n + b] >= Z_NOTABLE && gap >= Z_NOTABLE && enough(a * n + b) && enough(b * n + a))
+    .sort((x, y) => y.gap - x.gap);
+}
+
 export default function NeighborhoodsReport({ result, table, wb, handle, unit, width }: ReportProps) {
   const { column, groups, sizes, neighbors, permutations, shuffles, coords, samples } = result.meta.summary as NeighborhoodsSummary;
   const { session } = useStudio();
@@ -164,10 +177,7 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
       live = false;
     };
   }, [wb.key, handle.tableKey, result, shuffles]);
-  const oneSided = useMemo(() => (preference ? groups.flatMap((_, a) => groups.map((_, b) => ({ a, b, gap: preference.z[a * n + b] - preference.z[b * n + a] })))
-    .filter((p) => preference.z[p.a * n + p.b] >= Z_NOTABLE && p.gap >= Z_NOTABLE
-      && preference.touching[p.a * n + p.b] * sizes[p.a] >= MIN_TOUCHING && preference.touching[p.b * n + p.a] * sizes[p.b] >= MIN_TOUCHING)
-    .sort((x, y) => y.gap - x.gap).slice(0, SHOWN_PAIRS) : []), [preference, groups, sizes, n]);
+  const oneSided = useMemo(() => (preference && counts ? oneSidedPairs(n, preference, counts).slice(0, SHOWN_PAIRS) : []), [preference, counts, n]);
 
   // The column as it is now, for where each group's cells are.
   const [current, setCurrent] = useState<{ codes: Int32Array; categories: string[] } | null>(null);

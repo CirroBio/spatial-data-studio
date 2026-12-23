@@ -69,10 +69,10 @@ export default function NichesTask({ wb, unit, startOn }: TaskProps) {
 
   return (
     <div className="task-body">
-      <p className="muted">Groups {unit}s by what surrounds them: regions with the same mix of groups.</p>
+      <p className="muted">Groups {unit}s by what surrounds them: a niche is the {unit}s with the same mix of groups around them.</p>
       <ColumnSelect handle={handle} wbKey={wb.key} value={column} onChange={setColumn} label="Cell types or clusters" />
       <NeighborCount neighbors={choice} unit={unit} />
-      <SampleSelect handle={handle} samples={samples} unit={unit} />
+      <SampleSelect handle={handle} samples={samples} />
       <label className="field"><span>Niches to find: {count}</span><input type="range" min={2} max={20} value={count} onChange={(e) => setCount(Number(e.target.value))} /></label>
       <label className="field"><span>Column</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
       <JobStatus job={job} label="Finding niches" />

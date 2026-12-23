@@ -94,7 +94,7 @@ export default function SpatialGenesTask({ wb, unit }: TaskProps) {
     <div className="task-body">
       <p className="muted">Genes whose expression follows a pattern on the tissue (Moran's I), grouped by how alike their maps are.</p>
       <NeighborCount neighbors={neighbors} unit={unit} />
-      <SampleSelect handle={handle} samples={samples} unit={unit} />
+      <SampleSelect handle={handle} samples={samples} />
       <JobStatus job={job} label="Measuring every gene" />
       {problem && <p className="notice notice-danger">{problem}</p>}
       <button type="button" className="button button-primary" disabled={samples.column === null || job.running} onClick={() => void run()}>Find spatially variable genes</button>

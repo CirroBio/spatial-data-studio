@@ -284,7 +284,7 @@ export function ScoreGenes({ wb, handle, genes, name, note, label, primary = fal
   const run = async () => {
     setProblem(null);
     try {
-      const matrix = await readMatrix(wb.key, handle);
+      const matrix = await job.prepare('Reading the expression matrix', readMatrix(wb.key, handle, job.prepareProgress));
       const found = geneIndex(matrix, genes).filter((i) => i >= 0);
       if (!found.length) throw new Error('None of these genes are in this dataset.');
       const values = await job.run('scoreGenes', { matrix, genes: found });

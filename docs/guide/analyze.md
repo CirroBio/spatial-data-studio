@@ -41,6 +41,32 @@ neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
 - **Score a gene set**: one value per cell for a list of genes you type or paste in. See
   [Score a gene set](#score-a-gene-set).
 
+<details>
+<summary>What Import annotations reads and writes</summary>
+
+The file is a `.csv`, `.tsv` or `.txt`, its first line the column names. It is
+tab-separated when that line holds a tab, comma-separated otherwise; quoted values may
+hold commas, quotes (doubled) and line breaks. A blank value, `NA`, `NaN`, `N/A`, `null`,
+`None` or `<NA>` (in any case) is missing. A column becomes groups when it has at most
+1,000 different values and they repeat (no more than half as many as the values
+present). The key is matched exactly, after trimming spaces at either end, against the
+table's `obs` index or the `obs` column you choose.
+
+Each column is written to `obs`: numbers as a `float32` array, or `float64` when
+`float32` would round a value; groups as a pandas Categorical, its categories in natural
+order (`2` before `10`); text as a plain string array, a missing value as the empty
+string, as anndata writes a string column whose values don't repeat. Each is recorded
+in the version with the note *from* and the file's name.
+
+The downloaded table is a comma-separated file named after the store and its cells
+(`<store>-spots.csv`). Its first column, `spot_name` or `cell_name` (with `_2` added
+when the cells already have an annotation of that name), is the `obs` index; then the
+position as `<key>_x` and `<key>_y` from the `obsm` field the tissue view draws, such as
+`spatial_x` and `spatial_y`; then every `obs` column, groups and text as their values
+and numbers to `float32` precision, a missing value empty. Gene expression is not in it.
+
+</details>
+
 ### Check quality
 
 - **Local quality check**: flags the cells with far fewer counts or genes, or a far higher
@@ -85,7 +111,7 @@ neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
   a tumor may have nothing but tumor cells around it, while a tumor cell beside one has
   mostly other tumor cells. Read the score with the number: a group with nearly all of its
   neighbors in the other is surrounded by it, while a high score from one or two means the
-  other is rare and comes in clumps. It draws 1,000 shuffles; leave it off for a faster run.
+  other is rare and comes in clumps. It draws 1,000 shuffles; turn it off for a faster run.
 - **Relationships across distances**: the same question asked at every distance, from a
   cell's immediate surroundings to regions of the tissue. See
   [Compare distances](#compare-distances).
@@ -106,9 +132,9 @@ that column has groups (at least two, and no more than 100); choose another as y
 
 **Neighbors per cell** is how many of the nearest cells count as a cell's neighbors: six
 for **Neighborhood enrichment**, **Spatial domains** and **Spatially variable genes** and
-ten for **Cellular niches**, as squidpy and the niche method's authors have them. Choose
-another number in any of them and all of them use it, so their results describe the same surroundings;
-**Back to each one's own** undoes that. **Local quality check** keeps a number of its own.
+ten for **Cellular niches**, as squidpy and Schürch et al., whose method **Cellular niches**
+follows, have them. Choose another number in any of them and all of them use it, so their
+results describe the same surroundings; **Back to each one's own** undoes that. **Local quality check** keeps a number of its own.
 The samples below are shared the same way, and by every analysis of neighbors or distance.
 
 These analyses look at the cells around each cell, so a dataset that holds several
@@ -116,10 +142,16 @@ These analyses look at the cells around each cell, so a dataset that holds sever
 names them. Neighbors are then found within each sample, never across two, and each is
 compared with chance or with the average in its own sample. A dataset whose samples were
 acquired separately and share no coordinates, so that they lie on top of one another,
-starts with that column chosen; the × beside it treats everything as one sample. Without a
-column, cells of samples that overlap or touch count as neighbors. The report says how many
-samples were used, and how many cells were left out because they are in no sample or in one
-with too few cells to have that many neighbors.
+starts with that column chosen; the × beside it treats everything as one sample.
+
+Samples laid out side by side, such as the cores of an array, start with none chosen, so
+choose the column yourself. Without it, everything is treated as one piece of tissue.
+Labels are shuffled across samples, so two cell types that are both common in one sample
+look like neighbors by preference; a gene that is only higher in one sample looks like a
+spatial pattern; and a distance can run to another sample.
+
+The report says how many samples were used, and how many cells were left out because they
+are in no sample or in one with too few cells to have that many neighbors.
 
 <details>
 <summary>How the samples are found and used</summary>
@@ -139,31 +171,7 @@ overlap when the samples do. The column is kept with the result as `library_key`
 
 </details>
 
-<details>
-<summary>What Import annotations reads and writes</summary>
-
-The file is a `.csv`, `.tsv` or `.txt`, its first line the column names. It is
-tab-separated when that line holds a tab, comma-separated otherwise; quoted values may
-hold commas, quotes (doubled) and line breaks. A blank value, `NA`, `NaN`, `N/A`, `null`,
-`None` or `<NA>` (in any case) is missing. A column becomes groups when it has at most
-1,000 different values and they repeat (no more than half as many as the values
-present). The key is matched exactly, after trimming spaces at either end, against the
-table's `obs` index or the `obs` column you choose.
-
-Each column is written to `obs`: numbers as a `float32` array, or `float64` when
-`float32` would round a value; groups as a pandas Categorical, its categories in natural
-order (`2` before `10`); text as a plain string array, a missing value as the empty
-string, as anndata writes a string column whose values don't repeat. Each is recorded
-in the version with the note *from* and the file's name.
-
-The downloaded table is a comma-separated file named after the store and its cells
-(`<store>-spots.csv`). Its first column, `spot_name` or `cell_name` (with `_2` added
-when the cells already have an annotation of that name), is the `obs` index; then the
-position as `<key>_x` and `<key>_y` from the `obsm` field the tissue view draws, such as
-`spatial_x` and `spatial_y`; then every `obs` column, groups and text as their values
-and numbers to `float32` precision, a missing value empty. Gene expression is not in it.
-
-</details>
+### What the analyses need, and how long they take
 
 The gene analyses need the store's expression matrix. Stores saved without one still
 offer labelling, neighborhoods, niches, distance (without its genes) and figures, and the drawer names the analyses they
@@ -207,7 +215,7 @@ are what divided the cells; read those p-values as a ranking.
 The **Composition** tab counts the cells in each group of what the tissue is colored
 by. Choose a column under **Across**, beside **Color by** over the view, and it counts
 them across that column's groups instead: cell types or Leiden clusters across regions, say, or
-cellular neighborhoods across the areas you drew with **Label cells** (the *labels*
+niches across the areas you drew with **Label cells** (the *labels*
 column). Cells with no group in either column are left out, and the view says how many.
 A column of more than 100 groups can't be counted across. The **×** beside **Across** (*Count the whole tissue*)
 goes back to one bar per group.
@@ -284,8 +292,15 @@ for: *Low counts*, *Few genes*, *High mitochondrial*, *Several*, or *Passes*.
 No cells are removed, and later analyses still use them all. The report maps the flagged
 cells beside the ones the same cutoff would flag across the whole tissue, so you can see
 which regions the local check spared. Its next step, **Composition**, shows whether the
-flagged cells gather in a cell type or region. Flagged cells in a line or a patch can mark
-a fold, a tear or a problem with the slide.
+flagged cells gather in a cell type or region. If they gather in one cell type, that is
+usually the cell type and not bad quality: a lymphocyte among tumor cells has fewer counts
+than its neighbors because it is small. Check this before leaving flagged cells out of
+anything. Spots, which each hold several cells, are less affected.
+
+Flagged cells in a line can mark a scratch or the edge of a fold. The check misses the
+inside of a bad patch wider than the neighbors it compares with, since the cells there are
+alike. Look for those in the second map and on the image. SpotSweeper finds such patches
+with a separate method, which this does not run.
 
 <details>
 <summary>How a cell is flagged</summary>
@@ -297,7 +312,8 @@ share one value the score is 0, so the cell is not flagged. These are the rules 
 of SpotSweeper's `localOutliers`, which leaves the choice of measures to you. Mitochondrial
 genes are those whose names start with `MT-`, in either case. A dataset without any is
 checked on counts and genes, and one whose values are not raw counts on genes alone. The check
-reads the whole expression matrix, so it can't run on one read in parts (above).
+reads the whole expression matrix, so it can't run on one
+[read in parts](#what-the-analyses-need-and-how-long-they-take).
 
 </details>
 
@@ -313,11 +329,13 @@ scattered through the tissue. **Spatial domains** asks for groups of cells that 
 - **Resolution** gives more, smaller domains as it rises.
 
 Each cell's domain is added as a column, *domain* unless you name another, and the report
-shows each one's size and place. **Marker genes** is its next step. A domain seldom covers
-two samples, or two pieces of tissue far apart, even when they hold the same structure,
-because no cells join them on the tissue. To look for the same surroundings across samples,
-use **Cellular niches**, which compares what each cell's neighborhood is made of and not
-where it is.
+shows each one's size and place. **Marker genes** is its next step. A domain can cover
+two samples, or two pieces of tissue far apart, when their cells are alike in expression.
+The higher the weight of location, the more likely the same structure is split into a
+domain per piece, because no cells join the pieces on the tissue; differences in how the
+samples were processed split it too. To compare surroundings across samples however far
+apart they are, use **Cellular niches**, which looks at what each cell's neighborhood is
+made of and not where it is.
 
 <details>
 <summary>How domains are found</summary>
@@ -339,7 +357,8 @@ few cells across or in whole layers. **Relationships across distances** tells th
 it counts the pairs of cells of each two groups in ten rings of distance, and compares each
 count with what shuffled labels would give.
 
-**Look as far as** sets the last ring, as a number of cells; the report gives the distances
+**Look as far as** sets the last ring, as a multiple of the usual gap between a cell and its
+nearest; the report gives the distances
 themselves, in microns when the dataset says its coordinates are. It shows:
 
 - how far each group keeps together: for a group in separate patches, about their size. One
@@ -349,10 +368,14 @@ themselves, in microns when the dataset says its coordinates are. It shows:
 - the pairs of groups in closest company, and those that keep their distance.
 
 Over long distances nearly every group is above or below chance somewhere, because tissue
-has regions. A pair that is red close up and fades is in touch; one that is as red far out
-only shares a region. The analysis asks a question like CRAWDAD's, which instead shuffles
-the labels within tiles of growing size, so that what it finds at a small scale leaves the
-larger regions out.
+has regions. A pair that is red close up and fades keeps close company; one that is as red
+far out only shares a region. The first distance is a few cells wide (about 220 µm on
+Visium, whose spots each hold several cells), so it doesn't show that cells touch.
+
+The question is CRAWDAD's, answered another way. CRAWDAD keeps one distance for what counts
+as a neighbor and shuffles the labels within tiles of growing size, so what it finds at a
+small scale leaves the larger regions out. Here the distance grows and the labels are
+shuffled over the whole sample, so regions count at every distance.
 
 <details>
 <summary>How the pairs are counted</summary>
@@ -385,7 +408,9 @@ each, and shows:
   with distance, and a heatmap of their average in each band.
 
 A gene can fall away only because the cell type that expresses it does. To see a change
-*within* a cell type, follow that type alone. The report gives no p-values: neighboring
+*within* a cell type, follow that type alone. Even then, be wary of genes that belong to
+the cells you measured from: near them, some of their transcripts are assigned to the wrong
+cell. On Visium a spot holds several cells, so the mix still changes. The report gives no p-values: neighboring
 cells are alike, so a test that counts them as independent would pass nearly every gene.
 Distances are in microns when the dataset says its coordinates are, and otherwise in the
 dataset's own units.
@@ -453,8 +478,11 @@ with what Python gives on the same data, with these differences:
 ## Cite the methods
 
 A result from these analyses rests on these methods, and on the format the app reads. The
-local quality check follows SpotSweeper; following genes with distance asks the question
-SpNeigh does, with a rank correlation in place of its spline models:
+local quality check follows SpotSweeper, and spatial domains SpatialLeiden. Cellular niches
+are Schürch et al.'s cellular neighborhoods. Scoring each direction of a pair is COZI
+(Schiller et al.). Relationships across distances asks CRAWDAD's question (Dos Santos
+Peixoto et al.); following genes with distance asks SpNeigh's, with a rank correlation in
+place of its spline models:
 
 - Wolf, F.A., Angerer, P. & Theis, F.J. SCANPY: large-scale single-cell gene expression
   data analysis. *Genome Biol* 19, 15 (2018).
@@ -471,6 +499,10 @@ SpNeigh does, with a rank correlation in place of its spline models:
 - Cheng, J., Chow, P.K.H. & Liu, N. SpNeigh: spatial neighborhood and differential
   expression analysis for high-resolution spatial transcriptomics. *NAR Genom Bioinform* 8,
   lqag039 (2026). [doi:10.1093/nargab/lqag039](https://doi.org/10.1093/nargab/lqag039)
+- Schürch, C.M., Bhate, S.S., Barlow, G.L. et al. Coordinated Cellular Neighborhoods
+  Orchestrate Antitumoral Immunity at the Colorectal Cancer Invasive Front. *Cell* 182,
+  1341-1359.e19 (2020).
+  [doi:10.1016/j.cell.2020.07.005](https://doi.org/10.1016/j.cell.2020.07.005)
 - Müller-Bötticher, N., Sahay, S., Eils, R. & Ishaque, N. SpatialLeiden: spatially aware
   Leiden clustering. *Genome Biol* 26, 24 (2025).
   [doi:10.1186/s13059-025-03489-7](https://doi.org/10.1186/s13059-025-03489-7)

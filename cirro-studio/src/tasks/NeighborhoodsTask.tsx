@@ -74,7 +74,7 @@ export default function NeighborhoodsTask({ wb, unit, startOn }: TaskProps) {
       <p className="muted">Which groups sit next to each other on the tissue, and which keep apart.</p>
       <ColumnSelect handle={handle} wbKey={wb.key} value={column} onChange={setColumn} label="Groups" />
       <NeighborCount neighbors={neighbors} unit={unit} />
-      <SampleSelect handle={handle} samples={samples} unit={unit} />
+      <SampleSelect handle={handle} samples={samples} />
       <label className="check"><input type="checkbox" checked={direction} onChange={(e) => setDirection(e.target.checked)} /> Also score each direction (slower)</label>
       <JobStatus job={job} label="Counting neighbors" />
       {problem && <p className="notice notice-danger">{problem}</p>}

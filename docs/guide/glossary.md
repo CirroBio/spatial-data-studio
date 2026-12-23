@@ -43,6 +43,12 @@ Cirro's unit of data in a project: an upload, a pipeline's output, or a version 
 saved. One dataset can hold several items (several stores, runs or images), and the
 [map](#map) shows each one. The guide also says dataset for the item you open.
 
+## Domain
+
+A group of cells that are alike in expression and near each other, such as one layer of a
+cortex. A [niche](#niche) goes by the cells around each one instead.
+[Find spatial domains](analyze.md#find-spatial-domains).
+
 ## Expression matrix
 
 Each cell's count of each gene: the table's `X`. Coloring by a gene and the gene analyses
@@ -68,6 +74,12 @@ are the second [stage](#stage).
 What a project opens as: its items as bubbles in four columns, one per [stage](#stage),
 with dashed lines joining a run or an image to the spatial data made from it.
 [The map](find-a-dataset.md#the-map).
+
+## Niche
+
+A kind of surroundings: the cells whose neighbors are the same mix of groups, wherever on
+the tissue they are. Also called a cellular neighborhood.
+[Tissue organization](analyze.md#tissue-organization).
 
 ## Project
 
@@ -97,9 +109,9 @@ with the data. [Reports](analyze.md#reports).
 ## Sample
 
 One piece of tissue among several in the same dataset, such as one image of a set or one
-core of an array, named by an [annotation](#annotation). Analyses of each cell's neighbors
-keep to one sample at a time when you choose that annotation.
-[Analyze in the browser](analyze.md#the-analyses).
+core of an array, named by an [annotation](#annotation). Analyses of each cell's neighbors,
+and of distance, keep to one sample at a time when you choose that annotation.
+[Neighbors and samples](analyze.md#neighbors-and-samples).
 
 ## Section
 

@@ -158,13 +158,13 @@ export default function QualityReport({ result, table, wb, handle, unit, width }
         <p className="notice notice-info">No mitochondrial genes (named MT-…) are in this dataset, so their share isn't checked.</p>
       )}
       <Section title={`What the ${unit}s were flagged for`}
-        note={`A ${unit} is flagged for counts or genes far below its neighbors' median, or a mitochondrial share far above it. The rest pass. ${hasColumn ? `The flags are in “${column}”; no` : `The column “${column}”, which held the flags, is no longer in the data. No`} ${unit}s were removed.`}
+        note={`A ${unit} is flagged for counts or genes far below its neighbors' median, or a mitochondrial share far above it. The rest pass. ${hasColumn ? `The flags are in “${column}”; no` : `The column “${column}”, which held the flags, is no longer in the data. No`} ${unit}s were removed. Flags that gather in one cell type are usually that type, not bad quality: a small cell has fewer counts than large neighbors.`}
         actions={<button type="button" className="button button-small" disabled={!hasColumn} onClick={() => showOnTissue(wb.key, `obs:${column}`)}>Color the tissue by {column}</button>}>
         <BarList width={Math.min(560, width - 2)} label={`${unit}s flagged, by reason`}
           bars={categories.map((c, i) => ({ label: c, value: sizes[i], note: `${formatCount(sizes[i])} · ${share(sizes[i])}` })).slice(1)} />
       </Section>
       <Section title="Where they are"
-        note={`Beside them, the ${unit}s that the same cutoff would flag if it compared each with the whole tissue. Where those fill a region, it is the tissue that is low in counts there, not the ${unit}s that are bad. Flagged ${unit}s that line up or fill a patch can mark a fold, a tear or a problem with the slide.`}>
+        note={`Beside them, the ${unit}s that the same cutoff would flag if it compared each with the whole tissue. Where those fill a region, either the tissue there is naturally low in counts or the whole region was measured badly (a fold, a dry or detached patch). This check can't tell which, because every ${unit} there is like its neighbors: look at the image. Flagged ${unit}s that line up can mark a scratch or the edge of a fold.`}>
         {problem && <p className="notice notice-danger">{problem}</p>}
         {tissue && maps && (
           <div className="report-row">

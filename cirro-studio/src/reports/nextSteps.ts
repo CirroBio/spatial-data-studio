@@ -62,7 +62,7 @@ export function nextSteps({ kind, summary, parameters }: Pick<ResultMeta, 'kind'
       return [markers((summary as CompositionSummary).column)];
     case 'quality': {
       const { column } = summary as QualitySummary;
-      return [{ label: 'Compare composition', about: 'choose cell types or regions under Across, to see whether the flagged cells gather in some of them', column, open: { across: null } }];
+      return [{ label: 'Compare composition', about: 'choose cell types or regions under Across, to see whether the flagged cells gather in some of them; a cell type flagged often may just be small', column, open: { across: null } }];
     }
     default:
       return [];

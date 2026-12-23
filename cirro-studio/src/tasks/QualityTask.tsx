@@ -66,8 +66,8 @@ export default function QualityTask({ wb, unit }: TaskProps) {
   return (
     <div className="task-body">
       <p className="muted">
-        Flags {unit}s with far fewer counts or genes, or a far higher mitochondrial share, than the {unit}s around them. Tissue
-        that is low in counts everywhere passes. No {unit}s are removed.
+        Flags {unit}s with far fewer counts or genes, or a far higher mitochondrial share, than the {unit}s around them. A whole
+        region that is low in counts passes, whether that is the tissue or a bad patch. No {unit}s are removed.
       </p>
       <label className="field">
         <span>Neighbors to compare with: {neighbors}</span>
@@ -77,7 +77,7 @@ export default function QualityTask({ wb, unit }: TaskProps) {
         <span>Flag beyond a z-score of {cutoff}</span>
         <input type="range" min={2} max={6} step={0.5} value={cutoff} onChange={(e) => setCutoff(Number(e.target.value))} />
       </label>
-      <SampleSelect handle={handle} samples={samples} unit={unit} />
+      <SampleSelect handle={handle} samples={samples} />
       <label className="field"><span>Column</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
       <JobStatus job={job} label="Comparing each cell with its neighbors" />
       {problem && <p className="notice notice-danger">{problem}</p>}

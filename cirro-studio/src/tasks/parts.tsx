@@ -84,7 +84,7 @@ export function NeighborCount({ neighbors, unit }: { neighbors: NeighborChoice; 
 }
 
 /** The column of samples an analysis of neighbors keeps to, or none for one sample. */
-export function SampleSelect({ handle, samples, unit }: { handle: CheckpointHandle; samples: SampleChoice; unit: string }) {
+export function SampleSelect({ handle, samples }: { handle: CheckpointHandle; samples: SampleChoice }) {
   const { column, choose, separate, problem } = samples;
   return (
     <div className="field studio-ui">
@@ -97,7 +97,7 @@ export function SampleSelect({ handle, samples, unit }: { handle: CheckpointHand
       <p className="muted">
         {separate ? <>This dataset's samples share no coordinates, so neighbors are found within each “{separate}”.</>
           : column ? <>Neighbors are found within each “{column}”.</>
-          : <>If this holds several samples, choose the column that names them: {unit}s of different samples are then never neighbors.</>}
+          : <>If this holds several samples, choose the column that names them. Otherwise differences between samples can look like spatial patterns, even when the samples don't touch.</>}
       </p>
       {problem && <p className="notice notice-danger">{problem}</p>}
     </div>

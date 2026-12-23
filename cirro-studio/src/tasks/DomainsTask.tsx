@@ -64,7 +64,7 @@ export default function DomainsTask({ wb, unit }: TaskProps) {
       </label>
       <ResolutionField value={resolution} onChange={setResolution} finds="domains" />
       <NeighborCount neighbors={choice} unit={unit} />
-      <SampleSelect handle={handle} samples={samples} unit={unit} />
+      <SampleSelect handle={handle} samples={samples} />
       <label className="field"><span>Column</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
       <JobStatus job={job} label="Finding domains" />
       {problem && <p className="notice notice-danger">{problem}</p>}

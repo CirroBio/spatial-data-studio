@@ -184,7 +184,7 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
       )}
       {genes && (
         <Section title="Genes that change with distance"
-          note={`Spearman's correlation of each gene's expression with distance, over the ${units} followed. A gene can fall away only because the ${units} that express it do: to see a change within a cell type, follow that type alone. No p-values are given: neighboring ${units} are alike, so they would call almost every gene significant.`}>
+          note={`Spearman's correlation of each gene's expression with distance, over the ${units} followed. A gene can fall away only because the ${units} that express it do: to see a change within a cell type, follow that type alone. Even then, near the ${units} measured from, some of their transcripts may be assigned to their neighbors. No p-values are given: neighboring ${units} are alike, so they would call almost every gene significant.`}>
           {rising.length + falling.length === 0 && <p className="muted">No gene's correlation reaches {RHO_NOTABLE} either way.</p>}
           <div className="report-columns">
             {([['Fall going away', falling, FALL_COLOR, 'near'], ['Rise going away', rising, RISE_COLOR, 'far']] as const).map(([title, list, color, side]) => list.length > 0 && (
