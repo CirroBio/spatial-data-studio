@@ -9,16 +9,17 @@ import type { NeighborhoodsSummary } from '../reports/NeighborhoodsReport';
 import { openReport } from '../reports/parts';
 import { keepResult, storableNames, type KeptTable } from '../reports/store';
 import { readNeighborhoods } from './data';
-import { ColumnSelect, JobStatus, SampleSelect } from './parts';
+import { ColumnSelect, JobStatus, NeighborCount, SampleSelect } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
-import { useSamples, useSpatialTask } from './useSpatialTask';
+import { useNeighbors, useSamples, useSpatialTask } from './useSpatialTask';
 
 const MAX_GROUPS = 60;
 
 export default function NeighborhoodsTask({ wb, unit }: TaskProps) {
   const { handle, session, coords } = useSpatialTask(wb);
   const samples = useSamples(wb, coords);
+  const neighbors = useNeighbors(wb, SPATIAL_NEIGHBOURS);
   const [column, setColumn] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
@@ -27,11 +28,11 @@ export default function NeighborhoodsTask({ wb, unit }: TaskProps) {
     setProblem(null);
     try {
       const { groups: obs, xy, samples: within } = await job.prepare(
-        'Reading the groups and positions', readNeighborhoods(handle, column, coords, samples.column ?? '', SPATIAL_NEIGHBOURS),
+        'Reading the groups and positions', readNeighborhoods(handle, column, coords, samples.column ?? '', neighbors.count),
       );
       const n = obs.categories.length;
       if (n > MAX_GROUPS) throw new Error(`“${column}” has ${n} groups; this compares at most ${MAX_GROUPS}.`);
-      const r = await job.run('neighborhoodEnrichment', { codes: obs.codes, nCategories: n, xy, samples: within?.codes });
+      const r = await job.run('neighborhoodEnrichment', { codes: obs.codes, nCategories: n, xy, samples: within?.codes, k: neighbors.count });
       if (!r) return;
       const sizes = obs.categories.map(() => 0);
       for (const c of obs.codes) if (c >= 0) sizes[c] += 1;
@@ -43,14 +44,14 @@ export default function NeighborhoodsTask({ wb, unit }: TaskProps) {
         columns: Object.fromEntries(names.map((name, j) => [name, Float64Array.from(names, (_, i) => m[i * n + j])])),
       });
       const summary: NeighborhoodsSummary = {
-        column, groups: obs.categories, sizes, neighbors: SPATIAL_NEIGHBOURS, coords, samples: within?.summary,
+        column, groups: obs.categories, sizes, neighbors: neighbors.count, coords, samples: within?.summary,
       };
       const kept = await keepResult(wb.key, handle.tableKey, { table: square(r.z), count: square(r.counts) }, {
         kind: 'neighborhoods',
         title: `Neighborhood enrichment of ${column}`,
         method: `Neighbor-pair counts against every permutation of the labels${within ? ` within each ${within.summary.column}` : ''}, in closed form, as squidpy's nhood_enrichment`,
-        about: `How often ${unit}s of each ${column} group have ${unit}s of each other group among their ${SPATIAL_NEIGHBOURS} nearest, against chance.`,
-        parameters: { cluster_key: column, neighbors: SPATIAL_NEIGHBOURS, ...(within && { library_key: within.summary.column }) },
+        about: `How often ${unit}s of each ${column} group have ${unit}s of each other group among their ${neighbors.count} nearest, against chance.`,
+        parameters: { cluster_key: column, neighbors: neighbors.count, ...(within && { library_key: within.summary.column }) },
         summary,
       }, session?.displayName ?? '');
       openReport(kept.id);
@@ -63,6 +64,7 @@ export default function NeighborhoodsTask({ wb, unit }: TaskProps) {
     <div className="task-body">
       <p className="muted">Which groups sit next to each other on the tissue, and which keep apart.</p>
       <ColumnSelect handle={handle} wbKey={wb.key} value={column} onChange={setColumn} label="Groups" />
+      <NeighborCount neighbors={neighbors} unit={unit} />
       <SampleSelect handle={handle} samples={samples} unit={unit} />
       <JobStatus job={job} label="Counting neighbors" />
       {problem && <p className="notice notice-danger">{problem}</p>}

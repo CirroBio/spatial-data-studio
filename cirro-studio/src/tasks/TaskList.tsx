@@ -8,7 +8,9 @@ import { navigate, TASK_PARAM } from '../app/route';
 import type { FigureSpec } from '../figures/spec';
 import { ReportLinks } from '../reports/parts';
 import type { KeptResult, ReportKind } from '../reports/store';
+import type { Workbench } from '../workbench/workbench';
 import type { TaskProps } from './TaskPanel';
+import { useChosenNeighbors } from './useSpatialTask';
 
 const GROUPS = [
   { id: 'annotate', label: 'Annotate' },
@@ -33,6 +35,8 @@ export interface TaskDef extends Listed {
   panel: LazyExoticComponent<(p: TaskProps) => ReactElement>;
   // The report a run keeps, for an analysis.
   report?: ReportKind;
+  // How many neighbors of each cell it looks at, unless another number is chosen for all.
+  neighbors?: number;
 }
 
 export const TASKS: TaskDef[] = [
@@ -43,20 +47,20 @@ export const TASKS: TaskDef[] = [
   { id: 'cluster', group: 'types', label: 'Find clusters', about: 'Group cells by expression (Leiden)', needs: 'genes', panel: lazy(() => import('./ClusterTask')), report: 'clusters' },
   { id: 'markers', group: 'types', label: 'Marker genes', about: 'What sets each group apart', needs: 'genes', panel: lazy(() => import('./MarkersTask')), report: 'markers' },
   { id: 'compare', group: 'types', label: 'Compare groups', about: 'The genes that differ between two groups', needs: 'genes', panel: lazy(() => import('./CompareTask')), report: 'compare' },
-  { id: 'niches', group: 'organization', label: 'Cellular niches', about: `Regions with the same mix of groups · ${NICHE_NEIGHBOURS} neighbors`, needs: 'cells', panel: lazy(() => import('./NichesTask')), report: 'niches' },
-  { id: 'neighborhoods', group: 'near', label: 'Neighborhood enrichment', about: `Which groups sit side by side · ${SPATIAL_NEIGHBOURS} neighbors`, needs: 'cells', panel: lazy(() => import('./NeighborhoodsTask')), report: 'neighborhoods' },
-  { id: 'spatial-genes', group: 'genes', label: 'Spatially variable genes', about: `Genes with a spatial pattern · ${SPATIAL_NEIGHBOURS} neighbors`, needs: 'genes', panel: lazy(() => import('./SpatialGenesTask')), report: 'moran' },
+  { id: 'niches', group: 'organization', label: 'Cellular niches', about: 'Regions with the same mix of groups', needs: 'cells', panel: lazy(() => import('./NichesTask')), report: 'niches', neighbors: NICHE_NEIGHBOURS },
+  { id: 'neighborhoods', group: 'near', label: 'Neighborhood enrichment', about: 'Which groups sit side by side', needs: 'cells', panel: lazy(() => import('./NeighborhoodsTask')), report: 'neighborhoods', neighbors: SPATIAL_NEIGHBOURS },
+  { id: 'spatial-genes', group: 'genes', label: 'Spatially variable genes', about: 'Genes with a spatial pattern', needs: 'genes', panel: lazy(() => import('./SpatialGenesTask')), report: 'moran', neighbors: SPATIAL_NEIGHBOURS },
   { id: 'figure', group: null, label: 'Save as a figure', about: 'This view, kept with the data it shows', needs: 'cells', panel: lazy(() => import('./FigureTask')) },
 ];
 
 // A view rather than a task: it opens as its tab does, and is listed after its group's tasks.
 const COMPOSITION: Listed = { id: 'composition', label: 'Composition', about: 'The cells of each group, across regions', needs: 'cells' };
 
-function TaskRow({ task, onOpen }: { task: Listed; onOpen: () => void }) {
+function TaskRow({ task, neighbors, onOpen }: { task: Listed; neighbors?: number; onOpen: () => void }) {
   return (
     <button type="button" className="task-row" onClick={onOpen}>
       <span className="task-label">{task.label}</span>
-      <span className="task-about">{task.about}</span>
+      <span className="task-about">{task.about}{neighbors !== undefined && ` · ${neighbors} neighbors`}</span>
     </button>
   );
 }
@@ -91,10 +95,11 @@ export function Unavailable({ tasks, hasCells }: { tasks: Listed[]; hasCells: bo
   return <p className="task-unavailable">{why}: {tasks.map((t) => t.label.toLowerCase()).join(', ')}.</p>;
 }
 
-export function TaskList({ hasCells, hasGenes, reports, figures, onLens }: {
-  hasCells: boolean; hasGenes: boolean; reports: KeptResult[]; figures: FigureSpec[]; onLens: (id: string) => void;
+export function TaskList({ wb, hasCells, hasGenes, reports, figures, onLens }: {
+  wb: Workbench; hasCells: boolean; hasGenes: boolean; reports: KeptResult[]; figures: FigureSpec[]; onLens: (id: string) => void;
 }) {
   const [closed, setClosed] = useState(closedGroups);
+  const chosen = useChosenNeighbors(wb);
   const fold = (id: string, open: boolean) => {
     if (open !== closed.includes(id)) return;
     const next = open ? closed.filter((c) => c !== id) : [...closed, id];
@@ -111,7 +116,7 @@ export function TaskList({ hasCells, hasGenes, reports, figures, onLens }: {
         return (
           <details key={id} className="task-group" open={!closed.includes(id)} onToggle={(e) => fold(id, e.currentTarget.open)}>
             <summary className="task-heading">{label}</summary>
-            {tasks.map((t) => <TaskRow key={t.id} task={t} onOpen={() => navigate({ section: 'task', [TASK_PARAM]: t.id })} />)}
+            {tasks.map((t) => <TaskRow key={t.id} task={t} neighbors={t.neighbors && (chosen ?? t.neighbors)} onOpen={() => navigate({ section: 'task', [TASK_PARAM]: t.id })} />)}
             {composition && <TaskRow task={COMPOSITION} onOpen={() => onLens(COMPOSITION.id)} />}
           </details>
         );

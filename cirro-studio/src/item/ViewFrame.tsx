@@ -66,8 +66,9 @@ export interface Drawers {
   inset: { left: number; right: number };
 }
 
-/** The drawers' state: remembered in this browser, and the tasks drawer opens with a task. */
-export function useDrawers(working: boolean): Drawers {
+/** The drawers' state: remembered in this browser, and the tasks drawer opens with each
+ * `task` opened. */
+export function useDrawers(task: string | null): Drawers {
   const [chosen, setOpen] = useState(initialOpen);
   const narrow = useNarrow();
   const narrowRef = useRef(narrow);
@@ -92,8 +93,8 @@ export function useDrawers(working: boolean): Drawers {
     return next;
   }), []);
   useEffect(() => {
-    if (working) setOpen((o) => (o.left ? o : { ...o, left: true }));
-  }, [working]);
+    if (task) setOpen((o) => (o.left ? o : { ...o, left: true }));
+  }, [task]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;

@@ -53,6 +53,10 @@ export function ReportHeader({ result, unsaved, onRemove, children }: {
   );
 }
 
+/** What a gene test's p-values leave out, said beside them. */
+export const cellsNotIndependent = (unit: string) =>
+  `The test counts each ${unit} as independent, but neighboring ${unit}s are alike and one section is not a replicate, so with many ${unit}s even small differences pass: judge a gene by its fold change, and check several samples before saying a condition changes it.`;
+
 export interface Stat { label: string; value: string | number; note?: string }
 
 export function Stats({ stats }: { stats: Stat[] }) {

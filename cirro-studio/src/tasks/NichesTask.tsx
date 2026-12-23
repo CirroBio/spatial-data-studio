@@ -9,18 +9,19 @@ import type { NichesSummary } from '../reports/NichesReport';
 import { openReport } from '../reports/parts';
 import { keepResult, storableNames } from '../reports/store';
 import { freeName, readNeighborhoods } from './data';
-import { ColumnSelect, JobStatus, SampleSelect, writeObsColumn } from './parts';
+import { ColumnSelect, JobStatus, NeighborCount, SampleSelect, writeObsColumn } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
-import { useSamples, useSpatialTask } from './useSpatialTask';
+import { useNeighbors, useSamples, useSpatialTask } from './useSpatialTask';
 
 export default function NichesTask({ wb, unit }: TaskProps) {
   const { handle, session, coords } = useSpatialTask(wb);
   const samples = useSamples(wb, coords);
+  const choice = useNeighbors(wb, NICHE_NEIGHBOURS);
+  const neighbors = choice.count;
   const taken = handle.fields.obs.map((f) => f.name);
   const [column, setColumn] = useState('');
   const [count, setCount] = useState(NICHE_COUNT);
-  const [neighbors, setNeighbors] = useState(NICHE_NEIGHBOURS);
   const [name, setName] = useState(() => freeName('niche', taken));
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
@@ -70,9 +71,9 @@ export default function NichesTask({ wb, unit }: TaskProps) {
     <div className="task-body">
       <p className="muted">Groups {unit}s by what surrounds them: regions with the same mix of groups.</p>
       <ColumnSelect handle={handle} wbKey={wb.key} value={column} onChange={setColumn} label="Cell types or clusters" />
+      <NeighborCount neighbors={choice} unit={unit} />
       <SampleSelect handle={handle} samples={samples} unit={unit} />
       <label className="field"><span>Niches to find: {count}</span><input type="range" min={2} max={20} value={count} onChange={(e) => setCount(Number(e.target.value))} /></label>
-      <label className="field"><span>Neighbors per cell: {neighbors}</span><input type="range" min={5} max={50} value={neighbors} onChange={(e) => setNeighbors(Number(e.target.value))} /></label>
       <label className="field"><span>Column</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
       <JobStatus job={job} label="Finding niches" />
       {problem && <p className="notice notice-danger">{problem}</p>}

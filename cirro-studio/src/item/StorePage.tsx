@@ -98,7 +98,7 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
   const task = route.section === 'task' ? route.params.get(TASK_PARAM) : null;
   const taskDef = TASKS.find((t) => t.id === task) ?? null;
   const selecting = useSelection(wb.key).armed;
-  const drawers = useDrawers(Boolean(taskDef));
+  const drawers = useDrawers(taskDef?.id ?? null);
   const openFigureTask = () => {
     navigate({ section: 'task', [TASK_PARAM]: 'figure' });
     drawers.show('left');
@@ -304,7 +304,7 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
               content: taskDef ? (
                 <TaskPanel task={taskDef} wb={wb} name={title} inset={drawers.inset} unit={unit} canvas={canvasSlot} reports={reports} figures={figures} />
               ) : (
-                <TaskList hasCells={hasCells} hasGenes={Boolean(fields?.has_x)} reports={reports} figures={figures} onLens={chooseLens} />
+                <TaskList wb={wb} hasCells={hasCells} hasGenes={Boolean(fields?.has_x)} reports={reports} figures={figures} onLens={chooseLens} />
               ),
             }}
             // Versions and a report have nothing to set, and the composition's two choices are on

@@ -12,7 +12,7 @@ import type { ObsColumn } from '../stack/editor';
 import { applyEdit } from '../workbench/workbench';
 import { readGroups } from './data';
 import type { Job } from './useJob';
-import type { SampleChoice } from './useSpatialTask';
+import type { NeighborChoice, SampleChoice } from './useSpatialTask';
 
 export function JobStatus({ job, label }: { job: Job; label: string }) {
   if (job.error) return <p className="notice notice-danger">{job.error}</p>;
@@ -49,6 +49,28 @@ export function ColumnSelect({ handle, wbKey, value, onChange, label }: {
       <span>{label}</span>
       <ObsFieldSelect fields={handle.fields.obs.filter((f) => f.kind === 'categorical')} value={value} onChange={onChange} placeholder="Choose…" />
     </label>
+  );
+}
+
+const MIN_NEIGHBORS = 3;
+const MAX_NEIGHBORS = 50;
+
+/** How many neighbors of each cell the analyses of them look at. */
+export function NeighborCount({ neighbors, unit }: { neighbors: NeighborChoice; unit: string }) {
+  const { count, chosen, choose } = neighbors;
+  return (
+    <div className="field">
+      <label className="field">
+        <span>Neighbors per {unit}: {count}</span>
+        <input type="range" min={MIN_NEIGHBORS} max={MAX_NEIGHBORS} value={count} onChange={(e) => choose(Number(e.target.value))} />
+      </label>
+      {chosen && (
+        <p className="muted">
+          Every analysis of neighbors uses this number.{' '}
+          <button type="button" className="link-button" onClick={() => choose(null)}>Back to each one's own</button>
+        </p>
+      )}
+    </div>
   );
 }
 

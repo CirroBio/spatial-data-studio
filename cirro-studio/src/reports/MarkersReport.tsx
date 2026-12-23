@@ -11,7 +11,7 @@ import { useColorKey } from '../item/useColorField';
 import { readGroups } from '../tasks/data';
 import { FORMATS, ResultTable, type Column } from '../tasks/parts';
 import type { Workbench } from '../workbench/workbench';
-import { DownloadCsv, FullTable, GENE_SET_SIZE, GroupCard, NO_COLOR, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue } from './parts';
+import { cellsNotIndependent, DownloadCsv, FullTable, GENE_SET_SIZE, GroupCard, NO_COLOR, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 import { geneTestsOf } from './store';
 
@@ -191,7 +191,7 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
           })}
         </div>
       </Section>
-      <Section title="All results" actions={<DownloadCsv name={`markers ${column}`} rows={allRows} columns={CSV_COLUMNS} />}>
+      <Section title="All results" note={cellsNotIndependent(unit)} actions={<DownloadCsv name={`markers ${column}`} rows={allRows} columns={CSV_COLUMNS} />}>
         <FullTable count={table.index.length}>
           <label className="field field-inline">
             <span>Group</span>

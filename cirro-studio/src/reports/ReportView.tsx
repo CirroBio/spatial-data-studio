@@ -2,11 +2,14 @@
 // run, then the report its kind draws from the kept tables.
 import { lazy, Suspense, useEffect, useRef, useState, type LazyExoticComponent, type ReactElement } from 'react';
 import type { CheckpointHandle } from '@cirrobio/spatial-viewer';
-import { LENS_PARAM, navigate, TASK_PARAM } from '../app/route';
+import { LENS_PARAM, navigate } from '../app/route';
 import { describeError } from '../cirro/session';
 import { useSize } from '../lib/useSize';
+import { TASKS, taskRuns } from '../tasks/TaskList';
+import { useAnalysisRunning } from '../tasks/useJob';
 import { storeOf, type Workbench } from '../workbench/workbench';
-import { ReportHeader } from './parts';
+import { nextSteps, takeStep } from './nextSteps';
+import { ReportHeader, Section } from './parts';
 import { readResultTable, removeResult, type DataFrame, type KeptResult, type ReportKind } from './store';
 
 export interface ReportProps {
@@ -62,13 +65,20 @@ export function ReportView({ result, wb, unit }: { result: KeptResult; wb: Workb
     }
   };
   const Report = REPORTS[result.meta.kind];
+  // A step opens its task in place of the one at work, which would stop its analysis.
+  const running = useAnalysisRunning();
+  // Only what can run here, on a column the store still has.
+  const steps = nextSteps(result.meta).filter((step) => {
+    const { open } = step;
+    const has = (column: string) => handle.fields.obs.some((f) => f.name === column);
+    if (!has(step.column)) return false;
+    return 'across' in open ? has(open.across) : taskRuns(TASKS.find((t) => t.id === open.task)!, true, handle.fields.has_x);
+  });
   return (
     <div className="report" ref={ref}>
       <ReportHeader result={result} unsaved={unsaved} onRemove={() => void remove()}>
-        {/* What clusters are for, without scrolling to the report's end for it. */}
-        {result.meta.kind === 'clusters' && (
-          <button type="button" className="button button-primary" onClick={() => navigate({ section: 'task', [TASK_PARAM]: 'markers' })}>Find marker genes</button>
-        )}
+        {/* The likeliest step on, without scrolling to the report's end for it. */}
+        {steps.length > 0 && <button type="button" className="button button-primary" disabled={running} onClick={() => takeStep(wb.key, steps[0])}>{steps[0].label}</button>}
       </ReportHeader>
       {problem && <p className="notice notice-danger">{problem}</p>}
       {!Report && <p className="muted">This version of the app doesn't draw this kind of report; its tables are in the data.</p>}
@@ -76,6 +86,16 @@ export function ReportView({ result, wb, unit }: { result: KeptResult; wb: Workb
       {Report && table && width > 0 && (
         <Suspense fallback={<p className="muted">Loading…</p>}>
           <Report result={result} table={table} wb={wb} handle={handle} unit={unit} width={width} />
+          {steps.length > 0 && (
+            <Section title="Next">
+              {steps.map((step) => (
+                <div key={step.label} className="report-next">
+                  <button type="button" className="button" disabled={running} onClick={() => takeStep(wb.key, step)}>{step.label}</button>
+                  <span className="muted">{step.about}</span>
+                </div>
+              ))}
+            </Section>
+          )}
         </Suspense>
       )}
     </div>

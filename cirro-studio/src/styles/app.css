@@ -608,6 +608,7 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 .report-section-head { display: flex; gap: var(--sds-space-3); align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
 .report-section-head h3 { margin: 0; font-size: var(--sds-text-md); }
 .report-note { margin: 0; font-size: var(--sds-text-sm); max-width: 72ch; }
+.report-next { display: flex; flex-wrap: wrap; gap: var(--sds-space-2) var(--sds-space-3); align-items: center; }
 .report-row { display: flex; gap: var(--sds-space-4); flex-wrap: wrap; align-items: flex-start; }
 .report-thumbs { display: flex; flex-direction: column; gap: var(--sds-space-2); align-items: flex-start; }
 .report-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--sds-space-6); align-items: start; }

@@ -35,7 +35,7 @@ export function parseMetrics(csv: string): [string, string][] {
 
 export function RunPage({ item }: { item: RunItem }) {
   const { collection, library, catalog } = useStudio();
-  const drawers = useDrawers(false);
+  const drawers = useDrawers(null);
   const [metrics, setMetrics] = useState<[string, string][] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const type = RUN_TYPES.find((t) => t.id === item.runType);

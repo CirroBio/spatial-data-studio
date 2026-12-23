@@ -13,10 +13,10 @@ import type { MoranSummary } from '../reports/MoranReport';
 import { openReport } from '../reports/parts';
 import { GENE_TEST_COLUMN, keepResult, type KeptTable } from '../reports/store';
 import { readCoords, readExpression, readGenes, readSamples } from './data';
-import { JobStatus, SampleSelect } from './parts';
+import { JobStatus, NeighborCount, SampleSelect } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
-import { useSamples, useSpatialTask } from './useSpatialTask';
+import { useNeighbors, useSamples, useSpatialTask } from './useSpatialTask';
 
 // How many of the strongest spatially variable genes are grouped into patterns.
 const PATTERN_GENES = 60;
@@ -24,6 +24,7 @@ const PATTERN_GENES = 60;
 export default function SpatialGenesTask({ wb, unit }: TaskProps) {
   const { handle, session, coords } = useSpatialTask(wb);
   const samples = useSamples(wb, coords);
+  const neighbors = useNeighbors(wb, SPATIAL_NEIGHBOURS);
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
 
@@ -32,9 +33,9 @@ export default function SpatialGenesTask({ wb, unit }: TaskProps) {
     try {
       const [expression, xy, within] = await job.prepare('Reading the expression matrix', Promise.all([
         readExpression(wb.key, handle, job.prepareProgress), readCoords(handle, coords),
-        samples.column ? readSamples(handle, samples.column, SPATIAL_NEIGHBOURS) : undefined,
+        samples.column ? readSamples(handle, samples.column, neighbors.count) : undefined,
       ]));
-      const rows = await job.testGenes('moransI', expression, { xy, samples: within?.codes });
+      const rows = await job.testGenes('moransI', expression, { xy, samples: within?.codes, k: neighbors.count });
       if (!rows) return;
       // `rows` come highest I first.
       const strongest = rows.filter((r) => r.padj < SIGNIFICANCE.padj && r.I > 0).slice(0, PATTERN_GENES);
@@ -47,7 +48,7 @@ export default function SpatialGenesTask({ wb, unit }: TaskProps) {
       const labels = spatialPatterns(matrix, geneIndex(matrix, genes), tissueOf(xy));
       const summary: MoranSummary = {
         coordinates: coords,
-        neighbors: SPATIAL_NEIGHBOURS,
+        neighbors: neighbors.count,
         min_cells: MORAN_MIN_CELLS,
         genes_tested: rows.length,
         cutoff: { padj: SIGNIFICANCE.padj },
@@ -78,9 +79,9 @@ export default function SpatialGenesTask({ wb, unit }: TaskProps) {
       }, {
         kind: 'moran',
         title: 'Spatially variable genes',
-        method: `Moran's I over each ${unit}'s ${SPATIAL_NEIGHBOURS} nearest neighbors${within ? ` within each ${within.summary.column}, against that sample's mean` : ''}, Benjamini–Hochberg adjusted; patterns by average-linkage clustering of binned maps`,
+        method: `Moran's I over each ${unit}'s ${neighbors.count} nearest neighbors${within ? ` within each ${within.summary.column}, against that sample's mean` : ''}, Benjamini–Hochberg adjusted; patterns by average-linkage clustering of binned maps`,
         about: `How much each gene's expression in a ${unit} resembles its neighbors', and the strongest such genes grouped by how alike their maps are.`,
-        parameters: { coordinates: coords, neighbors: SPATIAL_NEIGHBOURS, min_cells: MORAN_MIN_CELLS, ...(within && { library_key: within.summary.column }) },
+        parameters: { coordinates: coords, neighbors: neighbors.count, min_cells: MORAN_MIN_CELLS, ...(within && { library_key: within.summary.column }) },
         summary,
       }, session?.displayName ?? '');
       openReport(kept.id);
@@ -92,6 +93,7 @@ export default function SpatialGenesTask({ wb, unit }: TaskProps) {
   return (
     <div className="task-body">
       <p className="muted">Genes whose expression follows a pattern on the tissue (Moran's I), grouped by how alike their maps are.</p>
+      <NeighborCount neighbors={neighbors} unit={unit} />
       <SampleSelect handle={handle} samples={samples} unit={unit} />
       <JobStatus job={job} label="Measuring every gene" />
       {problem && <p className="notice notice-danger">{problem}</p>}

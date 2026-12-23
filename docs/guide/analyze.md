@@ -10,7 +10,7 @@ compute it. What it makes is kept with the data: in the
 
 The drawer groups them by the question they answer. Click a group's name to fold it away;
 the app remembers which you fold. An analysis of the tissue around each cell says how many
-neighbors it looks at.
+neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
 
 ### Annotate
 
@@ -72,14 +72,20 @@ neighbors it looks at.
 
 ### Spatial genes
 
-- **Spatially variable genes**: Moran's I of every gene over each cell's six nearest
-  neighbors on the tissue. The report maps the strongest genes, and sorts the strongest
+- **Spatially variable genes**: Moran's I of every gene over each cell's nearest neighbors
+  on the tissue. The report maps the strongest genes, and sorts the strongest
   60 into spatial patterns: genes whose maps look alike.
 
-### Groups and samples
+### Neighbors and samples
 
 An analysis that works on groups starts on the column the tissue is colored by, when
 that column has groups (at least two, and no more than 100); choose another as you like.
+
+**Neighbors per cell** is how many of the nearest cells count as a cell's neighbors: six
+for **Neighborhood enrichment** and **Spatially variable genes** and ten for **Cellular
+niches**, as squidpy and the niche method's authors have them. Choose another number in
+any of the three and all of them use it, so their results describe the same surroundings;
+**Back to each one's own** undoes that. The samples below are shared the same way.
 
 **Cellular niches**, **Neighborhood enrichment** and **Spatially variable genes** look at
 each cell's neighbors, so a dataset that holds several
@@ -161,6 +167,16 @@ values, estimated from a sample of it.
 
 </details>
 
+### Judge a gene test
+
+**Marker genes** and **Compare groups** count every cell as independent. Neighboring cells
+are alike, and one section is one sample however many cells it has, so with many cells
+even small differences get a tiny p-value. Judge a gene by its fold change and by the share
+of cells that express it, and compare several samples before saying that a condition
+changes it: in Python, by summing each sample's counts first (a *pseudobulk* test). The
+markers of clusters found from the same genes are also sure to differ, because the genes
+are what divided the cells; read those p-values as a ranking.
+
 ## Compare composition
 
 The **Composition** tab counts the cells in each group of what the tissue is colored
@@ -206,6 +222,10 @@ whole table, every row (every group's, for marker genes), as a CSV file named af
 report, such as `markers-leiden.csv`. Its columns are the table's, and its numbers are
 the values themselves rather than the rounded ones on screen: shares as fractions of 1,
 and adjusted p-values in full.
+A report ends with what to do **Next**, and has the likeliest step at its top: from
+clusters to their marker genes, neighborhood enrichment or niches; from niches to
+**Composition**, which counts the cell types across them. Each opens on the report's own
+column.
 The **Reports** menu over the view and the task drawer list every report kept here, and
 **Remove…** takes one out. A report draws only on what was kept and on data the app
 never changes, so it reads the same whenever it is opened. Picking a gene in a report

@@ -1,8 +1,6 @@
 // The report of a clustering run: how many clusters and how big, where each one is on the
-// tissue, how much of the variance the PCA behind them holds, the way on to what sets
-// each cluster apart, and the full table.
+// tissue, how much of the variance the PCA behind them holds, and the full table.
 import { useEffect, useMemo, useState } from 'react';
-import { navigate, TASK_PARAM } from '../app/route';
 import { formatCount, plural } from '../app/ui';
 import { BarList } from '../charts/BarList';
 import { Scree } from '../charts/Scree';
@@ -207,12 +205,6 @@ export default function ClustersReport({ result, table, wb, handle, unit, width 
             </FullTable>
           </>
         )}
-      </Section>
-      <Section title="Next: what sets each cluster apart"
-        note={`Marker genes tests every gene in each cluster against the rest of the ${unit}s, and shows the genes that set each cluster apart. Choose “${column}” as its groups.`}>
-        <div className="button-row">
-          <button type="button" className="button" onClick={() => navigate({ section: 'task', [TASK_PARAM]: 'markers' })}>Find marker genes</button>
-        </div>
       </Section>
       <Section title="All clusters" actions={<DownloadCsv name={`clusters ${column}`} rows={sizeRows} columns={sizeColumns} />}>
         <FullTable count={table.index.length}>

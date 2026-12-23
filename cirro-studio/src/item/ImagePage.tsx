@@ -13,7 +13,7 @@ import { useDrawers, ViewFrame } from './ViewFrame';
 
 export function ImagePage({ item }: { item: ImageItem }) {
   const { collection, library, catalog } = useStudio();
-  const drawers = useDrawers(false);
+  const drawers = useDrawers(null);
   const [image, setImage] = useState<OpenedImage | null>(null);
   const [channels, setChannels] = useState<ImageChannel[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
