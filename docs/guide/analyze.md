@@ -80,11 +80,12 @@ neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
 - **Neighborhood enrichment**: how often each pair of groups are neighbors, against
   what shuffling the labels would give. The report shows the heatmap, the pairs that sit
   together and apart most, and a card per group saying which groups it neighbors.
-  **Also find who is surrounded by whom** adds a directional score (COZI's): a T cell inside
-  a tumor has tumor cells all around it, while each of those has one T cell at most. It
-  looks only at the cells where two groups meet, so a pair can score high here and still
-  keep apart over the tissue as a whole. It draws 1,000 shuffles; leave it off for a faster
-  run.
+  **Also score each direction** takes a group's cells that have any of the other beside
+  them, and compares how many each has with shuffled labels (COZI's score). A T cell inside
+  a tumor may have nothing but tumor cells around it, while a tumor cell beside one has
+  mostly other tumor cells. Read the score with the number: a group with nearly all of its
+  neighbors in the other is surrounded by it, while a high score from one or two means the
+  other is rare and comes in clumps. It draws 1,000 shuffles; leave it off for a faster run.
 - **Relationships across distances**: the same question asked at every distance, from a
   cell's immediate surroundings to regions of the tissue. See
   [Compare distances](#compare-distances).
@@ -341,7 +342,8 @@ count with what shuffled labels would give.
 **Look as far as** sets the last ring, as a number of cells; the report gives the distances
 themselves, in microns when the dataset says its coordinates are. It shows:
 
-- how far each group keeps together, which is about the size of the patches it forms;
+- how far each group keeps together: for a group in separate patches, about their size. One
+  marked **or more** is still together at the last ring, so look farther to see how far;
 - who is how far from the group you pick: red where there are more of a group at that
   distance than chance, blue where fewer, blank where chance could give the same;
 - the pairs of groups in closest company, and those that keep their distance.
@@ -355,8 +357,9 @@ larger regions out.
 <details>
 <summary>How the pairs are counted</summary>
 
-The first ring reaches twice the typical distance between a cell and its nearest, and each
-of the others is wider than the last by the same factor. Colors are log2 of the pairs
+The first ring ends at 2.2 times the typical distance between a cell and its nearest, and
+each after it ends the same factor farther out. A group keeps together through the rings
+that hold at least 1.1 times the pairs expected, beyond chance. Colors are log2 of the pairs
 counted over the pairs expected, and a square is blank within two standard deviations of
 chance. Both are worked out over every shuffle of the labels (within each sample, with
 **Samples** chosen) and not drawn. A dataset with more than about 200 million pairs in
@@ -435,8 +438,8 @@ with what Python gives on the same data, with these differences:
   tied at the cutoff. The PCA takes at most 5,000 of them.
 - Neighborhood enrichment's z-scores are exact: they use the mean and spread over every
   possible shuffle of the labels, worked out by formula, where squidpy draws 1,000
-  shuffles. The two differ by the noise in squidpy's draw. **Who is surrounded by whom**
-  does draw 1,000, as squidpy's `normalization="conditional"`.
+  shuffles. The two differ by the noise in squidpy's draw. The score of each
+  direction does draw 1,000, as squidpy's `normalization="conditional"`.
 - With **Samples** chosen, enrichment is squidpy's with that column as its `library_key`.
   Moran's I compares each cell with its own sample's mean, where squidpy compares it with
   the mean of all cells.

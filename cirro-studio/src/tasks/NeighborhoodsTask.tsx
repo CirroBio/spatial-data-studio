@@ -4,6 +4,7 @@
 // report.
 import { useState } from 'react';
 import { PREFERENCE_SHUFFLES, SPATIAL_NEIGHBOURS } from '../analysis/defaults';
+import { formatCount } from '../app/ui';
 import { describeError } from '../cirro/session';
 import type { NeighborhoodsSummary } from '../reports/NeighborhoodsReport';
 import { openReport } from '../reports/parts';
@@ -53,13 +54,13 @@ export default function NeighborhoodsTask({ wb, unit, startOn }: TaskProps) {
       };
       const kept = await keepResult(wb.key, handle.tableKey, {
         table: square(r.z), count: square(r.counts),
-        ...(preference && { direction: square(preference.z), touching: square(preference.touching) }),
+        ...(preference && { direction: square(preference.z), touching: square(preference.touching), each: square(preference.each) }),
       }, {
         kind: 'neighborhoods',
         title: `Neighborhood enrichment of ${column}`,
-        method: `Neighbor-pair counts against every permutation of the labels${within ? ` within each ${within.summary.column}` : ''}, in closed form, as squidpy's nhood_enrichment`,
+        method: `Neighbor-pair counts against every permutation of the labels${within ? ` within each ${within.summary.column}` : ''}, in closed form, as squidpy's nhood_enrichment${preference ? `; each direction against ${formatCount(PREFERENCE_SHUFFLES)} random ones, as its normalization='conditional' (COZI)` : ''}`,
         about: `How often ${unit}s of each ${column} group have ${unit}s of each other group among their ${neighbors.count} nearest, against chance.`,
-        parameters: { cluster_key: column, neighbors: neighbors.count, ...(within && { library_key: within.summary.column }) },
+        parameters: { cluster_key: column, neighbors: neighbors.count, ...(within && { library_key: within.summary.column }), ...(preference && { n_perms: PREFERENCE_SHUFFLES }) },
         summary,
       }, session?.displayName ?? '');
       openReport(kept.id);
@@ -74,7 +75,7 @@ export default function NeighborhoodsTask({ wb, unit, startOn }: TaskProps) {
       <ColumnSelect handle={handle} wbKey={wb.key} value={column} onChange={setColumn} label="Groups" />
       <NeighborCount neighbors={neighbors} unit={unit} />
       <SampleSelect handle={handle} samples={samples} unit={unit} />
-      <label className="check"><input type="checkbox" checked={direction} onChange={(e) => setDirection(e.target.checked)} /> Also find who is surrounded by whom (slower)</label>
+      <label className="check"><input type="checkbox" checked={direction} onChange={(e) => setDirection(e.target.checked)} /> Also score each direction (slower)</label>
       <JobStatus job={job} label="Counting neighbors" />
       {problem && <p className="notice notice-danger">{problem}</p>}
       <button type="button" className="button button-primary" disabled={!column || samples.column === null || job.running} onClick={() => void run()}>Measure enrichment</button>

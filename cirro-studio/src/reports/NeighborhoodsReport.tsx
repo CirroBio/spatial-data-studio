@@ -3,12 +3,13 @@
 // heatmap (to save as a figure), the pairs that sit together and keep apart most, a card
 // per group (where it is, whether its cells keep together, whom they sit beside), and
 // every pair.
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useStudio } from '../app/studio';
 import { formatCount } from '../app/ui';
 import { BarList } from '../charts/BarList';
 import { Heatmap } from '../charts/Heatmap';
 import { TissueThumb, type Paint, type Tissue } from '../charts/TissueThumb';
+import { describeError } from '../cirro/session';
 import { SIZE_PRESETS } from '../figures/layout';
 import { keepFigure } from '../figures/spec';
 import { useDisplays } from '../item/displayState';
@@ -37,7 +38,7 @@ export type NeighborhoodsSummary = {
 };
 
 type Pair = { a: number; b: number; z: number };
-type PairRow = { from: string; to: string; z: number; count: number; share: number; touching: number; direction: number };
+type PairRow = { from: string; to: string; z: number; count: number; share: number; touching: number; each: number; direction: number };
 
 // A z-score beyond this either way is unlikely to be chance (two-sided p < 0.05).
 const Z_NOTABLE = 2;
@@ -60,8 +61,13 @@ const PAIR_COLUMNS: Column<PairRow>[] = [
   { key: 'count', label: 'Neighbor pairs', format: (v) => (Number.isFinite(v) ? formatCount(v) : '—') },
   { key: 'share', label: 'Share of its neighbors', format: fmtShare },
 ];
+// The fewest cells a direction is listed on: a chance contact or two between small groups
+// is many standard deviations from the none that most shuffles give.
+const MIN_TOUCHING = 20;
+const fmtEach = (v: number) => (Number.isFinite(v) ? v.toFixed(1) : '—');
 const DIRECTION_COLUMNS: Column<PairRow>[] = [
-  { key: 'touching', label: 'Have one as a neighbor', format: fmtShare }, { key: 'direction', label: 'Directional z-score', format: fmtZ },
+  { key: 'touching', label: 'Have one as a neighbor', format: fmtShare }, { key: 'each', label: 'How many each of those has', format: fmtEach },
+  { key: 'direction', label: 'Directional z-score', format: fmtZ },
 ];
 const listed = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
@@ -144,20 +150,24 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
   }, [counts, n]);
 
   // Which way each preference goes, for a run that asked.
-  const [preference, setPreference] = useState<{ z: Float64Array; touching: Float64Array } | null>(null);
+  const [preference, setPreference] = useState<{ z: Float64Array; touching: Float64Array; each: Float64Array } | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
   useEffect(() => {
     if (!shuffles) return;
     let live = true;
     const read = (name: string) => readResultTable(storeOf(wb.key), handle.tableKey, result, name).then((t) => matrixOf(t));
-    // Without them the report leaves the directions out, as it does for a run without them.
-    Promise.all([read('direction'), read('touching')]).then(([d, touching]) => live && setPreference({ z: d, touching }), () => undefined);
+    Promise.all([read('direction'), read('touching'), read('each')]).then(
+      ([d, touching, each]) => live && setPreference({ z: d, touching, each }),
+      (e: unknown) => live && setUnread(describeError(e)),
+    );
     return () => {
       live = false;
     };
   }, [wb.key, handle.tableKey, result, shuffles]);
   const oneSided = useMemo(() => (preference ? groups.flatMap((_, a) => groups.map((_, b) => ({ a, b, gap: preference.z[a * n + b] - preference.z[b * n + a] })))
-    .filter((p) => preference.z[p.a * n + p.b] >= Z_NOTABLE && p.gap >= Z_NOTABLE)
-    .sort((x, y) => y.gap - x.gap).slice(0, SHOWN_PAIRS) : []), [preference, groups, n]);
+    .filter((p) => preference.z[p.a * n + p.b] >= Z_NOTABLE && p.gap >= Z_NOTABLE
+      && preference.touching[p.a * n + p.b] * sizes[p.a] >= MIN_TOUCHING && preference.touching[p.b * n + p.a] * sizes[p.b] >= MIN_TOUCHING)
+    .sort((x, y) => y.gap - x.gap).slice(0, SHOWN_PAIRS) : []), [preference, groups, sizes, n]);
 
   // The column as it is now, for where each group's cells are.
   const [current, setCurrent] = useState<{ codes: Int32Array; categories: string[] } | null>(null);
@@ -213,7 +223,7 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
 
   const rows = useMemo((): PairRow[] => groups.flatMap((from, i) => groups.map((to, j) => ({
     from, to, z: z[i * n + j], count: counts?.[i * n + j] ?? NaN, share: shares?.[i * n + j] ?? NaN,
-    touching: preference?.touching[i * n + j] ?? NaN, direction: preference?.z[i * n + j] ?? NaN,
+    touching: preference?.touching[i * n + j] ?? NaN, each: preference?.each[i * n + j] ?? NaN, direction: preference?.z[i * n + j] ?? NaN,
   }))), [groups, z, n, counts, shares, preference]);
   const pairColumns = preference ? [...PAIR_COLUMNS, ...DIRECTION_COLUMNS] : PAIR_COLUMNS;
 
@@ -286,24 +296,26 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
           )}
         </Section>
       )}
+      {unread && <p className="notice notice-danger">{unread}</p>}
       {preference && (
-        <Section title="Who is surrounded by whom"
-          note={`Being neighbors can run one way: a T cell inside a tumor has tumor ${unit}s all around it, while each of those has one T cell at most. This takes a group's ${unit}s that have any of the other beside them, and compares how many each has with ${formatCount(shuffles!)} shuffles of the labels (COZI's directional score). It says what happens where two groups meet, not how often they do, so two groups that mostly keep apart can be listed. The pairs shown differ most between the two directions.`}>
+        <Section title="Where two groups meet"
+          note={`Being neighbors can run one way: a T cell inside a tumor may have only tumor ${unit}s among its ${neighbors} nearest, while a tumor ${unit} beside one has mostly other tumor ${unit}s. This takes a group's ${unit}s that have any of the other beside them, and compares how many each has with ${formatCount(shuffles!)} shuffles of the labels (COZI's directional score). Read z with the number: close to ${neighbors} of ${neighbors}, the other group surrounds it; close to 1 with a high z, the other is rare and comes in clumps. Two groups that mostly keep apart can be listed, for the few places they meet. The pairs shown differ most between the two directions, with at least ${MIN_TOUCHING} ${unit}s of each beside the other.`}>
           {oneSided.length ? (
             <table className="marker-mini">
-              <thead><tr><th>Group</th><th>Surrounded by</th><th>Its {unit}s with one beside them</th><th>The other way</th><th>Directional z</th><th>The other way</th></tr></thead>
+              <thead><tr><th>Group</th><th>Beside</th><th>Its {unit}s with one beside them</th><th>How many each has</th><th>z</th><th>The other way: {unit}s with one</th><th>How many each</th><th>z</th></tr></thead>
               <tbody>
                 {oneSided.map(({ a, b }) => (
                   <tr key={`${a} ${b}`}>
                     <td><span className="dot" style={{ background: colors[a] }} /> {groups[a]}</td>
                     <td><span className="dot" style={{ background: colors[b] }} /> {groups[b]}</td>
-                    <td>{fmtShare(preference.touching[a * n + b])}</td><td>{fmtShare(preference.touching[b * n + a])}</td>
-                    <td>{fmtZ(preference.z[a * n + b])}</td><td>{fmtZ(preference.z[b * n + a])}</td>
+                    {[a * n + b, b * n + a].map((p) => (
+                      <Fragment key={p}><td>{fmtShare(preference.touching[p])}</td><td>{fmtEach(preference.each[p])}</td><td>{fmtZ(preference.z[p])}</td></Fragment>
+                    ))}
                   </tr>
                 ))}
               </tbody>
             </table>
-          ) : <p className="muted">No group is surrounded by another more than it surrounds it.</p>}
+          ) : <p className="muted">No two groups, with enough of their {unit}s side by side, differ between the two directions.</p>}
         </Section>
       )}
       <Section title="The groups"

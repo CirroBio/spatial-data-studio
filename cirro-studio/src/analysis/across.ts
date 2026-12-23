@@ -16,8 +16,10 @@ export interface AcrossDistances {
   z: Float64Array;
   // The typical distance between a cell and its nearest neighbour.
   spacing: number;
-  // The cells the distances were measured from, a random share of them where there are more
-  // pairs than can be counted.
+  // The cells compared (with a group, and in a sample when there are any), and how many of
+  // them the distances were measured from: a random share where there are more pairs than
+  // can be counted.
+  compared: number;
   measured: number;
 }
 
@@ -29,8 +31,10 @@ export interface AcrossOptions {
   maxPairs?: number;
 }
 
-// The first ring ends here, in typical spacings: about a cell's immediate neighbours.
-const FIRST_RING = 2;
+// The first ring ends here, in typical spacings: about a cell's immediate neighbours. On
+// the lattices spots sit on, it falls between two distances rather than on one, where
+// rounding would decide which spots it holds.
+export const FIRST_RING = 2.2;
 const MAX_PAIRS = 2e8;
 // The cells whose surroundings are counted to estimate the number of pairs.
 const PILOT = 400;
@@ -183,5 +187,5 @@ export function acrossDistances(
     });
   });
   progress(1, 'Counting pairs at each distance');
-  return { edges, ratio, z, spacing, measured };
+  return { edges, ratio, z, spacing, compared: labelled, measured };
 }

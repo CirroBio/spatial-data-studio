@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acrossDistances, type AcrossDistances } from './across';
+import { acrossDistances, FIRST_RING, type AcrossDistances } from './across';
 import { mulberry32 } from './random';
 
 /** Every order of `items`. */
@@ -28,9 +28,9 @@ describe('acrossDistances', () => {
     const samples = Int32Array.from([0, 0, 0, 0, 0, 1, 1, 1, 1, -1]);
     const codes = Int32Array.from([0, 0, 1, 1, 0, 1, 0, 1, -1, 1]);
     const found = acrossDistances(codes, 2, xy, samples, { reach: 6, rings: 3 });
-    expect(found.edges[0]).toBeCloseTo(2 * found.spacing, 6);
+    expect(found.edges[0]).toBeCloseTo(FIRST_RING * found.spacing, 6);
     expect(found.edges[2]).toBeCloseTo(6 * found.spacing, 6);
-    expect(found.measured).toBe(8);
+    expect([found.compared, found.measured]).toEqual([8, 8]);
     const observed = pairsOf(codes, 2, xy, samples, found);
     const shuffles = orders([0, 1, 2, 3, 4]).flatMap((one) => orders([5, 6, 7]).map((two) => {
       const labels = codes.slice();

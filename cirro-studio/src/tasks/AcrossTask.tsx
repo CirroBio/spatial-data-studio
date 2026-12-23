@@ -45,7 +45,7 @@ export default function AcrossTask({ wb, unit, startOn }: TaskProps) {
         columns: Object.fromEntries(Array.from(r.edges, (_, ring) => [`ring_${ring + 1}`, Float32Array.from(pairs, (_, p) => values[p * ACROSS_RINGS + ring])])),
       });
       const summary: AcrossSummary = {
-        column, groups: names, sizes, edges: Array.from(r.edges), unit: coordinateUnit(reader), spacing: r.spacing, measured: r.measured, coords, samples: within?.summary,
+        column, groups: names, sizes, edges: Array.from(r.edges), unit: coordinateUnit(reader), spacing: r.spacing, compared: r.compared, measured: r.measured, coords, samples: within?.summary,
       };
       const kept = await keepResult(wb.key, handle.tableKey, { table: byRing(r.ratio), z: byRing(r.z) }, {
         kind: 'across',

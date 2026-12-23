@@ -501,8 +501,9 @@ export interface NeighborPreference {
   // nCategories × nCategories, row-major. The share of the row category's cells that have a
   // neighbour of the column category; NaN for a category with no cells.
   touching: Float64Array;
-  // How far the neighbours of the column category that such a cell has, on average, are from
-  // chance, in standard deviations; NaN where every shuffle drawn gave the same.
+  // How many such neighbours each of those cells has, on average; 0 where there are none.
+  each: Float64Array;
+  // How far that is from chance, in standard deviations; NaN where every shuffle drawn gave the same.
   z: Float64Array;
 }
 
@@ -576,7 +577,7 @@ export function neighborPreference(
     const variance = squares[c] / nShuffles - mean * mean;
     return variance > VARIANCE_ROUNDING * Math.max(1, squares[c] / nShuffles) ? -mean / Math.sqrt(variance) : NaN;
   });
-  return { touching, z };
+  return { touching, each: observed, z };
 }
 
 /** x (x − 1) … over `terms` terms: the ways to pick that many of x cells in order. */

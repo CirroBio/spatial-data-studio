@@ -346,9 +346,12 @@ describe('neighborPreference', () => {
     const side = 30;
     const codes = Int32Array.from({ length: side * side }, (_, i) => (i % side < 10 ? Number(!(i % 5 === 2 && Math.floor(i / side) % 5 === 2)) : 1 + (i % 2)));
     const neighbors = spatialKnn(grid(side, side), codes.length, 6);
-    const { touching, z } = neighborPreference(codes, 3, neighbors, 6, undefined, { nShuffles: 200 });
+    const { touching, each, z } = neighborPreference(codes, 3, neighbors, 6, undefined, { nShuffles: 200 });
     expect(touching[0 * 3 + 1]).toBe(1);
     expect(touching[1 * 3 + 0]).toBeLessThan(0.4);
+    // Six neighbours, all of 1; a cell of 1 has at most one of the scattered 0s.
+    expect(each[0 * 3 + 1]).toBe(6);
+    expect(each[1 * 3 + 0]).toBe(1);
     expect(z[0 * 3 + 1]).toBeGreaterThan(z[1 * 3 + 0] + 2);
   });
 

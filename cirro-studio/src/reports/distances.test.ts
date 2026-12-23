@@ -18,5 +18,8 @@ describe('ringsTogether', () => {
     expect(ringsTogether([2, 1, 0.5, 1], [9, 5, 1.5, 4])).toBe(2);
     expect(ringsTogether([-1, 1], [-4, 9])).toBe(0);
     expect(ringsTogether([1, 1], [3, NaN])).toBe(1);
+    // An excess too small to matter ends it, and a ring with nothing in it doesn't.
+    expect(ringsTogether([1, 0.02, 1], [9, 9, 9])).toBe(1);
+    expect(ringsTogether([1, NaN, 1, 0], [9, NaN, 9, 0])).toBe(3);
   });
 });

@@ -25,7 +25,9 @@ export type AcrossSummary = {
   unit: string | null;
   // The typical distance from a cell to its nearest neighbor.
   spacing: number;
-  // The cells the distances were measured from: a random share of a dataset with many.
+  // The cells compared, and those of them the distances were measured from: a random share
+  // of a dataset with many.
+  compared: number;
   measured: number;
   coords: string;
   samples?: SamplesSummary;
@@ -33,15 +35,23 @@ export type AcrossSummary = {
 
 // A z-score beyond this either way is unlikely to be chance (two-sided p < 0.05).
 const Z_NOTABLE = 2;
+// A group keeps together where its cells have at least this many times the company of their
+// own that chance gives; with many cells, far smaller excesses are beyond chance.
+const TOGETHER = Math.log2(1.1);
 const SHOWN_PAIRS = 10;
 const HEAT_CELL = 26;
 const HEAT_LABELS_W = 120;
 const BARS_W = 560;
 
-/** How many rings, from the nearest out, hold more pairs than chance without a break. */
+/** How many rings, from the nearest out, two groups keep together in without a break. A ring
+ * where no pair was expected, as a lattice can leave one, breaks nothing. */
 export function ringsTogether(ratio: ArrayLike<number>, z: ArrayLike<number>): number {
   let rings = 0;
-  while (rings < ratio.length && ratio[rings] > 0 && z[rings] >= Z_NOTABLE) rings++;
+  for (let r = 0; r < ratio.length; r++) {
+    if (Number.isNaN(ratio[r])) continue;
+    if (!(ratio[r] >= TOGETHER && z[r] >= Z_NOTABLE)) break;
+    rings = r + 1;
+  }
   return rings;
 }
 
@@ -52,10 +62,10 @@ const fold = (ratio: number) => {
   return `${times < 0.1 ? times.toPrecision(1) : times.toFixed(1)}×`;
 };
 
-type PairRow = { from: string; to: string; near: number; reach: number; peak: number; peakAt: string };
+type PairRow = { from: string; to: string; near: number; reach: number; beyond: string; peak: number; peakAt: string };
 
 export default function AcrossReport({ result, table, wb, handle, unit, width }: ReportProps) {
-  const { column, groups, sizes, edges, unit: measure, spacing, measured, samples } = result.meta.summary as AcrossSummary;
+  const { column, groups, sizes, edges, unit: measure, spacing, compared, measured, samples } = result.meta.summary as AcrossSummary;
   const n = groups.length;
   const rings = useMemo(() => bandNames(edges, measure), [edges, measure]);
   const ringColumns = useMemo(() => edges.map((_edge, r) => `ring_${r + 1}`), [edges]);
@@ -85,7 +95,7 @@ export default function AcrossReport({ result, table, wb, handle, unit, width }:
     let peak = -1;
     own.forEach((v, r) => { if (ownZ[r] >= Z_NOTABLE && (peak < 0 || v > own[peak])) peak = r; });
     const together = ringsTogether(own, ownZ);
-    return { from, to, near: own[0], reach: together ? edges[together - 1] : 0, peak: peak < 0 ? NaN : own[peak], peakAt: peak < 0 ? '—' : rings[peak] };
+    return { from, to, near: own[0], reach: together ? edges[together - 1] : 0, beyond: together === edges.length ? 'yes' : 'no', peak: peak < 0 ? NaN : own[peak], peakAt: peak < 0 ? '—' : rings[peak] };
   })) : []), [z, ratio, groups, n, edges, rings]);
   const own = useMemo(() => rows.filter((r) => r.from === r.to).sort((x, y) => y.reach - x.reach), [rows]);
   // Each two groups once, by the nearest ring: which are most, and least, in touch.
@@ -109,30 +119,33 @@ export default function AcrossReport({ result, table, wb, handle, unit, width }:
 
   const total = sizes.reduce((sum, v) => sum + v, 0);
   const units = `${unit}s`;
+  // Together as far as was looked, two groups may be so farther out too.
+  const farthest = edges[edges.length - 1];
+  const outTo = (reach: number) => `${withUnit(reach, measure)}${reach === farthest ? ' or more' : ''}`;
   const heatW = Math.min(width - 2, HEAT_LABELS_W + edges.length * HEAT_CELL + 10);
   const columnW = Math.min(460, (width - 24) / 2);
   const pairLabel = (r: PairRow) => `${r.from} · ${r.to}`;
   const columns: Column<PairRow>[] = [
     { key: 'from', label: 'Group' }, { key: 'to', label: 'Other group' },
     { key: 'near', label: `Within ${withUnit(edges[0], measure)}, against chance`, format: fold },
-    { key: 'reach', label: 'Together out to', format: (v) => (v ? withUnit(v, measure) : '—') },
+    { key: 'reach', label: 'Together out to', format: (v) => (v ? outTo(v) : '—') },
     { key: 'peak', label: 'Most together, against chance', format: fold }, { key: 'peakAt', label: 'At a distance of' },
   ];
   return (
     <div className="report-body">
       <Stats stats={[
         { label: 'Groups', value: n, note: `in ${column}` },
-        { label: `${unit[0].toUpperCase()}${unit.slice(1)}s`, value: total, note: measured < total ? `distances measured from ${formatCount(measured)} of them, drawn at random` : undefined },
-        { label: 'Distances', value: edges.length, note: `rings out to ${withUnit(edges[edges.length - 1], measure)}` },
+        { label: `${unit[0].toUpperCase()}${unit.slice(1)}s`, value: total, note: measured < compared ? `distances measured from ${formatCount(measured)} of them, drawn at random` : undefined },
+        { label: 'Distances', value: edges.length, note: `rings out to ${withUnit(farthest, measure)}` },
         { label: 'Typical spacing', value: withUnit(spacing, measure), note: `from a ${unit} to the nearest${measure ? '' : ", in the dataset's own units"}` },
         ...sampleStats(samples, unit).map((s) => ({ ...s, note: `in ${samples!.column}; pairs within each` })),
       ]} />
       {problem && <p className="notice notice-danger">{problem}</p>}
       <Section title="How far each group keeps together"
-        note={`The distance out to which a group's ${units} are nearer each other than chance would have them, without a break: about the size of the patches it forms. Pick a group to see its company below.`}
+        note={`The distance out to which a group's ${units} have at least 1.1 times the company of their own that chance would give, without a break. For a group in separate patches this is about their size. A group that is still together at ${withUnit(farthest, measure)} fills a region, or patches, at least that large: look farther to see how large. Pick a group to see its company below.`}
         actions={<button type="button" className="button button-small" onClick={() => showOnTissue(wb.key, field)}>Color the tissue by {column}</button>}>
         <BarList width={Math.min(BARS_W, width - 2)} label={`How far each ${column} group keeps together`} picked={shown} onPick={(bar) => setChosen(bar.label)}
-          bars={own.map((r) => ({ label: r.from, value: r.reach, color: colors[groups.indexOf(r.from)], note: r.reach ? withUnit(r.reach, measure) : 'no farther than chance' }))} />
+          bars={own.map((r) => ({ label: r.from, value: r.reach, color: colors[groups.indexOf(r.from)], note: r.reach ? outTo(r.reach) : 'no more than chance' }))} />
       </Section>
       <Section title={`Who is how far from ${shown}`}
         note={`Each square is a distance from ${shown}'s ${units}: red where there are more of the row's group than if the labels were shuffled${samples ? ` within each ${samples.column}` : ''}, blue where there are fewer, as a log2 ratio; blank where the difference is within chance. A row that is red only near ${shown} is a group in touch with it. One that is red far out shares its region.`}>
@@ -152,7 +165,7 @@ export default function AcrossReport({ result, table, wb, handle, unit, width }:
           </Section>
         ))}
       </div>
-      <Section title="All pairs" actions={<DownloadCsv name={`${column} across distances`} rows={rows} columns={columns} />}>
+      <Section title="All pairs" actions={<DownloadCsv name={`${column} across distances`} rows={rows} columns={[...columns, { key: 'beyond', label: 'Together as far as looked' }]} />}>
         <FullTable count={rows.length}>
           <ResultTable rows={rows} rowKey={(r) => `${r.from}\u0000${r.to}`} columns={columns} />
         </FullTable>
