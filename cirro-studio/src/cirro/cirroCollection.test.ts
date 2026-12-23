@@ -148,11 +148,16 @@ describe('CirroCollection, saving a version to the project', () => {
     vi.useFakeTimers();
     try {
       const steps: string[] = [];
-      // The dataset as read for the upload's credentials, then twice while waiting.
-      const statuses = ['PENDING', 'PENDING', 'COMPLETED'];
+      // The dataset as read for the upload's credentials, then three times while waiting,
+      // the first of them lost to the network.
+      const statuses = ['PENDING', null, 'PENDING', 'COMPLETED'];
       const calls = {
         uploadDataset: vi.fn(async () => { steps.push('create'); return { id: 'new-1', bucket: 'project-bucket', uploadPath: 'datasets/new-1/data/' }; }),
-        getDataset: vi.fn(async () => ({ id: 'new-1', s3: 's3://project-bucket/datasets/new-1', status: statuses.shift() ?? 'COMPLETED' })),
+        getDataset: vi.fn(async () => {
+          const status = statuses.shift();
+          if (status === null) throw new TypeError('Failed to fetch');
+          return { id: 'new-1', s3: 's3://project-bucket/datasets/new-1', status: status ?? 'COMPLETED' };
+        }),
         getProjectAccessCredentials: vi.fn(async () => { steps.push('credentials'); return { accessKeyId: 'k', secretAccessKey: 's', sessionToken: 't' }; }),
         createDiscussion: vi.fn(async () => { steps.push('note'); return { id: 'note-1' }; }),
         postMessage: vi.fn(async () => ({})),
@@ -171,7 +176,7 @@ describe('CirroCollection, saving a version to the project', () => {
       } as unknown as CirroSession, PROJECT, 'Project', 'write');
       const progress: number[] = [];
       const saving = c.saveVersion(version, (f) => progress.push(f));
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(4000);
       expect(await saving).toEqual({ datasetId: 'new-1', notice: null });
 
       expect(calls.uploadDataset.mock.calls).toEqual([[{
@@ -195,7 +200,7 @@ describe('CirroCollection, saving a version to the project', () => {
         discussionInput: expect.objectContaining({ entity: { type: 'DATASET', id: 'new-1' }, projectId: PROJECT }),
       }));
       expect(calls.postMessage.mock.calls[0]).toEqual([{ discussionId: 'note-1', messageInput: { message: expect.stringMatching(/- Lung \(parent-1\)/) } }]);
-      expect(calls.getDataset).toHaveBeenCalledTimes(3);
+      expect(calls.getDataset).toHaveBeenCalledTimes(4);
     } finally {
       vi.useRealTimers();
     }
@@ -241,7 +246,7 @@ describe('CirroCollection, inside the gallery', () => {
     try {
       const { c, calls } = inGallery(async () => ({ id: 'new-1' }), ['PENDING', 'COMPLETED']);
       const saving = c.saveVersion(version);
-      await vi.advanceTimersByTimeAsync(2000);
+      await vi.advanceTimersByTimeAsync(4000);
       expect(await saving).toEqual({ datasetId: 'new-1', notice: null });
       expect(calls.createDataset).toHaveBeenCalledTimes(1);
       expect(calls.createDataset.mock.calls[0]).toEqual([{

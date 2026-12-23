@@ -63,8 +63,9 @@ tab-separated when that line holds a tab, comma-separated otherwise; quoted valu
 hold commas, quotes (doubled) and line breaks. A blank value, `NA`, `NaN`, `N/A`, `null`,
 `None` or `<NA>` (in any case) is missing. A column becomes groups when it has at most
 1,000 different values and they repeat (no more than half as many as the values
-present). The key is matched exactly, after trimming spaces at either end, against the
-table's `obs` index or the `obs` column you choose.
+present). A column with no values at all is left unticked. The key is matched exactly,
+after trimming spaces at either end, against the table's `obs` index or the `obs` column
+you choose.
 
 Each column is written to `obs`: numbers as a `float32` array, or `float64` when
 `float32` would round a value; groups as a pandas Categorical, its categories in natural

@@ -325,11 +325,13 @@ export class CirroCollection implements Collection {
 
   // Cirro marks an upload COMPLETED once it has seen every expected file; until then the
   // catalog passes the new version over. Past the wait the version still exists and still
-  // opens (opening reads its files directly); it joins the map on a later visit.
+  // opens (opening reads its files directly); it joins the map on a later visit. A status
+  // that can't be read is asked for again: failing the save here would have it retried, as
+  // a second dataset.
   private async untilCompleted(datasetId: string): Promise<void> {
     const started = Date.now();
     while (Date.now() - started < COMPLETION_WAIT_MS) {
-      const { status } = await this.cirro.data.datasets.getDataset({ projectId: this.id, datasetId });
+      const status = await this.cirro.data.datasets.getDataset({ projectId: this.id, datasetId }).then((d) => d.status, () => null);
       if (status === 'COMPLETED') return;
       if (status === 'FAILED') throw new Error('Cirro marked the new version\'s dataset as failed after its files were uploaded.');
       await new Promise((r) => setTimeout(r, 1500));

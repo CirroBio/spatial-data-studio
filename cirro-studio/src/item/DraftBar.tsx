@@ -23,7 +23,7 @@ export function DraftBar({ wb, baseSize, datasetName }: { wb: Workbench; baseSiz
           <span className="draft-dot" aria-hidden="true" />
           <span className="draft-summary">
             <strong>{wb.changes.length} unsaved change{wb.changes.length === 1 ? '' : 's'}</strong>
-            <span className="muted"> · {formatBytes(wb.draftBytes)} to save</span>
+            <span className="muted"> · {formatBytes(wb.draftBytes)} to save{wb.draftKept ? '' : ', lost on a reload: this browser could not store them'}</span>
           </span>
           <span className="draft-list">
             {wb.changes.length > 3 && <span className="muted draft-earlier">+{wb.changes.length - 3} earlier</span>}

@@ -12,7 +12,7 @@ import { csvFileName, parseDelimited, type DelimitedTable } from '../reports/csv
 import { applyEdit } from '../workbench/workbench';
 import { freeName, readCoords, readObs } from './data';
 import {
-  allNumeric, buildColumn, cellTableCsv, coordinateHeaders, countMatches, inferKind, matchRows, type ImportKind,
+  allNumeric, buildColumn, cellTableCsv, coordinateHeaders, countMatches, inferKind, isBlank, matchRows, type ImportKind,
 } from './importTable';
 import type { TaskProps } from './TaskPanel';
 import { useSpatialTask } from './useSpatialTask';
@@ -83,10 +83,11 @@ export default function ImportTask({ wb, name, unit }: TaskProps) {
       setCellKey(best.cell);
       setFileKey(best.file);
       // A column the store has already, or the positions of the store's own table, is
-      // added only when asked for: a downloaded table comes back with every one of them.
+      // added only when asked for: a downloaded table comes back with every one of them. So
+      // is a column with nothing in it.
       const kept = new Set([...handle.fields.obs.map((f) => f.name), ...coordinateHeaders(coords)]);
       setChoices(table.header.map((h, i) => ({
-        include: i !== best.file && !kept.has(storeName(h, i)), name: storeName(h, i), kind: inferKind(table.columns[i]), numeric: allNumeric(table.columns[i]),
+        include: i !== best.file && !kept.has(storeName(h, i)) && !isBlank(table.columns[i]), name: storeName(h, i), kind: inferKind(table.columns[i]), numeric: allNumeric(table.columns[i]),
       })));
       setFile({ name: picked.name, table });
     } catch (e) {

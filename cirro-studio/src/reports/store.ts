@@ -156,6 +156,8 @@ export async function readDataFrame(store: Required<AsyncReadable>, table: strin
   const attrs = (await group.attrs) as { 'column-order'?: string[]; _index?: string };
   const read = async (name: string) => {
     const arr = await zarr.open.v3(root.resolve(`${at}/${name}`), { kind: 'array' });
+    // zarrita can't read an array with nothing in it.
+    if (arr.shape[0] === 0) return arr.is('string') ? [] as string[] : new Float64Array(0);
     return (await zarr.get(arr)).data as ArrayLike<number> | ArrayLike<string>;
   };
   const index = Array.from(await read(attrs._index ?? '_index') as ArrayLike<string>, String);

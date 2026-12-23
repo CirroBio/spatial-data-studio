@@ -888,7 +888,10 @@ is the first suspect.
 - `npm run test:studio` — the web app's unit tests (vitest): the version stack (writing
   AnnData columns, embeddings and `uns` into a draft over a real checkpoint, and the
   viewer reading the result), the draft's change list, edits, discards and saves on one
-  dataset running in turn (`src/workbench/workbench.test.ts`), the in-browser analyses against
+  dataset running in turn, in one tab or two, and a dataset opened again after a failure
+  (`src/workbench/workbench.test.ts`), a task's job cancelled or left while its inputs are
+  read (`src/tasks/useJob.test.ts`), the group picker and its groups
+  (`src/tasks/parts.test.ts`), the in-browser analyses against
   reference values, figure export, where a page load starts and what the log-in box
   suggests (`src/tenants.test.ts`), a workspace's folder names, machine sizes,
   folder map and Cirro's limit refusal (`src/workspaces/workspaces.test.ts`), and the

@@ -13,7 +13,8 @@ export interface Job {
   message: string;
   error: string | null;
   /** Shows the job as running, with `message`, while its inputs are read: reading a large
-   * expression matrix takes a while. A failure there ends the job. */
+   * expression matrix takes a while. A failure there ends the job, so checks on the inputs
+   * belong in that promise: once it resolves, only a run ends the job. */
   prepare: <T>(message: string, work: Promise<T>) => Promise<T>;
   /** Moves the progress bar while `prepare` waits, for a read that says how far it has got. */
   prepareProgress: (fraction: number) => void;
@@ -40,34 +41,34 @@ const IDLE = { running: false, progress: 0, message: '', error: null as string |
 export function useJob(): Job {
   const [state, setState] = useState(IDLE);
   const abort = useRef<AbortController | null>(null);
-  // Cancel pressed while the inputs were read: the run that follows doesn't start.
+  // The inputs are still being read; the run that follows reports its own progress.
   const preparing = useRef(false);
-  const cancelled = useRef(false);
   // Leaving the task stops what it started.
   useEffect(() => () => abort.current?.abort(), []);
-  const prepare = useCallback(async <T,>(message: string, work: Promise<T>): Promise<T> => {
+  // Cancelled, or left behind by a later run, it never settles: the code waiting on it goes
+  // no further, so what it was reading for doesn't start.
+  const prepare = useCallback(<T,>(message: string, work: Promise<T>): Promise<T> => {
+    abort.current?.abort();
+    const controller = new AbortController();
+    abort.current = controller;
     preparing.current = true;
-    cancelled.current = false;
     setState({ running: true, progress: 0, message, error: null });
-    try {
-      return await work;
-    } catch (e) {
-      preparing.current = false;
-      setState(IDLE);
-      throw e;
-    }
+    return new Promise((resolve, reject) => {
+      work.then((value) => {
+        if (!controller.signal.aborted) resolve(value);
+      }, (e: unknown) => {
+        if (controller.signal.aborted) return;
+        preparing.current = false;
+        setState(IDLE);
+        reject(e);
+      });
+    });
   }, []);
   const prepareProgress = useCallback((progress: number) => {
-    if (preparing.current && !cancelled.current) setState((s) => ({ ...s, progress }));
+    if (preparing.current) setState((s) => ({ ...s, progress }));
   }, []);
   const work = useCallback(async <R,>(steps: (options: RunOptions) => Promise<R>): Promise<R | null> => {
-    const stopped = preparing.current && cancelled.current;
     preparing.current = false;
-    cancelled.current = false;
-    if (stopped) {
-      setState(IDLE);
-      return null;
-    }
     abort.current?.abort();
     const controller = new AbortController();
     abort.current = controller;
@@ -96,7 +97,7 @@ export function useJob(): Job {
   ), [work]);
   const cancel = useCallback(() => {
     if (preparing.current) {
-      cancelled.current = true;
+      preparing.current = false;
       setState(IDLE);
     }
     abort.current?.abort();

@@ -120,7 +120,9 @@ src/data/           the Collection interface both sources implement, discovery o
                     browser storage (idb.ts)
 src/stack/          the version format: Cirro references, the Zarr v3 writer, the layered
                     store, the AnnData editor, layer.json, and opening a stack
-src/workbench/      an opened stack: its draft, edits into it, reopening, saving
+src/workbench/      an opened stack: its draft, edits into it, reopening, saving. Tabs share
+                    the stored draft: each edit, save or discard takes a Web Lock for the
+                    dataset and first takes up what another tab stored
 src/map/            the home map (stages as bubbles) and an open stage: its items as a tree
                     of folders with facts in words (browse.ts, pure and tested;
                     StageTree.tsx) beside the stages' minimaps (StageView.tsx)

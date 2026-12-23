@@ -24,9 +24,13 @@ export default function NeighborhoodsTask({ wb, unit }: TaskProps) {
   const run = async () => {
     setProblem(null);
     try {
-      const [obs, xy] = await job.prepare('Reading the groups and positions', Promise.all([readGroups(handle, column), readCoords(handle, coords)]));
+      const readInputs = async () => {
+        const [groups, positions] = await Promise.all([readGroups(handle, column), readCoords(handle, coords)]);
+        if (groups.categories.length > MAX_GROUPS) throw new Error(`“${column}” has ${groups.categories.length} groups; this compares at most ${MAX_GROUPS}.`);
+        return { obs: groups, xy: positions };
+      };
+      const { obs, xy } = await job.prepare('Reading the groups and positions', readInputs());
       const n = obs.categories.length;
-      if (n > MAX_GROUPS) throw new Error(`“${column}” has ${n} groups; this compares at most ${MAX_GROUPS}.`);
       const r = await job.run('neighborhoodEnrichment', { codes: obs.codes, nCategories: n, xy });
       if (!r) return;
       const sizes = obs.categories.map(() => 0);

@@ -22,7 +22,7 @@ import { ReportView } from '../reports/ReportView';
 import { readResults, type KeptResult } from '../reports/store';
 import { TaskList, TASKS } from '../tasks/TaskList';
 import TaskPanel from '../tasks/TaskPanel';
-import { storeOf, useWorkbench, type Workbench } from '../workbench/workbench';
+import { retryOpen, storeOf, useWorkbench, type Workbench } from '../workbench/workbench';
 import { Composition } from './Composition';
 import { DraftBar } from './DraftBar';
 import { Facts, kinOf } from './Facts';
@@ -204,6 +204,7 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
     return (
       <div className="page-message">
         <p className="notice notice-danger">This dataset couldn't be opened: {wb.error}</p>
+        <button type="button" className="button button-primary" onClick={() => retryOpen(wb.key)}>Try again</button>
         {openedStore() !== null
           ? <a href={OPEN_DOCS_URL} target="_blank" rel="noreferrer">What a link to a dataset needs ↗</a>
           : <button type="button" className="button" onClick={() => stepBack({ section: 'home' })}>Back to the map</button>}

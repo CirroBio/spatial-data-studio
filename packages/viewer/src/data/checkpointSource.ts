@@ -32,7 +32,7 @@ import type { ShapeIndexEntry, ShapeReader } from './parquetShapes';
 import type { DataSource, ElementInventory, ImageLoader, LocalCategorical } from './types';
 import { estimateNonzerosThrough, readDenseMatrixLayout, readMatrixThrough, type Port } from './expressionMatrix';
 import { type FolderAccess, HostSignedFolderStore } from './folderStore';
-import { readGroupAttrs, readTyped, type Root } from './zarrRead';
+import { readGroupAttrs, readTyped, readValues, type Root } from './zarrRead';
 import { ZipRangeStore, type RangeReadOptions } from './zipStore';
 import {
   autoDisplays, cellIndexOf, childrenOf, type Contents, deriveSidecar, UnrenderableStoreError,
@@ -298,9 +298,7 @@ async function readStringColumn(root: Root, path: string): Promise<string[]> {
 }
 
 async function readStrings(root: Root, path: string): Promise<string[]> {
-  const arr = await zarr.open.v3(root.resolve(path), { kind: 'array' });
-  const chunk = await zarr.get(arr);
-  return globalThis.Array.from(chunk.data as ArrayLike<unknown>, String);
+  return globalThis.Array.from(await readValues(root, path) as ArrayLike<unknown>, String);
 }
 
 // A single slice of a 1-D array — the CSC mirror's per-gene span. zarrita fetches
