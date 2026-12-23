@@ -1,6 +1,6 @@
 // The tests that take each gene on its own, over a matrix with too many nonzeros to hold:
 // a few blocks of genes at a time are read, tested and dropped. Only the correction for
-// multiple tests needs every gene, and it is made here once all are in.
+// multiple tests and the order need every gene, and both are made here once all are in.
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { mapLimit } from '../lib/async';
 import { runInWorker, type RunOptions } from './client';
@@ -28,12 +28,13 @@ function pooled<T extends { pval: number; padj: number }>(blocks: T[][], rank: (
 
 const byScore = (t: GeneTest) => t.score;
 
-export type GeneTestOp = 'compareGroups' | 'markersForAll' | 'moransI';
+export type GeneTestOp = 'compareGroups' | 'markersForAll' | 'moransI' | 'distanceTrends';
 
 const POOL: { [O in GeneTestOp]: (blocks: OpResult<O>[]) => OpResult<O> } = {
   compareGroups: (blocks) => pooled(blocks, byScore),
   markersForAll: (blocks) => blocks[0].map((_, group) => pooled(blocks.map((b) => b[group]), byScore)),
   moransI: (blocks) => pooled(blocks, (r) => r.I),
+  distanceTrends: (blocks) => blocks.flat().sort((a, b) => b.rho - a.rho),
 };
 
 export type BlockArgs<O extends GeneTestOp> = Omit<OpArgs<O>, 'matrix' | 'cellTotals'>;

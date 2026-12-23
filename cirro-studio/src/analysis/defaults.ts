@@ -10,3 +10,10 @@ export const MORAN_MIN_CELLS = 10;
 // cells, clustered into 10 neighbourhood types.
 export const NICHE_NEIGHBOURS = 10;
 export const NICHE_COUNT = 10;
+// SpotSweeper's local outliers: 36 neighbours, and a robust z-score past 3.
+export const QUALITY_NEIGHBOURS = 36;
+export const QUALITY_CUTOFF = 3;
+// The bands of distance a gene's expression is averaged in, and the followed cells a gene
+// must be detected in to be followed.
+export const DISTANCE_BANDS = 10;
+export const DISTANCE_MIN_CELLS = 10;

@@ -14,6 +14,7 @@ import { useChosenNeighbors } from './useSpatialTask';
 
 const GROUPS = [
   { id: 'annotate', label: 'Annotate' },
+  { id: 'quality', label: 'Check quality' },
   { id: 'types', label: 'Cell types' },
   { id: 'organization', label: 'Tissue organization' },
   { id: 'near', label: 'Who is near whom' },
@@ -44,11 +45,13 @@ export const TASKS: TaskDef[] = [
   { id: 'import', group: 'annotate', label: 'Import annotations', about: 'Add columns from a CSV or TSV', needs: 'cells', panel: lazy(() => import('./ImportTask')) },
   { id: 'annotations', group: 'annotate', label: 'Cell annotations', about: 'Every grouping and value the cells carry', needs: 'cells', panel: lazy(() => import('./AnnotationsTask')) },
   { id: 'score', group: 'annotate', label: 'Score a gene set', about: 'One value per cell for a list of genes', needs: 'genes', panel: lazy(() => import('./ScoreTask')) },
+  { id: 'quality', group: 'quality', label: 'Local quality check', about: 'Cells unlike the cells around them', needs: 'genes', panel: lazy(() => import('./QualityTask')), report: 'quality' },
   { id: 'cluster', group: 'types', label: 'Find clusters', about: 'Group cells by expression (Leiden)', needs: 'genes', panel: lazy(() => import('./ClusterTask')), report: 'clusters' },
   { id: 'markers', group: 'types', label: 'Marker genes', about: 'What sets each group apart', needs: 'genes', panel: lazy(() => import('./MarkersTask')), report: 'markers' },
   { id: 'compare', group: 'types', label: 'Compare groups', about: 'The genes that differ between two groups', needs: 'genes', panel: lazy(() => import('./CompareTask')), report: 'compare' },
   { id: 'niches', group: 'organization', label: 'Cellular niches', about: 'Regions with the same mix of groups', needs: 'cells', panel: lazy(() => import('./NichesTask')), report: 'niches', neighbors: NICHE_NEIGHBOURS },
   { id: 'neighborhoods', group: 'near', label: 'Neighborhood enrichment', about: 'Which groups sit side by side', needs: 'cells', panel: lazy(() => import('./NeighborhoodsTask')), report: 'neighborhoods', neighbors: SPATIAL_NEIGHBOURS },
+  { id: 'distance', group: 'near', label: 'Distance to a region or cell type', about: 'How cells and genes change going away from it', needs: 'cells', panel: lazy(() => import('./DistanceTask')), report: 'distance' },
   { id: 'spatial-genes', group: 'genes', label: 'Spatially variable genes', about: 'Genes with a spatial pattern', needs: 'genes', panel: lazy(() => import('./SpatialGenesTask')), report: 'moran', neighbors: SPATIAL_NEIGHBOURS },
   { id: 'figure', group: null, label: 'Save as a figure', about: 'This view, kept with the data it shows', needs: 'cells', panel: lazy(() => import('./FigureTask')) },
 ];

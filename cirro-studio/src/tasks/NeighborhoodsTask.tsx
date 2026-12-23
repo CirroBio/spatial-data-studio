@@ -16,11 +16,11 @@ import { useNeighbors, useSamples, useSpatialTask } from './useSpatialTask';
 
 const MAX_GROUPS = 60;
 
-export default function NeighborhoodsTask({ wb, unit }: TaskProps) {
+export default function NeighborhoodsTask({ wb, unit, startOn }: TaskProps) {
   const { handle, session, coords } = useSpatialTask(wb);
   const samples = useSamples(wb, coords);
   const neighbors = useNeighbors(wb, SPATIAL_NEIGHBOURS);
-  const [column, setColumn] = useState('');
+  const [column, setColumn] = useState(startOn);
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
 

@@ -17,6 +17,7 @@ import type { StoreItem, VersionItem } from '../data/model';
 import { ChartFigure } from '../figures/ChartFigure';
 import { coordinateUnit, storeReader } from '../figures/scaleBar';
 import { readFigures, removeFigure, type FigureSpec, type Kept, type Unreadable } from '../figures/spec';
+import type { NextStep } from '../reports/nextSteps';
 import { REPORT_LENS } from '../reports/parts';
 import { ReportView } from '../reports/ReportView';
 import { readResults, type KeptResult } from '../reports/store';
@@ -103,6 +104,23 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
     navigate({ section: 'task', [TASK_PARAM]: 'figure' });
     drawers.show('left');
   };
+  // The report's step a task was opened by, and the column it starts on; `nth` opens the
+  // task afresh when it is already open.
+  const [stepped, setStepped] = useState<{ task: string; column: string; nth: number } | null>(null);
+  useEffect(() => {
+    if (!task) setStepped(null);
+  }, [task]);
+  const takeStep = ({ column, open }: NextStep) => {
+    updateEncoding(wb.key, 'spatial', { color_by: `obs:${column}` });
+    if ('across' in open) {
+      navigate({ [LENS_PARAM]: 'composition', [ACROSS_PARAM]: open.across });
+      return;
+    }
+    setStepped((s) => ({ task: open.task, column, nth: (s?.nth ?? 0) + 1 }));
+    navigate({ section: 'task', [TASK_PARAM]: open.task });
+    drawers.show('left');
+  };
+  const startOn = stepped && stepped.task === task ? stepped : null;
   // The canvas' overlays (legends, overview, drawing hints) start below the views bar,
   // which takes a second row when the view is narrow.
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
@@ -232,7 +250,7 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
       return <div className="sheet"><History entity={entity} openRef={refOfItem(item)} draft={wb.changes} /></div>;
     }
     if (reportOpen) {
-      return <div className="sheet sheet-report"><ReportView result={reportOpen} wb={wb} unit={unit} /></div>;
+      return <div className="sheet sheet-report"><ReportView result={reportOpen} wb={wb} unit={unit} onStep={takeStep} /></div>;
     }
     if (figureOpen?.view.kind === 'chart') {
       return <div className="sheet"><ChartFigure spec={figureOpen} store={storeOf(wb.key)} table={handle.tableKey} /></div>;
@@ -302,7 +320,7 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
             left={{
               label: 'Tasks',
               content: taskDef ? (
-                <TaskPanel task={taskDef} wb={wb} name={title} inset={drawers.inset} unit={unit} canvas={canvasSlot} reports={reports} figures={figures} />
+                <TaskPanel key={startOn?.nth} task={taskDef} startOn={startOn?.column ?? ''} wb={wb} name={title} inset={drawers.inset} unit={unit} canvas={canvasSlot} reports={reports} figures={figures} />
               ) : (
                 <TaskList wb={wb} hasCells={hasCells} hasGenes={Boolean(fields?.has_x)} reports={reports} figures={figures} onLens={chooseLens} />
               ),

@@ -1,6 +1,7 @@
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runInBlocks, type GeneBlocks } from './blocks';
+import { distanceBands } from './distance';
 import { FakeWorker } from './fakeWorker';
 import { logNormalize } from './matrix';
 import { ops } from './ops';
@@ -71,6 +72,14 @@ describe.each([['counts', counts], ['log-normalized values', lognormal], ['0/1 v
     const within = ops.moransI({ matrix: copy(m), xy, samples }, silent);
     expect(within).not.toEqual(whole);
     expect(await runInBlocks('moransI', inBlocks(m), { xy, samples })).toEqual(within);
+  });
+
+  it('follows genes with distance as over the whole matrix', async () => {
+    const distance = Float32Array.from({ length: N }, (_, i) => Math.floor(i / 7));
+    const { band, sizes } = distanceBands(distance, new Uint8Array(N).fill(1), 5);
+    const whole = ops.distanceTrends({ matrix: copy(m), distance, band, sizes }, silent);
+    expect(whole.length).toBeGreaterThan(BLOCK);
+    expect(await runInBlocks('distanceTrends', inBlocks(m), { distance, band, sizes })).toEqual(whole);
   });
 });
 

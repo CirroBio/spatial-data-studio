@@ -4,7 +4,7 @@ import { nextSteps } from './nextSteps';
 
 describe('nextSteps', () => {
   const results = [
-    { kind: 'clusters', summary: { column: 'leiden' }, parameters: {} },
+    { kind: 'clusters', summary: { column: 'leiden', clusters: ['0', '1'] }, parameters: {} },
     { kind: 'markers', summary: {}, parameters: { groupby: 'leiden' } },
     { kind: 'neighborhoods', summary: { column: 'leiden' }, parameters: {} },
     { kind: 'niches', summary: { column: 'leiden', niche_column: 'niche' }, parameters: {} },

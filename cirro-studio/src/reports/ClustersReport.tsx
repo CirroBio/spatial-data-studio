@@ -11,7 +11,7 @@ import { useColorKey } from '../item/useColorField';
 import { readGroups } from '../tasks/data';
 import { ResultTable, type Column } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
-import { DownloadCsv, FullTable, NO_COLOR, pct, Section, showOnTissue, Stats, useTissue } from './parts';
+import { DownloadCsv, FullTable, NO_COLOR, pct, percent, Section, showOnTissue, Stats, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 import { readResultTable } from './store';
 
@@ -38,7 +38,6 @@ const SCREE_W = 640;
 const SCREE_H = 200;
 const THUMB_W = 120;
 
-const percent = (v: number) => `${(100 * v).toFixed(1)}%`;
 type PcaRow = { component: string; ratio: number; cumulative: number };
 const PCA_COLUMNS: Column<PcaRow>[] = [
   { key: 'component', label: 'Component' },

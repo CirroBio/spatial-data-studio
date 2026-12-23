@@ -53,8 +53,7 @@ export function markersForAll(m: ExpressionMatrix, codes: Int32Array, nGroups: n
   for (let g = 0; g < nGenes; g++) maxNnz = Math.max(maxNnz, indptr[g + 1] - indptr[g]);
   const values = new Float32Array(maxNnz);
   const groupOf = new Int32Array(maxNnz);
-  const sortedBuffer = new Float32Array(maxNnz);
-  const runRank = new Float64Array(maxNnz);
+  const scratch: RankScratch = { sorted: new Float32Array(maxNnz), rank: new Float64Array(maxNnz) };
   const rankSum = new Float64Array(nGroups);
   const storedIn = new Float64Array(nGroups);
   const tieDenominator = n * n * n - n;
@@ -68,40 +67,7 @@ export function markersForAll(m: ExpressionMatrix, codes: Int32Array, nGroups: n
       groupOf[stored] = code;
       stored++;
     }
-    const sorted = sortedBuffer.subarray(0, stored);
-    sorted.set(values.subarray(0, stored));
-    sorted.sort();
-
-    // Average ranks over the full set of n labelled cells: the implicit zeros join any
-    // stored zeros in one tie block, placed between the negative and positive values.
-    const implicitZeros = n - stored;
-    let zeroRank = 0;
-    let zeroPlaced = false;
-    let below = 0;
-    let tieSum = 0;
-    let i = 0;
-    while (i < stored || !zeroPlaced) {
-      if (!zeroPlaced && (i === stored || sorted[i] >= 0)) {
-        let j = i;
-        while (j < stored && sorted[j] === 0) j++;
-        const t = j - i + implicitZeros;
-        zeroRank = below + (t + 1) / 2;
-        runRank.fill(zeroRank, i, j);
-        tieSum += t * t * t - t;
-        below += t;
-        i = j;
-        zeroPlaced = true;
-        continue;
-      }
-      const v = sorted[i];
-      let j = i + 1;
-      while (j < stored && sorted[j] === v) j++;
-      const t = j - i;
-      runRank.fill(below + (t + 1) / 2, i, j);
-      tieSum += t * t * t - t;
-      below += t;
-      i = j;
-    }
+    const { zeroRank, tieSum, rankOf } = averageRanks(values.subarray(0, stored), n, scratch);
 
     rankSum.fill(0);
     storedIn.fill(0);
@@ -110,7 +76,7 @@ export function markersForAll(m: ExpressionMatrix, codes: Int32Array, nGroups: n
     for (let s = 0; s < stored; s++) {
       const v = values[s];
       const group = groupOf[s];
-      rankSum[group] += runRank[lowerBound(sorted, v)];
+      rankSum[group] += rankOf(v);
       storedIn[group]++;
       sumIn[group][g] += v;
       total += v;
@@ -156,6 +122,45 @@ export function markersForAll(m: ExpressionMatrix, codes: Int32Array, nGroups: n
     });
     return rows.sort((a, b) => b.score - a.score);
   });
+}
+
+/** Room for the ranks of as many values as are stored, used again for each gene. */
+export interface RankScratch { sorted: Float32Array; rank: Float64Array }
+
+/** Average ranks (from 1) of `n` values, of which `stored` are given and the rest are zero:
+ * the implicit zeros join any stored ones in one tie block, placed between the negative and
+ * positive values. `tieSum` is the sum of t³ − t over the ties; `rankOf` ranks a stored value,
+ * until the scratch is used again. */
+export function averageRanks(stored: Float32Array, n: number, scratch: RankScratch): { zeroRank: number; tieSum: number; rankOf: (v: number) => number } {
+  const count = stored.length;
+  const { rank } = scratch;
+  const sorted = scratch.sorted.subarray(0, count);
+  sorted.set(stored);
+  sorted.sort();
+  let zeroRank = 0;
+  let zeroPlaced = false;
+  let below = 0;
+  let tieSum = 0;
+  let i = 0;
+  while (i < count || !zeroPlaced) {
+    let j = i;
+    let t = 0;
+    if (!zeroPlaced && (i === count || sorted[i] >= 0)) {
+      while (j < count && sorted[j] === 0) j++;
+      t = j - i + n - count;
+      zeroRank = below + (t + 1) / 2;
+      zeroPlaced = true;
+    } else {
+      const v = sorted[i];
+      while (j < count && sorted[j] === v) j++;
+      t = j - i;
+    }
+    rank.fill(below + (t + 1) / 2, i, j);
+    tieSum += t * t * t - t;
+    below += t;
+    i = j;
+  }
+  return { zeroRank, tieSum, rankOf: (v) => rank[lowerBound(sorted, v)] };
 }
 
 function lowerBound(sorted: Float32Array, v: number): number {

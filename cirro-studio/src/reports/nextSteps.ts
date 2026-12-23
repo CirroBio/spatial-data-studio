@@ -1,21 +1,19 @@
 // Where a report leads: the analyses that take up what it found, each opened on the column
 // the report is about.
-import { ACROSS_PARAM, LENS_PARAM, navigate, TASK_PARAM } from '../app/route';
-import { updateEncoding } from '../item/displayState';
 import type { ClustersSummary } from './ClustersReport';
 import type { CompositionSummary } from './CompositionReport';
 import type { NeighborhoodsSummary } from './NeighborhoodsReport';
 import type { NichesSummary } from './NichesReport';
+import type { QualitySummary } from './QualityReport';
 import type { ResultMeta } from './store';
 
 export interface NextStep {
   label: string;
   about: string;
-  // The column it starts on: the tissue is colored by it, which is where a task's own
-  // choice of groups starts.
+  // The groups it works on.
   column: string;
-  // The task it opens, or the column Composition counts `column` across.
-  open: { task: string } | { across: string };
+  // The task it opens, or the column Composition counts `column` across (null to choose there).
+  open: { task: string } | { across: string | null };
 }
 
 const markers = (column: string): NextStep => ({
@@ -32,7 +30,8 @@ const niches = (column: string): NextStep => ({
 export function nextSteps({ kind, summary, parameters }: Pick<ResultMeta, 'kind' | 'summary' | 'parameters'>): NextStep[] {
   switch (kind) {
     case 'clusters': {
-      const { column } = summary as ClustersSummary;
+      const { column, clusters } = summary as ClustersSummary;
+      if (clusters.length < 2) return [];
       return [markers(column), enrichment(column), niches(column)];
     }
     case 'markers': {
@@ -50,13 +49,11 @@ export function nextSteps({ kind, summary, parameters }: Pick<ResultMeta, 'kind'
     }
     case 'composition':
       return [markers((summary as CompositionSummary).column)];
+    case 'quality': {
+      const { column } = summary as QualitySummary;
+      return [{ label: 'Compare composition', about: 'choose cell types or regions under Across, to see whether the flagged cells gather in some of them', column, open: { across: null } }];
+    }
     default:
       return [];
   }
-}
-
-export function takeStep(wbKey: string, { column, open }: NextStep) {
-  updateEncoding(wbKey, 'spatial', { color_by: `obs:${column}` });
-  if ('task' in open) navigate({ section: 'task', [TASK_PARAM]: open.task });
-  else navigate({ [LENS_PARAM]: 'composition', [ACROSS_PARAM]: open.across });
 }

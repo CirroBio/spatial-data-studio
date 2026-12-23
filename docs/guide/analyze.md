@@ -41,6 +41,12 @@ neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
 - **Score a gene set**: one value per cell for a list of genes you type or paste in. See
   [Score a gene set](#score-a-gene-set).
 
+### Check quality
+
+- **Local quality check**: flags the cells with far fewer counts or genes, or a far higher
+  mitochondrial share, than the cells around them. See
+  [Check quality](#check-quality-against-the-neighbors).
+
 ### Cell types
 
 - **Find clusters**: Leiden clustering the way scanpy does it by default. Counts are
@@ -69,6 +75,10 @@ neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
 - **Neighborhood enrichment**: how often each pair of groups are neighbors, against
   what shuffling the labels would give. The report shows the heatmap, the pairs that sit
   together and apart most, and a card per group saying which groups it neighbors.
+
+- **Distance to a region or cell type**: how far each cell is from the nearest of a cell
+  type, or of the cells you drew around, and which groups and genes change going away from
+  it. See [Follow a change with distance](#follow-a-change-with-distance).
 
 ### Spatial genes
 
@@ -216,13 +226,13 @@ opens it. In the report, the bars and the heatmap can each be saved as a figure.
 
 Each analysis opens as a report across the view when it finishes. A report starts with
 what was run, on which column, with which settings and by whom; then the numbers that
-sum it up, its charts, and a card for each group, with the full table folded at the end.
+sum it up, its charts, and a card for each group, with the full table folded beneath.
 **Download CSV**, beside the full table (and beside the neighborhood heatmap), saves the
 whole table, every row (every group's, for marker genes), as a CSV file named after the
 report, such as `markers-leiden.csv`. Its columns are the table's, and its numbers are
 the values themselves rather than the rounded ones on screen: shares as fractions of 1,
 and adjusted p-values in full.
-A report ends with what to do **Next**, and has the likeliest step at its top: from
+A report on groups ends with what to do **Next**, and has the likeliest step at its top: from
 clusters to their marker genes, neighborhood enrichment or niches; from niches to
 **Composition**, which counts the cell types across them. Each opens on the report's own
 column.
@@ -246,6 +256,60 @@ it. When the name is taken, the new column gets a number after it.
 Where a report shows genes that go together (a group's markers, the genes higher on one
 side of a comparison, a spatial pattern), **Score** turns its top 25, or as many as pass
 the cutoffs, into the same kind of score.
+
+## Check quality against the neighbors
+
+A single cutoff on counts for a whole section removes tissue as well as bad cells: some
+regions hold cells with little RNA. **Local quality check** compares each cell with its 36
+nearest neighbors instead (the number is yours to set), and flags it when its total counts
+or its number of genes is far below theirs, or the mitochondrial share of its counts far
+above. A new column, *quality* unless you name another, says what each cell was flagged
+for: *Low counts*, *Few genes*, *High mitochondrial*, *Several*, or *Passes*.
+
+No cells are removed, and later analyses still use them all. The report maps the flagged
+cells beside the ones the same cutoff would flag across the whole tissue, so you can see
+which regions the local check spared. Its next step, **Composition**, shows whether the
+flagged cells gather in a cell type or region. Flagged cells in a line or a patch can mark
+a fold, a tear or a problem with the slide.
+
+<details>
+<summary>How a cell is flagged</summary>
+
+The score is a robust z-score: 0.6745 times the cell's difference from its neighbors'
+median, over their median absolute deviation, with counts and genes on a `log1p` scale. A
+cell is flagged beyond 3, or the cutoff you set. Where at least half of the neighbors
+share one value the score is 0, so the cell is not flagged. These are the rules and defaults
+of SpotSweeper's `localOutliers`, which leaves the choice of measures to you. Mitochondrial
+genes are those whose names start with `MT-`, in either case. A dataset without any is
+checked on counts and genes, and one whose values are not raw counts on genes alone. The check
+reads the whole expression matrix, so it can't run on one read in parts (above).
+
+</details>
+
+## Follow a change with distance
+
+**Distance to a region or cell type** measures from a group of cells: a category of any
+column, or cells you select on the tissue, such as those along a tumor's edge. It follows
+the rest of the cells, or one other group. The distance from each cell's center to the
+nearest cell of the first group is added as a column of values, *distance_to_* and the
+group's name, which you can color the tissue by.
+
+The report divides the followed cells into ten bands of distance with about as many cells
+each, and shows:
+
+- the mix of a column's groups in each band, and how far from the first group half of each
+  group's cells are;
+- the genes whose expression rises and falls most going away, by Spearman's correlation
+  with distance, and a heatmap of their average in each band.
+
+A gene can fall away only because the cell type that expresses it does. To see a change
+*within* a cell type, follow that type alone. The report gives no p-values: neighboring
+cells are alike, so a test that counts them as independent would pass nearly every gene.
+Distances are in microns when the dataset says its coordinates are, and otherwise in the
+dataset's own units.
+
+With **Samples** chosen, each distance is to the nearest cell of the same sample. A cell in
+a sample that holds none of the first group has no distance and isn't followed.
 
 ## Keep a figure
 
@@ -302,7 +366,9 @@ with what Python gives on the same data, with these differences:
 
 ## Cite the methods
 
-A result from these analyses rests on these methods, and on the format the app reads:
+A result from these analyses rests on these methods, and on the format the app reads. The
+local quality check follows SpotSweeper; following genes with distance asks the question
+SpNeigh does, with a rank correlation in place of its spline models:
 
 - Wolf, F.A., Angerer, P. & Theis, F.J. SCANPY: large-scale single-cell gene expression
   data analysis. *Genome Biol* 19, 15 (2018).
@@ -313,6 +379,12 @@ A result from these analyses rests on these methods, and on the format the app r
 - Traag, V.A., Waltman, L. & van Eck, N.J. From Louvain to Leiden: guaranteeing
   well-connected communities. *Sci Rep* 9, 5233 (2019).
   [doi:10.1038/s41598-019-41695-z](https://doi.org/10.1038/s41598-019-41695-z)
+- Totty, M., Hicks, S.C. & Guo, B. SpotSweeper: spatially aware quality control for spatial
+  transcriptomics. *Nat Methods* 22, 1520-1530 (2025).
+  [doi:10.1038/s41592-025-02713-3](https://doi.org/10.1038/s41592-025-02713-3)
+- Cheng, J., Chow, P.K.H. & Liu, N. SpNeigh: spatial neighborhood and differential
+  expression analysis for high-resolution spatial transcriptomics. *NAR Genom Bioinform* 8,
+  lqag039 (2026). [doi:10.1093/nargab/lqag039](https://doi.org/10.1093/nargab/lqag039)
 - Marconato, L., Palla, G., Yamauchi, K.A. et al. SpatialData: an open and universal data
   framework for spatial omics. *Nat Methods* 22, 58-62 (2025).
   [doi:10.1038/s41592-024-02212-x](https://doi.org/10.1038/s41592-024-02212-x)

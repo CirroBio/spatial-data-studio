@@ -1,13 +1,15 @@
 // The analyses the worker runs, by name. Expression ops log-normalize first when the
 // stored values look like raw counts; spatial ops build the kNN graph from positions.
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
-import { MORAN_MIN_CELLS, NICHE_COUNT, NICHE_NEIGHBOURS, SPATIAL_NEIGHBOURS } from './defaults';
+import { DISTANCE_MIN_CELLS, MORAN_MIN_CELLS, NICHE_COUNT, NICHE_NEIGHBOURS, QUALITY_NEIGHBOURS, SPATIAL_NEIGHBOURS } from './defaults';
+import { distanceToNearest, distanceTrends } from './distance';
 import { highlyVariableGenes, pca } from './embedding';
 import { labelCount } from './labels';
 import { leiden } from './leiden';
 import { logNormalize, looksLikeCounts } from './matrix';
 import { knnGraph, umapConnectivities } from './neighbors';
 import { stage, type Progress } from './progress';
+import { cellQuality } from './quality';
 import { compareGroups, markersForAll } from './rankGenes';
 import { scoreGenes } from './score';
 import { kmeans, moransI, neighborhoodEnrichment, nicheComposition, sampleKnn, spatialKnn } from './spatial';
@@ -76,6 +78,20 @@ export const ops = {
     const { codes, nCategories, xy, samples, k = SPATIAL_NEIGHBOURS } = args;
     return neighborhoodEnrichment(codes, nCategories, sampleKnn(xy, codes.length, k, samples, progress), k, samples);
   },
+
+  cellQuality: (args: NeighborArgs & { matrix: ExpressionMatrix }, progress: Progress) => {
+    const { matrix, xy, samples, k = QUALITY_NEIGHBOURS } = args;
+    return cellQuality(matrix, sampleKnn(xy, matrix.nCells, k, samples, stage(progress, 0, 0.3)), k, stage(progress, 0.3, 1));
+  },
+
+  distanceToNearest: (args: { xy: Float32Array; target: Uint8Array; samples?: Int32Array }, progress: Progress) =>
+    distanceToNearest(args.xy, args.target, args.samples, progress),
+
+  distanceTrends: (
+    args: GeneTestArgs & { distance: Float32Array; band: Int32Array; sizes: Float64Array; minCells?: number }, progress: Progress,
+  ) => distanceTrends(
+    analysisMatrix(args.matrix, args.cellTotals), args.distance, args.band, args.sizes, args.minCells ?? DISTANCE_MIN_CELLS, progress,
+  ),
 
   niches: (
     args: NeighborArgs & { codes: Int32Array; nCategories: number; nNiches?: number; seed?: number },

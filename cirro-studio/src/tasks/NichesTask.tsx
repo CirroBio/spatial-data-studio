@@ -14,13 +14,13 @@ import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
 import { useNeighbors, useSamples, useSpatialTask } from './useSpatialTask';
 
-export default function NichesTask({ wb, unit }: TaskProps) {
+export default function NichesTask({ wb, unit, startOn }: TaskProps) {
   const { handle, session, coords } = useSpatialTask(wb);
   const samples = useSamples(wb, coords);
   const choice = useNeighbors(wb, NICHE_NEIGHBOURS);
   const neighbors = choice.count;
   const taken = handle.fields.obs.map((f) => f.name);
-  const [column, setColumn] = useState('');
+  const [column, setColumn] = useState(startOn);
   const [count, setCount] = useState(NICHE_COUNT);
   const [name, setName] = useState(() => freeName('niche', taken));
   const [problem, setProblem] = useState<string | null>(null);

@@ -165,7 +165,7 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
         { label: 'Groups with markers', value: `${significant.filter((s) => s.length).length} of ${groups.length}` },
       ]} />
       <Section title="Markers at a glance"
-        note={`Each group's strongest markers. A dot's size is the share of the group's ${unit}s that express the gene; its color, the group's mean expression of it, from the gene's lowest group to its highest.`}
+        note={`Each group's strongest markers. A dot's size is the share of the group's ${unit}s that express the gene; its color, the group's mean expression of it, from the gene's lowest group to its highest. ${cellsNotIndependent(unit)}`}
         actions={(
           <>
             {/* The full table is far below the group cards, so its download is offered up here too. */}
@@ -191,7 +191,7 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
           })}
         </div>
       </Section>
-      <Section title="All results" note={cellsNotIndependent(unit)} actions={<DownloadCsv name={`markers ${column}`} rows={allRows} columns={CSV_COLUMNS} />}>
+      <Section title="All results" actions={<DownloadCsv name={`markers ${column}`} rows={allRows} columns={CSV_COLUMNS} />}>
         <FullTable count={table.index.length}>
           <label className="field field-inline">
             <span>Group</span>

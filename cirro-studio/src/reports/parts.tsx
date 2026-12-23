@@ -28,6 +28,9 @@ const GROUP_THUMB_W = 132;
 /** A share as a whole percentage; a share too small to round to 1% says so. */
 export const pct = (v: number) => (v > 0 && v < 0.01 ? '<1%' : `${Math.round(100 * v)}%`);
 
+/** A share to a tenth of a percent. */
+export const percent = (v: number) => `${(100 * v).toFixed(1)}%`;
+
 export function ReportHeader({ result, unsaved, onRemove, children }: {
   result: KeptResult; unsaved: boolean; onRemove: () => void; children?: ReactNode;
 }) {

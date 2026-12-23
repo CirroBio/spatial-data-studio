@@ -135,7 +135,8 @@ src/tasks/          the drawer's tasks, grouped by question in TaskList.tsx, and
                     panels, each writing into the draft; an analysis keeps its run
                     and opens its report
 src/reports/        each analysis's report, drawn from the result kept in uns (store.ts
-                    writes and lists results; ReportView.tsx opens one by its kind); the
+                    writes and lists results; ReportView.tsx opens one by its kind; nextSteps.ts is
+                    where each kind leads); the
                     Composition view's comparison across a column draws the sections of
                     its report (CompositionReport.tsx) live
 src/analysis/       the analyses, run in a Web Worker (ops.ts is the table of operations;

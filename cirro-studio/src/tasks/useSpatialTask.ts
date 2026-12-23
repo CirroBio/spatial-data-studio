@@ -59,8 +59,8 @@ export interface SampleChoice {
 export function useSamples(wb: Workbench, coords: string): SampleChoice {
   const handle = wb.handle!;
   const [{ samples }, setChosen] = useChosen(wb);
-  // A column can be removed after it was chosen.
-  const chosen = samples && !handle.fields.obs.some((f) => f.name === samples) ? null : samples;
+  // A column can be removed, or replaced by values, after it was chosen.
+  const chosen = samples && !handle.fields.obs.some((f) => f.name === samples && f.kind === 'categorical') ? null : samples;
   const [found, setFound] = useState<{ column: string; problem: string | null } | null>(null);
   useEffect(() => {
     let live = true;
