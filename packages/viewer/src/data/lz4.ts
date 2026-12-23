@@ -1,4 +1,4 @@
-// numcodecs' LZ4 codec without the `Function` constructor, for the builds that blosc.ts names.
+// numcodecs' LZ4 codec without the `Function` constructor, for the builds that zstd.ts names.
 
 const MIN_MATCH = 4;
 const SIZE_PREFIX_BYTES = 4;
@@ -13,6 +13,7 @@ export default class LZ4 {
   }
   // The decoded size as 4 bytes, little-endian, then one block.
   decode(data: Uint8Array): Uint8Array {
+    if (data.length < SIZE_PREFIX_BYTES) throw new Error(`LZ4: ${data.length} bytes is shorter than the size before the block.`);
     const size = new DataView(data.buffer, data.byteOffset, data.byteLength).getUint32(0, true);
     const out = new Uint8Array(size);
     decodeLz4Block(data.subarray(SIZE_PREFIX_BYTES), out);

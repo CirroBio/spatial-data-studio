@@ -76,7 +76,7 @@ copy the whole `dist/element/` folder into the app and load the script from ther
 of your own needs `'wasm-unsafe-eval'` in `script-src`, and `data:` in `connect-src` if it
 limits that: the zstd decoder is WebAssembly, fetched from a `data:` address inside the
 script. Nothing needs `'unsafe-eval'`: the script reads Zarr compressed with zstd, Blosc
-(zarr-python's default for Zarr v2; not its snappy variant) and LZ4 without it.
+(the default of zarr-python 2; not its snappy variant) and LZ4 without it.
 
 ## What's in it
 

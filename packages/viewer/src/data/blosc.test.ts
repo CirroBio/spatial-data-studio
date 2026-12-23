@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import frames from './__fixtures__/bloscFrames.json';
 import Blosc from './blosc';
 import LZ4 from './lz4';
+import Zstd from './zstd';
 
 const FRAMES = Object.entries(frames).map(([name, base64]) => [name, Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))] as const);
 const frameOf = (name: keyof typeof frames) => FRAMES.find(([n]) => n === name)![1].slice();
@@ -17,7 +18,7 @@ const decode = (bytes: Uint8Array) => Blosc.fromConfig().decode(bytes);
 const ownsItsBuffer = (out: Uint8Array) => out.byteOffset === 0 && out.buffer.byteLength === out.byteLength;
 
 const setUint32 = (bytes: Uint8Array, at: number, value: number) => new DataView(bytes.buffer).setUint32(at, value, true);
-const ZLIB = 3;
+const [ZLIB, ZSTD] = [3, 4];
 /** A frame of one block and one stream, unshuffled. */
 function oneStream(compressor: number, size: number, stream: Uint8Array) {
   const bytes = new Uint8Array(24 + stream.length);
@@ -84,6 +85,20 @@ describe('Blosc', () => {
     expect(await decode(oneStream(ZLIB, 200_000, stream))).toEqual(new Uint8Array(200_000));
     await expect(decode(oneStream(ZLIB, 1000, stream))).rejects.toThrow(/past the declared size/);
     await expect(decode(oneStream(ZLIB, 200_001, stream))).rejects.toThrow(/not the declared 200001/);
+  });
+
+  it('rejects a zlib stream that is corrupt', async () => {
+    const stream = new Uint8Array(deflateSync(new Uint8Array(1000)));
+    stream[stream.length - 1] ^= 0xff;
+    await expect(decode(oneStream(ZLIB, 1000, stream))).rejects.toThrow(/zlib stream is corrupt/);
+  });
+
+  it('rejects a stream longer than what it decodes to, which could make many blocks slow', async () => {
+    // Raw zstd frames: empty ones, then one of 4 bytes.
+    const frame = (...bytes: number[]) => [0x28, 0xb5, 0x2f, 0xfd, 0x20, bytes.length, 1 | (bytes.length << 3), 0, 0, ...bytes];
+    const padded = Uint8Array.from([...Array.from({ length: 50 }, () => frame()).flat(), ...frame(1, 2, 3, 4)]);
+    expect(await Zstd.fromConfig().decode(padded)).toEqual(Uint8Array.of(1, 2, 3, 4));
+    await expect(decode(oneStream(ZSTD, 4, padded))).rejects.toThrow(/a stream of 463 bytes for 4/);
   });
 
   it('never returns the wrong size for a damaged frame', async () => {

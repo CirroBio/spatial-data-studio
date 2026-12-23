@@ -77,7 +77,10 @@ export default class Blosc {
         if (at < dataStart || data.length - at < 4) throw new Error(`Blosc: block ${block} starts outside the frame.`);
         const length = view.getUint32(at, true);
         at += 4;
-        if (length === 0 || length > data.length - at) throw new Error(`Blosc: block ${block} runs past the end of the frame.`);
+        if (length > data.length - at) throw new Error(`Blosc: block ${block} runs past the end of the frame.`);
+        // Blosc stores what doesn't compress, so no stream is longer than what it decodes to. A
+        // hostile frame could point many small blocks at one long stream, and take minutes.
+        if (length === 0 || length > streamSize) throw new Error(`Blosc: block ${block} has a stream of ${length} bytes for ${streamSize}.`);
         const src = data.subarray(at, at + length);
         const dst = shuffled.subarray(stream * streamSize, (stream + 1) * streamSize);
         if (length === streamSize) dst.set(src);
@@ -104,7 +107,10 @@ async function inflate(src: Uint8Array, dst: Uint8Array) {
   const reader = new Blob([src as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
   let written = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch(() => {
+      // The browser's own error has no message.
+      throw new Error('Blosc: a zlib stream is corrupt.');
+    });
     if (done) break;
     if (value.length > dst.length - written) {
       await reader.cancel();
@@ -142,11 +148,27 @@ function bitUnshuffle(src: Uint8Array, dst: Uint8Array, typesize: number) {
   }
   const rowBytes = count / 8;
   for (let byte = 0; byte < typesize; byte++) {
-    for (let bit = 0; bit < 8; bit++) {
-      const row = (byte * 8 + bit) * rowBytes;
-      for (let i = 0; i < count; i++) {
-        if ((src[row + (i >> 3)] >> (i & 7)) & 1) dst[i * typesize + byte] |= 1 << bit;
-      }
+    const row = byte * 8 * rowBytes;
+    for (let i = 0; i < rowBytes; i++) {
+      // One byte from each of the 8 rows, as a square of bits in two 32-bit halves, transposed
+      // (Hacker's Delight, section 7-3): its bytes are then this byte of 8 elements.
+      const at = row + i;
+      let low = src[at] | (src[at + rowBytes] << 8) | (src[at + 2 * rowBytes] << 16) | (src[at + 3 * rowBytes] << 24);
+      let high = src[at + 4 * rowBytes] | (src[at + 5 * rowBytes] << 8) | (src[at + 6 * rowBytes] << 16) | (src[at + 7 * rowBytes] << 24);
+      let swap = (low ^ (low >>> 7)) & 0x00aa00aa;
+      low ^= swap ^ (swap << 7);
+      swap = (high ^ (high >>> 7)) & 0x00aa00aa;
+      high ^= swap ^ (swap << 7);
+      swap = (low ^ (low >>> 14)) & 0x0000cccc;
+      low ^= swap ^ (swap << 14);
+      swap = (high ^ (high >>> 14)) & 0x0000cccc;
+      high ^= swap ^ (swap << 14);
+      swap = (low ^ (high << 4)) & 0xf0f0f0f0;
+      low ^= swap;
+      high ^= swap >>> 4;
+      let to = i * 8 * typesize + byte;
+      for (let shift = 0; shift < 32; shift += 8, to += typesize) dst[to] = low >>> shift;
+      for (let shift = 0; shift < 32; shift += 8, to += typesize) dst[to] = high >>> shift;
     }
   }
   dst.set(src.subarray(count * typesize), count * typesize);

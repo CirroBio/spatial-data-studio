@@ -317,7 +317,7 @@ What changes inside the gallery:
     WebAssembly from a `data:` address, which the gallery's `connect-src` allows. The
     standalone build keeps numcodecs' zstd.
   - **Blosc and LZ4.** numcodecs' blosc and lz4 are the same kind of build. Blosc is
-    zarr-python's default compressor for Zarr v2 stores. The gallery build points both at
+    the default compressor of zarr-python 2. The gallery build points both at
     the viewer's `blosc.ts` and `lz4.ts`, beside `zstd.ts`: decoders in plain JavaScript,
     which read every Blosc 1 compressor except snappy.
   - **Unreached.** Three more dependencies bundle code that breaks the rules, but the app
