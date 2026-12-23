@@ -1,8 +1,8 @@
 // One analysis at a time in a task panel: read its inputs, run it in the worker, show its
 // progress from the first click, let the user cancel it, and keep the error if it fails.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
-import { runInBlocks, type BlockArgs, type GeneBlocks, type GeneTestOp } from '../analysis/blocks';
+import { inShares, runInBlocks, type BlockArgs, type GeneBlocks, type GeneTestOp } from '../analysis/blocks';
 import { runInWorker, type RunOptions } from '../analysis/client';
 import type { OpArgs, OpName, OpResult } from '../analysis/ops';
 import { describeError } from '../cirro/session';
@@ -18,7 +18,7 @@ export interface Job {
   /** Moves the progress bar while `prepare` waits, for a read that says how far it has got. */
   prepareProgress: (fraction: number) => void;
   run: <O extends OpName>(op: O, args: OpArgs<O>) => Promise<OpResult<O> | null>;
-  /** `run` for a test of each gene, over the matrix whole or a block of genes at a time. */
+  /** `run` for a test of each gene, a block of genes to a worker. */
   testGenes: <O extends GeneTestOp>(op: O, expression: ExpressionMatrix | GeneBlocks, args: BlockArgs<O>) => Promise<OpResult<O> | null>;
   /** Shows the job as running while the page does `work`. Null when it fails, as the job's
    * error, or is cancelled. */
@@ -35,6 +35,19 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+// The jobs under way on the page, for a control that would close their task and so stop them.
+let runningJobs = 0;
+const runningListeners = new Set<() => void>();
+function countJob(change: 1 | -1) {
+  runningJobs += change;
+  runningListeners.forEach((l) => l());
+}
+const subscribeRunning = (l: () => void) => {
+  runningListeners.add(l);
+  return () => runningListeners.delete(l);
+};
+export const useAnalysisRunning = () => useSyncExternalStore(subscribeRunning, () => runningJobs > 0);
+
 const IDLE = { running: false, progress: 0, message: '', error: null as string | null };
 
 export function useJob(): Job {
@@ -43,8 +56,20 @@ export function useJob(): Job {
   // Cancel pressed while the inputs were read: the run that follows doesn't start.
   const preparing = useRef(false);
   const cancelled = useRef(false);
-  // Leaving the task stops what it started.
-  useEffect(() => () => abort.current?.abort(), []);
+  // Leaving the task stops what it started, and what it would start once its inputs are read.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      abort.current?.abort();
+    };
+  }, []);
+  useEffect(() => {
+    if (!state.running) return;
+    countJob(1);
+    return () => countJob(-1);
+  }, [state.running]);
   const prepare = useCallback(async <T,>(message: string, work: Promise<T>): Promise<T> => {
     preparing.current = true;
     cancelled.current = false;
@@ -61,7 +86,7 @@ export function useJob(): Job {
     if (preparing.current && !cancelled.current) setState((s) => ({ ...s, progress }));
   }, []);
   const work = useCallback(async <R,>(steps: (options: RunOptions) => Promise<R>): Promise<R | null> => {
-    const stopped = preparing.current && cancelled.current;
+    const stopped = left.current || (preparing.current && cancelled.current);
     preparing.current = false;
     cancelled.current = false;
     if (stopped) {
@@ -90,9 +115,7 @@ export function useJob(): Job {
   }, []);
   const run = useCallback(<O extends OpName>(op: O, args: OpArgs<O>) => work((options) => runInWorker(op, args, options)), [work]);
   const testGenes = useCallback(<O extends GeneTestOp>(op: O, expression: ExpressionMatrix | GeneBlocks, args: BlockArgs<O>) => (
-    work((options) => ('read' in expression
-      ? runInBlocks(op, expression, args, options)
-      : runInWorker(op, { ...args, matrix: expression } as OpArgs<O>, options)))
+    work((options) => runInBlocks(op, 'read' in expression ? expression : inShares(expression), args, options))
   ), [work]);
   const cancel = useCallback(() => {
     if (preparing.current) {

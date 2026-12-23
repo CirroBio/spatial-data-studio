@@ -97,9 +97,10 @@ const privateData = withBase('/../?sign-in');
         <div class="cols">
           <div>
             <h3>Analyses with reports</h3>
-            <p>Find clusters, compare groups, find marker genes and spatially variable genes,
-            measure neighborhood enrichment and find cellular niches, all in your browser. Each
-            opens as a report, and each follows scanpy and squidpy and is tested against them.
+            <p>Find clusters and spatial domains, compare groups, find marker genes and spatially
+            variable genes, and measure which cells keep company and how far out, all in your
+            browser. Each opens as a report. Those that scanpy and squidpy have follow them and
+            are tested against them; the guide cites the source of the others.
             <a :href="withBase('/docs/guide/analyze')">Analyze in the browser</a>.</p>
           </div>
           <div>

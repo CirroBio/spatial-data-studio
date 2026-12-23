@@ -13,7 +13,7 @@ import { RESULTS, UNS_ROOT } from '../stack/manifest';
 import { applyEdit } from '../workbench/workbench';
 
 // The analyses with a report: each analysis task's, and the Composition view's.
-export type ReportKind = 'markers' | 'compare' | 'moran' | 'neighborhoods' | 'niches' | 'clusters' | 'composition';
+export type ReportKind = 'markers' | 'compare' | 'moran' | 'neighborhoods' | 'niches' | 'clusters' | 'domains' | 'composition' | 'across' | 'quality' | 'distance';
 
 export interface ResultMeta {
   kind: ReportKind;
@@ -156,7 +156,8 @@ export async function readDataFrame(store: Required<AsyncReadable>, table: strin
   const attrs = (await group.attrs) as { 'column-order'?: string[]; _index?: string };
   const read = async (name: string) => {
     const arr = await zarr.open.v3(root.resolve(`${at}/${name}`), { kind: 'array' });
-    return (await zarr.get(arr)).data as ArrayLike<number> | ArrayLike<string>;
+    // zarrita can't read an array of no length.
+    return arr.shape[0] === 0 ? [] : (await zarr.get(arr)).data as ArrayLike<number> | ArrayLike<string>;
   };
   const index = Array.from(await read(attrs._index ?? '_index') as ArrayLike<string>, String);
   const columns: DataFrame['columns'] = {};

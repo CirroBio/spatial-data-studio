@@ -96,8 +96,8 @@ function canvasLabel(view: string, encoding: { color_by: string | null; legend_t
   return by ? `${view}, cells colored by ${by}` : view;
 }
 
-export function SpatialLens({ display, wbKey, selecting, slots, unit }: {
-  display: SpatialDisplaySpec; wbKey: string; selecting: boolean; slots: ControlSlots; unit: 'µm' | null;
+export function SpatialLens({ display, wbKey, selecting, slots, unit, onFigure }: {
+  display: SpatialDisplaySpec; wbKey: string; selecting: boolean; slots: ControlSlots; unit: 'µm' | null; onFigure: (() => void) | null;
 }) {
   return (
     <div className="lens-canvas" ref={(el) => setViewCanvas(wbKey, 'spatial', el)} role="figure" aria-label={canvasLabel('Tissue', display.encoding)}>
@@ -108,7 +108,7 @@ export function SpatialLens({ display, wbKey, selecting, slots, unit }: {
             <>
               <FitWhenAsked wbKey={wbKey} slot="spatial" fit={api.onFit} />
               {slots.settings && createPortal(<SpatialSettings api={panels} docked />, slots.settings)}
-              {slots.tools && createPortal(<SpatialTools api={panels} wbKey={wbKey} unit={unit} />, slots.tools)}
+              {slots.tools && createPortal(<SpatialTools api={panels} wbKey={wbKey} unit={unit} onFigure={onFigure} />, slots.tools)}
             </>
           );
         }} />
@@ -116,8 +116,8 @@ export function SpatialLens({ display, wbKey, selecting, slots, unit }: {
   );
 }
 
-export function EmbeddingLens({ display, wbKey, handle, selecting, slots }: {
-  display: EmbeddingDisplaySpec; wbKey: string; handle: CheckpointHandle; selecting: boolean; slots: ControlSlots;
+export function EmbeddingLens({ display, wbKey, handle, selecting, slots, onFigure }: {
+  display: EmbeddingDisplaySpec; wbKey: string; handle: CheckpointHandle; selecting: boolean; slots: ControlSlots; onFigure: (() => void) | null;
 }) {
   return (
     <div className="lens-canvas" ref={(el) => setViewCanvas(wbKey, 'embedding', el)} role="figure" aria-label={canvasLabel('Cell map', display.encoding)}>
@@ -129,7 +129,7 @@ export function EmbeddingLens({ display, wbKey, handle, selecting, slots }: {
             <>
               <FitWhenAsked wbKey={wbKey} slot="embedding" fit={api.onFit} />
               {slots.settings && createPortal(<EmbeddingSettings api={panels} docked />, slots.settings)}
-              {slots.tools && createPortal(<EmbeddingTools api={panels} />, slots.tools)}
+              {slots.tools && createPortal(<EmbeddingTools api={panels} onFigure={onFigure} />, slots.tools)}
             </>
           );
         }} />

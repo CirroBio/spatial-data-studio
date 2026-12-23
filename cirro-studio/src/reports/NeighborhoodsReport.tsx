@@ -3,20 +3,21 @@
 // heatmap (to save as a figure), the pairs that sit together and keep apart most, a card
 // per group (where it is, whether its cells keep together, whom they sit beside), and
 // every pair.
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useStudio } from '../app/studio';
 import { formatCount } from '../app/ui';
 import { BarList } from '../charts/BarList';
 import { Heatmap } from '../charts/Heatmap';
 import { TissueThumb, type Paint, type Tissue } from '../charts/TissueThumb';
+import { describeError } from '../cirro/session';
 import { SIZE_PRESETS } from '../figures/layout';
 import { keepFigure } from '../figures/spec';
 import { useDisplays } from '../item/displayState';
 import { useColorKey } from '../item/useColorField';
-import { readGroups } from '../tasks/data';
+import { readGroups, type SamplesSummary } from '../tasks/data';
 import { ResultTable, type Column } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
-import { DownloadCsv, FullTable, GroupCard, NO_COLOR, pct, Section, showOnTissue, Stats, useSaveFigure, useTissue } from './parts';
+import { DownloadCsv, FullTable, GroupCard, NO_COLOR, pct, sampleStats, Section, showOnTissue, Stats, useSaveFigure, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 import { matrixOf, readResultTable } from './store';
 
@@ -27,13 +28,17 @@ export type NeighborhoodsSummary = {
   groups: string[];
   sizes: number[];
   neighbors: number;
-  permutations: number;
   // The positions the neighbors were found from.
   coords: string;
+  samples?: SamplesSummary;
+  // How many shuffles a run by an earlier version drew; now chance is over all of them.
+  permutations?: number;
+  // The shuffles behind the direction of each preference, when it was asked for.
+  shuffles?: number;
 };
 
 type Pair = { a: number; b: number; z: number };
-type PairRow = { from: string; to: string; z: number; count: number; share: number };
+type PairRow = { from: string; to: string; z: number; count: number; share: number; touching: number; each: number; direction: number };
 
 // A z-score beyond this either way is unlikely to be chance (two-sided p < 0.05).
 const Z_NOTABLE = 2;
@@ -55,6 +60,14 @@ const PAIR_COLUMNS: Column<PairRow>[] = [
   { key: 'z', label: 'z-score', format: fmtZ },
   { key: 'count', label: 'Neighbor pairs', format: (v) => (Number.isFinite(v) ? formatCount(v) : '—') },
   { key: 'share', label: 'Share of its neighbors', format: fmtShare },
+];
+// The fewest cells a direction is listed on: a chance contact or two between small groups
+// is many standard deviations from the none that most shuffles give.
+const MIN_TOUCHING = 20;
+const fmtEach = (v: number) => (Number.isFinite(v) ? v.toFixed(1) : '—');
+const DIRECTION_COLUMNS: Column<PairRow>[] = [
+  { key: 'touching', label: 'Have one as a neighbor', format: fmtShare }, { key: 'each', label: 'How many each of those has', format: fmtEach },
+  { key: 'direction', label: 'Directional z-score', format: fmtZ },
 ];
 const listed = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
@@ -88,7 +101,7 @@ function NeighborsCard({ label, groups, index, size, total, colors, z, shares, t
         </table>
       )}>
       <p className="group-card-text">
-        {!Number.isFinite(own) ? <>Too few {unit}s to tell whether they keep together. </>
+        {!Number.isFinite(own) ? <>No shuffle of the labels changes how often its {unit}s are neighbors, so it has no z-score with itself. </>
           : own >= Z_NOTABLE ? <><strong>Keeps together</strong> (z {fmtZ(own)}). </>
           : own <= -Z_NOTABLE ? <><strong>Spreads out</strong> among other groups (z {fmtZ(own)}). </>
           : <><strong>Mixes with others</strong> (z {fmtZ(own)}). </>}
@@ -99,8 +112,21 @@ function NeighborsCard({ label, groups, index, size, total, colors, z, shares, t
   );
 }
 
+/** The pairs of `n` groups the first of which has more of the other where they meet than
+ * chance, and than the other way round, by how much the two differ. All are n × n, row-major:
+ * the directional z-scores, the neighbors of the column's group that each cell with any has,
+ * and the pairs of neighbors. */
+export function oneSidedPairs(n: number, { z, each }: { z: Float64Array; each: Float64Array }, counts: Float64Array): { a: number; b: number; gap: number }[] {
+  const enough = (p: number) => each[p] > 0 && Math.round(counts[p] / each[p]) >= MIN_TOUCHING;
+  return Array.from({ length: n * n }, (_, p) => {
+    const [a, b] = [Math.floor(p / n), p % n];
+    return { a, b, gap: z[p] - z[b * n + a] };
+  }).filter(({ a, b, gap }) => z[a * n + b] >= Z_NOTABLE && gap >= Z_NOTABLE && enough(a * n + b) && enough(b * n + a))
+    .sort((x, y) => y.gap - x.gap);
+}
+
 export default function NeighborhoodsReport({ result, table, wb, handle, unit, width }: ReportProps) {
-  const { column, groups, sizes, neighbors, permutations, coords } = result.meta.summary as NeighborhoodsSummary;
+  const { column, groups, sizes, neighbors, permutations, shuffles, coords, samples } = result.meta.summary as NeighborhoodsSummary;
   const { session } = useStudio();
   const field = `obs:${column}`;
   const version = wb.dataVersions[field] ?? 0;
@@ -135,6 +161,23 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
     }
     return out;
   }, [counts, n]);
+
+  // Which way each preference goes, for a run that asked.
+  const [preference, setPreference] = useState<{ z: Float64Array; touching: Float64Array; each: Float64Array } | null>(null);
+  const [unread, setUnread] = useState<string | null>(null);
+  useEffect(() => {
+    if (!shuffles) return;
+    let live = true;
+    const read = (name: string) => readResultTable(storeOf(wb.key), handle.tableKey, result, name).then((t) => matrixOf(t));
+    Promise.all([read('direction'), read('touching'), read('each')]).then(
+      ([d, touching, each]) => live && setPreference({ z: d, touching, each }),
+      (e: unknown) => live && setUnread(describeError(e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [wb.key, handle.tableKey, result, shuffles]);
+  const oneSided = useMemo(() => (preference && counts ? oneSidedPairs(n, preference, counts).slice(0, SHOWN_PAIRS) : []), [preference, counts, n]);
 
   // The column as it is now, for where each group's cells are.
   const [current, setCurrent] = useState<{ codes: Int32Array; categories: string[] } | null>(null);
@@ -181,7 +224,7 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
   const { state: figure, problem, run: saveFigure } = useSaveFigure(async () => {
     await keepFigure(wb.key, handle.tableKey, {
       title: result.meta.title,
-      caption: `z-scores of how often each pair of ${column} groups are neighbors (each ${unit}'s ${neighbors} nearest on the tissue) against ${formatCount(permutations)} shuffles of the labels: red, more often than chance; blue, less.`,
+      caption: `z-scores of how often each pair of ${column} groups are neighbors (each ${unit}'s ${neighbors} nearest on the tissue) against ${permutations === undefined ? 'every shuffle' : `${formatCount(permutations)} shuffles`} of the labels${samples ? ` within each ${samples.column}` : ''}: red, more often than chance; blue, less.`,
       created_by: session?.displayName ?? '',
       view: { kind: 'chart', chart: { type: 'heatmap', result: [...result.path, 'table'].join('/') } },
       width_mm: SIZE_PRESETS.single.widthMm,
@@ -190,7 +233,9 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
 
   const rows = useMemo((): PairRow[] => groups.flatMap((from, i) => groups.map((to, j) => ({
     from, to, z: z[i * n + j], count: counts?.[i * n + j] ?? NaN, share: shares?.[i * n + j] ?? NaN,
-  }))), [groups, z, n, counts, shares]);
+    touching: preference?.touching[i * n + j] ?? NaN, each: preference?.each[i * n + j] ?? NaN, direction: preference?.z[i * n + j] ?? NaN,
+  }))), [groups, z, n, counts, shares, preference]);
+  const pairColumns = preference ? [...PAIR_COLUMNS, ...DIRECTION_COLUMNS] : PAIR_COLUMNS;
 
   // The heatmap as a table: a row per group, a column per neighbor group.
   const zRows = useMemo(
@@ -213,12 +258,13 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
         { label: 'Groups', value: n, note: `in ${column}` },
         { label: `${unit[0].toUpperCase()}${unit.slice(1)}s`, value: total, note: ungrouped > 0 ? `${formatCount(ungrouped)} more have no group` : undefined },
         { label: 'Neighbors', value: neighbors, note: `each ${unit}'s nearest on the tissue` },
-        { label: 'Permutations', value: permutations, note: 'shuffles of the labels' },
+        ...sampleStats(samples, unit),
+        ...(permutations === undefined ? [] : [{ label: 'Permutations', value: permutations, note: 'shuffles of the labels' }]),
         { label: 'Most together', value: together[0] ? pairLabel(together[0]) : 'none', note: together[0] && `z ${fmtZ(together[0].z)}` },
         { label: 'Most apart', value: apart[0] ? pairLabel(apart[0]) : 'none', note: apart[0] && `z ${fmtZ(apart[0].z)}` },
       ]} />
       <Section title="Who sits next to whom"
-        note={`Each square compares how often the row group's ${unit}s have the column group's among their ${neighbors} nearest neighbors with how often they would if the labels were shuffled: red, more often; blue, less; a z-score beyond ±${Z_NOTABLE} is unlikely to be chance. Red along the diagonal means a group's ${unit}s keep together. Hover a square for its z-score.`}
+        note={`Each square compares how often the row group's ${unit}s have the column group's among their ${neighbors} nearest neighbors with how often they would if the labels were shuffled${samples ? ` within each ${samples.column}` : ''}: red, more often; blue, less; a z-score beyond ±${Z_NOTABLE} is unlikely to be chance. Red along the diagonal means a group's ${unit}s keep together. Hover a square for its z-score.`}
         actions={(
           <span className="button-row">
             <button type="button" className="button button-small" onClick={() => showOnTissue(wb.key, field)}>Color the tissue by {column}</button>
@@ -260,6 +306,28 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
           )}
         </Section>
       )}
+      {unread && <p className="notice notice-danger">{unread}</p>}
+      {preference && (
+        <Section title="Where two groups meet"
+          note={`Being neighbors can run one way: a T cell inside a tumor may have only tumor ${unit}s among its ${neighbors} nearest, while a tumor ${unit} beside one has mostly other tumor ${unit}s. This takes a group's ${unit}s that have any of the other beside them, and compares how many each has with ${formatCount(shuffles!)} shuffles of the labels (COZI's directional score). Read z with the number: close to ${neighbors} of ${neighbors}, the other group surrounds it; close to 1 with a high z, the other is rare and comes in clumps. Two groups that mostly keep apart can be listed, for the few places they meet. The pairs shown differ most between the two directions, with at least ${MIN_TOUCHING} ${unit}s of each beside the other.`}>
+          {oneSided.length ? (
+            <table className="marker-mini">
+              <thead><tr><th>Group</th><th>Beside</th><th>Its {unit}s with one beside them</th><th>How many each has</th><th>z</th><th>The other way: {unit}s with one</th><th>How many each</th><th>z</th></tr></thead>
+              <tbody>
+                {oneSided.map(({ a, b }) => (
+                  <tr key={`${a} ${b}`}>
+                    <td><span className="dot" style={{ background: colors[a] }} /> {groups[a]}</td>
+                    <td><span className="dot" style={{ background: colors[b] }} /> {groups[b]}</td>
+                    {[a * n + b, b * n + a].map((p) => (
+                      <Fragment key={p}><td>{fmtShare(preference.touching[p])}</td><td>{fmtEach(preference.each[p])}</td><td>{fmtZ(preference.z[p])}</td></Fragment>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <p className="muted">No two groups, with enough of their {unit}s side by side, differ between the two directions.</p>}
+        </Section>
+      )}
       <Section title="The groups"
         note={stale
           ? `${column} has changed since this ran; the maps show it as it is now, where they can.`
@@ -272,9 +340,9 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
         </div>
       </Section>
       <Section title="All pairs" note={`One row per ordered pair: the first group's ${unit}s, with the second's among their neighbors.`}
-        actions={<DownloadCsv name={`neighborhoods ${column}`} rows={rows} columns={PAIR_COLUMNS} />}>
+        actions={<DownloadCsv name={`neighborhoods ${column}`} rows={rows} columns={pairColumns} />}>
         <FullTable count={rows.length}>
-          <ResultTable rows={rows} rowKey={(r) => `${r.from}\u0000${r.to}`} columns={PAIR_COLUMNS} />
+          <ResultTable rows={rows} rowKey={(r) => `${r.from}\u0000${r.to}`} columns={pairColumns} />
         </FullTable>
       </Section>
     </div>

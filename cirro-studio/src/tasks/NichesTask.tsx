@@ -8,18 +8,20 @@ import { describeError } from '../cirro/session';
 import type { NichesSummary } from '../reports/NichesReport';
 import { openReport } from '../reports/parts';
 import { keepResult, storableNames } from '../reports/store';
-import { freeName, readCoords, readGroups } from './data';
-import { ColumnSelect, JobStatus, writeObsColumn } from './parts';
+import { freeName, readNeighborhoods } from './data';
+import { ColumnSelect, JobStatus, NeighborCount, SampleSelect, writeObsColumn } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
-import { useSpatialTask } from './useSpatialTask';
+import { useNeighbors, useSamples, useSpatialTask } from './useSpatialTask';
 
-export default function NichesTask({ wb, unit }: TaskProps) {
+export default function NichesTask({ wb, unit, startOn }: TaskProps) {
   const { handle, session, coords } = useSpatialTask(wb);
+  const samples = useSamples(wb, coords);
+  const choice = useNeighbors(wb, NICHE_NEIGHBOURS);
+  const neighbors = choice.count;
   const taken = handle.fields.obs.map((f) => f.name);
-  const [column, setColumn] = useState('');
+  const [column, setColumn] = useState(startOn);
   const [count, setCount] = useState(NICHE_COUNT);
-  const [neighbors, setNeighbors] = useState(NICHE_NEIGHBOURS);
   const [name, setName] = useState(() => freeName('niche', taken));
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
@@ -27,8 +29,10 @@ export default function NichesTask({ wb, unit }: TaskProps) {
   const run = async () => {
     setProblem(null);
     try {
-      const [obs, xy] = await job.prepare('Reading the groups and positions', Promise.all([readGroups(handle, column), readCoords(handle, coords)]));
-      const r = await job.run('niches', { codes: obs.codes, nCategories: obs.categories.length, xy, k: neighbors, nNiches: count });
+      const { groups: obs, xy, samples: within } = await job.prepare(
+        'Reading the groups and positions', readNeighborhoods(handle, column, coords, samples.column ?? '', neighbors),
+      );
+      const r = await job.run('niches', { codes: obs.codes, nCategories: obs.categories.length, xy, samples: within?.codes, k: neighbors, nNiches: count });
       if (!r) return;
       const niches = Array.from({ length: r.nNiches }, (_, i) => `N${i + 1}`);
       const target = name.trim();
@@ -42,7 +46,7 @@ export default function NichesTask({ wb, unit }: TaskProps) {
       const columns = storableNames(obs.categories);
       const nGroups = obs.categories.length;
       const summary: NichesSummary = {
-        column, niche_column: target, niches, sizes, unassigned, groups: obs.categories, columns, neighbors, n_niches: count, coords,
+        column, niche_column: target, niches, sizes, unassigned, groups: obs.categories, columns, neighbors, n_niches: count, coords, samples: within?.summary,
       };
       const kept = await keepResult(wb.key, handle.tableKey, {
         table: {
@@ -52,9 +56,9 @@ export default function NichesTask({ wb, unit }: TaskProps) {
       }, {
         kind: 'niches',
         title: `Cellular niches of ${column}`,
-        method: `k-means on each ${unit}'s neighborhood mix`,
+        method: `k-means on each ${unit}'s neighborhood mix${within ? `, neighbors within each ${within.summary.column}` : ''}`,
         about: `Each ${unit} described by the share of each ${column} group among itself and its ${neighbors} nearest ${unit}s; ${unit}s with similar mixes form a niche, written to “${target}”.`,
-        parameters: { groupby: column, n_niches: count, n_neighbors: neighbors, key_added: target },
+        parameters: { groupby: column, n_niches: count, n_neighbors: neighbors, key_added: target, ...(within && { library_key: within.summary.column }) },
         summary,
       }, session?.displayName ?? '');
       openReport(kept.id);
@@ -65,14 +69,15 @@ export default function NichesTask({ wb, unit }: TaskProps) {
 
   return (
     <div className="task-body">
-      <p className="muted">Groups {unit}s by what surrounds them: regions with the same mix of groups.</p>
+      <p className="muted">Groups {unit}s by what surrounds them: a niche is the {unit}s with the same mix of groups around them.</p>
       <ColumnSelect handle={handle} wbKey={wb.key} value={column} onChange={setColumn} label="Cell types or clusters" />
+      <NeighborCount neighbors={choice} unit={unit} />
+      <SampleSelect handle={handle} samples={samples} />
       <label className="field"><span>Niches to find: {count}</span><input type="range" min={2} max={20} value={count} onChange={(e) => setCount(Number(e.target.value))} /></label>
-      <label className="field"><span>Neighbors per cell: {neighbors}</span><input type="range" min={5} max={50} value={neighbors} onChange={(e) => setNeighbors(Number(e.target.value))} /></label>
       <label className="field"><span>Column</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
       <JobStatus job={job} label="Finding niches" />
       {problem && <p className="notice notice-danger">{problem}</p>}
-      <button type="button" className="button button-primary" disabled={!column || !name.trim() || job.running} onClick={() => void run()}>Find niches</button>
+      <button type="button" className="button button-primary" disabled={!column || samples.column === null || !name.trim() || job.running} onClick={() => void run()}>Find niches</button>
     </div>
   );
 }

@@ -78,4 +78,50 @@ describe('leiden', () => {
     expect(count(fine)).toBeGreaterThan(count(coarse));
     expect(leiden(graph, { resolution: 3, seed: 4 })).toEqual(fine);
   });
+
+  /** The weights kept inside communities less those expected there, for one graph. */
+  function modularity(graph: WeightedGraph, labels: Int32Array, resolution: number): number {
+    const strength = Array.from(labels, (_, v) => graph.weights.slice(graph.indptr[v], graph.indptr[v + 1]).reduce((a, w) => a + w, 0));
+    const total = strength.reduce((a, w) => a + w, 0);
+    let quality = 0;
+    labels.forEach((label, v) => {
+      for (let e = graph.indptr[v]; e < graph.indptr[v + 1]; e++) if (labels[graph.indices[e]] === label) quality += graph.weights[e] / total;
+      labels.forEach((other, u) => { if (other === label && u !== v) quality -= (resolution * strength[v] * strength[u]) / total ** 2; });
+    });
+    return quality;
+  }
+
+  it('finds a partition of two graphs that no move of one node improves', () => {
+    const { graph: a } = plantedPartition(3, 20, 0.5, 0.05, 4);
+    const { graph: b } = plantedPartition(4, 15, 0.5, 0.05, 5);
+    const weight = 0.7;
+    const quality = (labels: Int32Array) => modularity(a, labels, 1.2) + weight * modularity(b, labels, 1.2);
+    const labels = leiden(a, { resolution: 1.2, layer: { graph: b, weight } });
+    const best = quality(labels);
+    for (let v = 0; v < labels.length; v++) {
+      for (let c = 0; c <= Math.max(...labels) + 1; c++) {
+        const moved = labels.slice();
+        moved[v] = c;
+        expect(quality(moved)).toBeLessThanOrEqual(best + 1e-9);
+      }
+    }
+    // As good by the sum as either graph's own communities, or better.
+    expect(best).toBeGreaterThanOrEqual(quality(leiden(a, { resolution: 1.2 })));
+    expect(best).toBeGreaterThan(quality(leiden(b, { resolution: 1.2 })));
+  });
+
+  it('follows the second graph as its weight grows', () => {
+    const { graph: a, truth: inA } = plantedPartition(4, 60, 0.3, 0.01, 6);
+    const scattered = Int32Array.from(inA, (_, v) => (v * 7) % 240);
+    const { graph: rows, truth } = plantedPartition(3, 80, 0.3, 0.01, 7);
+    const at = new Int32Array(240);
+    scattered.forEach((to, v) => { at[to] = v; });
+    const edges: [number, number][] = [];
+    for (let v = 0; v < 240; v++) for (let e = rows.indptr[v]; e < rows.indptr[v + 1]; e++) if (rows.indices[e] > v) edges.push([at[v], at[rows.indices[e]]]);
+    const b = graphFromEdges(240, edges);
+    const inB = scattered.map((to) => truth[to]);
+    expect(adjustedRandIndex(leiden(a, { layer: { graph: b, weight: 0.05 } }), inA)).toBeGreaterThan(0.95);
+    expect(adjustedRandIndex(leiden(a, { layer: { graph: b, weight: 20 } }), inB)).toBeGreaterThan(0.95);
+    expect(leiden(a, { layer: { graph: b, weight: 0 } })).toEqual(leiden(a));
+  });
 });

@@ -9,7 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { NewVersion } from '../data/collection';
 import { PublicProject } from '../data/publicProject';
 import { FIGURE_FORMAT, keepFigure, readFigures, removeFigure, type FigureSpec } from '../figures/spec';
-import { readResults } from '../reports/store';
+import { keepResult, readResults, readResultTable } from '../reports/store';
 import { datasetRef } from '../stack/cirroRef';
 import { StackEditor } from '../stack/editor';
 import { LayeredStore, MemoryLayer } from '../stack/layeredStore';
@@ -134,6 +134,15 @@ describe('workbench draft changes', () => {
     await vi.waitFor(() => expect(seen.wb?.revision).toBe(revision + 2));
     expect(seen.wb!.changes).toEqual([{ op: 'delete-obs', table: 'table', column: 'leiden' }]);
     expect(seen.wb!.dataVersions['obs:leiden']).toBe(2);
+  }, OPEN_TIMEOUT_MS);
+
+  it('keeps a result with an empty table, and reads it back', async () => {
+    const { key } = (await openDemo('empty-table')).wb!;
+    const meta = { kind: 'quality', title: 'Nothing flagged', method: '', about: '', parameters: {}, summary: {} } as const;
+    const kept = await keepResult(key, 'table', {
+      table: { index: ['counts'], columns: { median: new Float64Array([7]) } }, cells: { index: [], columns: { local: new Float64Array(0) } },
+    }, meta, '');
+    expect(await readResultTable(storeOf(key), 'table', kept, 'cells')).toEqual({ index: [], columns: { local: [] } });
   }, OPEN_TIMEOUT_MS);
 
   it('records nothing for a column the draft added and then deleted', async () => {

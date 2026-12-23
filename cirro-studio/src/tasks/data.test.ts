@@ -1,7 +1,8 @@
 import type { CheckpointHandle, ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { describe, expect, it, vi } from 'vitest';
 import type { GeneBlocks } from '../analysis/blocks';
-import { readExpression, readGenes, readMatrix } from './data';
+import { encodeJson, stringArray } from '../stack/zarrWrite';
+import { matchGenes, readExpression, readGenes, readMatrix, readNeighborhoods, readSamples, separateRegions } from './data';
 
 // No dataset is opened here: each key stands for a store of its own.
 vi.mock('../workbench/workbench', () => ({ baseOf: (key: string) => key }));
@@ -119,5 +120,83 @@ describe('a dense matrix that fits', () => {
   it('is not held with one nonzero more than the limit', async () => {
     const { handle } = denseStore({ nCells: 1e5, nGenes: 1e4, genesPerChunk: 10, nonzeros: HELD + 1 });
     expect(await readExpression('over', handle)).toHaveProperty('read');
+  });
+});
+
+describe('separateRegions', () => {
+  const ATTRS = 'tables/table/uns/spatialdata_attrs';
+  const handle = { tableKey: 'table', fields: { obs: [{ name: 'image', kind: 'categorical' }, { name: 'area', kind: 'numeric' }] } } as unknown as CheckpointHandle;
+
+  /** A store whose table annotates `regions` elements, naming each cell's in `key`. */
+  async function storeOver(regions: number, key = 'image') {
+    const files = new Map<string, Uint8Array>();
+    const several = Array.from({ length: regions }, (_, i) => `image_${i}`);
+    for (const [name, values, shape] of [['region', several, regions === 1 ? [] : [regions]], ['region_key', [key], []]] as const) {
+      const path = `${ATTRS}/${name}`;
+      const { doc, objects } = await stringArray(path, values, [...shape], {});
+      files.set(`/${path}/zarr.json`, encodeJson(doc));
+      for (const [at, bytes] of objects) files.set(`/${at}`, bytes);
+    }
+    files.set('/zarr.json', encodeJson({ consolidated_metadata: { metadata: { [`${ATTRS}/region`]: {}, [`${ATTRS}/region_key`]: {} } } }));
+    return { get: async (path: string) => files.get(path), getRange: async () => undefined };
+  }
+
+  it('names the region column of a table over several regions read at their own positions', async () => {
+    expect(await separateRegions(await storeOver(3), handle, 'obsm:spatial')).toBe('image');
+  });
+
+  it('is null when the cells share one space', async () => {
+    expect(await separateRegions(await storeOver(1), handle, 'obsm:spatial')).toBeNull();
+    // CosMx: many fields of view, drawn at their stitched positions.
+    expect(await separateRegions(await storeOver(3), handle, 'obsm:global')).toBeNull();
+    expect(await separateRegions(await storeOver(3, 'area'), handle, 'obsm:spatial')).toBeNull();
+  });
+});
+
+/** As the viewer's reader gives a categorical column. */
+function categoricalColumn(codes: number[], categories: string[]) {
+  return {
+    numRows: codes.length,
+    schema: { metadata: new Map([['kind', 'categorical'], ['categories', JSON.stringify(categories)]]) },
+    getChild: () => ({ get: (i: number) => codes[i] }),
+  };
+}
+
+describe('readSamples', () => {
+  it('counts the samples with more than k cells, and the cells in none of them', async () => {
+    const image = [0, 0, 0, 1, 1, -1, 2, 2, 2, 2];
+    const handle = { source: { getFieldData: async () => categoricalColumn(image, ['a', 'b', 'c']) } } as unknown as CheckpointHandle;
+    const { codes, summary } = await readSamples(handle, 'image', 2);
+    expect(Array.from(codes)).toEqual(image);
+    expect(summary).toEqual({ column: 'image', count: 2, left_out: 3 });
+  });
+});
+
+describe('readNeighborhoods', () => {
+  const columns: Record<string, number[]> = { image: [0, 0, 1, 1], condition: [1, 1, 0, 0], type: [0, 1, 0, 0] };
+  const handle = {
+    source: {
+      getFieldData: async (path: string) => (path.startsWith('obs:') ? categoricalColumn(columns[path.slice(4)], ['a', 'b']) : { numRows: 4, getChild: () => ({ get: (i: number) => i }) }),
+    },
+  } as unknown as CheckpointHandle;
+
+  it('refuses groups that never meet within a sample', async () => {
+    await expect(readNeighborhoods(handle, 'condition', 'obsm:spatial', 'image', 1)).rejects.toThrow('holds only one group of “condition”');
+    expect((await readNeighborhoods(handle, 'type', 'obsm:spatial', 'image', 1)).samples!.summary.count).toBe(2);
+    expect((await readNeighborhoods(handle, 'condition', 'obsm:spatial', '', 1)).samples).toBeUndefined();
+  });
+});
+
+describe('matchGenes', () => {
+  const names = ['EPCAM', 'Krt8', 'CD3 epsilon', 'CD3D'];
+
+  it('finds the genes of a list however it is separated, as the store spells them', () => {
+    expect(matchGenes(' epcam, KRT8;CD3D\n\nEPCAM\tkrt8 ', names)).toEqual({ found: ['EPCAM', 'Krt8', 'CD3D'], missing: [] });
+    expect(matchGenes('EPCAM Krt8 CD3D', names).found).toEqual(['EPCAM', 'Krt8', 'CD3D']);
+  });
+
+  it('keeps a name with a space whole, and lists what the store lacks once', () => {
+    expect(matchGenes('CD3 epsilon, FOXP3, FOXP3 EPCAM', names)).toEqual({ found: ['CD3 epsilon', 'EPCAM'], missing: ['FOXP3'] });
+    expect(matchGenes(' ,\n', names)).toEqual({ found: [], missing: [] });
   });
 });

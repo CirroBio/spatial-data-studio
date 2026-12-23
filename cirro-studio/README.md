@@ -131,17 +131,20 @@ src/item/           an opened item: the store page (its views as tabs in ViewTab
                     the tasks and Display drawers over it, the bar over its top);
                     landing.ts is where a link naming a dataset but no item goes;
                     displayState.ts is how each opened store is being looked at
-src/tasks/          the task panels, each writing into the draft; an analysis keeps its run
+src/tasks/          the drawer's tasks, grouped by question in TaskList.tsx, and their
+                    panels, each writing into the draft; an analysis keeps its run
                     and opens its report
 src/reports/        each analysis's report, drawn from the result kept in uns (store.ts
-                    writes and lists results; ReportView.tsx opens one by its kind); the
+                    writes and lists results; ReportView.tsx opens one by its kind; nextSteps.ts is
+                    where each kind leads); the
                     Composition view's comparison across a column draws the sections of
                     its report (CompositionReport.tsx) live
 src/analysis/       the analyses, run in a Web Worker (ops.ts is the table of operations;
                     client.ts hands the expression matrix over as a transferred copy, which
                     the worker normalizes in place: the tab holds it twice during a run, not
-                    three and a half times); blocks.ts, the per-gene tests over a matrix
-                    too large to hold, a few blocks of genes at a time; composition.ts, a
+                    three and a half times); blocks.ts, the per-gene tests, shared among
+                    up to four workers, or a few blocks of genes at a time over a matrix
+                    too large to hold; composition.ts, a
                     count and a test per pair of groups, runs on the page
 src/charts/         SVG charts (volcano, heatmap, dot plot, bar list, stacked bars,
                     histogram, scree) and the tissue thumbnails reports draw

@@ -26,7 +26,8 @@ way back does.
 Tabs over the top of the view switch what is shown:
 
 - **Tissue**: every cell over the image.
-- **Cell map**: the store's UMAP or other embedding.
+- **Cell map**: the store's UMAP or other embedding, or one that
+  [Find clusters](analyze.md#cell-types) made here.
 - **Composition**: cells per group of the current color, or, with a column chosen under
   **Across**, how each of that column's groups is made up
   ([Compare composition](analyze.md#compare-composition)). A color of values rather than
@@ -45,9 +46,10 @@ can't be opened; the others open as usual.
 
 Beside the tabs are **Color by** (the same box as in the Display drawer, below: type a
 gene's or an annotation's name and pick it), a scale bar (when the store says its
-coordinates are microns), zoom out and in, and **Fit to data**, which stay in reach when
-the drawers are away; when the view is narrow they move under the tabs, and the tabs
-take a second row rather than run off the view. On **Composition** the same place holds
+coordinates are microns), zoom out and in, **Fit to data** and **Save as a figure**, the
+camera ([Keep a figure](analyze.md#keep-a-figure)), which stay in reach when the drawers
+are away; when the view is narrow they move under the tabs, and the tabs take a second row
+rather than run off the view. On **Composition** the same place holds
 **Color by**, which picks the groups counted, and **Across**, the column they are counted
 across. For a Visium
 store, whose observations are capture spots, the header, the map's tab, Composition and
@@ -61,7 +63,8 @@ and **\\** for both at once; the app remembers which you keep open. In a window 
 than 1,100 pixels only one is out at a time, and in one narrower than 860 pixels a
 section opens with both away.
 
-- **The left drawer** holds the analysis tasks ([Analyze in the browser](analyze.md)).
+- **The left drawer** holds the analysis tasks, grouped by question
+  ([Analyze in the browser](analyze.md)).
 - **Display**, the right drawer, holds the display settings, the same panel with the same
   names as in an Analysis Workspace: **View** (cells and image on or off, mirroring, zoom,
   the overview, fit), **Cells** (first **Color by**, with the color range when the color

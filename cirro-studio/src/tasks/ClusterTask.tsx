@@ -5,12 +5,11 @@ import { useState } from 'react';
 import { useStudio } from '../app/studio';
 import { formatBytes } from '../app/ui';
 import { describeError } from '../cirro/session';
-import type { ClustersSummary } from '../reports/ClustersReport';
-import { openReport } from '../reports/parts';
-import { keepResult } from '../reports/store';
+import { showEmbedding, useDisplays } from '../item/displayState';
 import { applyEdit } from '../workbench/workbench';
+import { keepClusters } from './clusters';
 import { freeName, readMatrix } from './data';
-import { JobStatus, writeObsColumn } from './parts';
+import { JobStatus, ResolutionField } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
 
@@ -21,6 +20,8 @@ export default function ClusterTask({ wb, unit }: TaskProps) {
   const [resolution, setResolution] = useState(1);
   const [name, setName] = useState(() => freeName('leiden', taken));
   const [keepPca, setKeepPca] = useState(false);
+  // On to begin with where there is no cell map yet.
+  const [keepUmap, setKeepUmap] = useState(useDisplays(wb.key, wb.handle).embedding === null);
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
   // 50 components of float32 at most; a small panel gets fewer.
@@ -30,34 +31,32 @@ export default function ClusterTask({ wb, unit }: TaskProps) {
     setProblem(null);
     try {
       const matrix = await job.prepare('Reading the expression matrix', readMatrix(wb.key, handle, job.prepareProgress));
-      const result = await job.run('cluster', { matrix, resolution });
+      const result = await job.run('cluster', { matrix, resolution, umap: keepUmap });
       if (!result) return;
       const column = name.trim();
-      const clusters = Array.from({ length: result.nClusters }, (_, i) => String(i));
-      const note = `Leiden, resolution ${resolution}${result.normalized ? ', counts log-normalized first' : ''}`;
-      await writeObsColumn(wb.key, handle, column, { kind: 'categorical', categories: clusters, codes: result.labels }, note);
       const pcaKey = keepPca ? `X_pca_${column}` : null;
       if (pcaKey) {
         await applyEdit(wb.key, async (e) => ({ ...(await e.setObsm(handle.tableKey, pcaKey, result.pca, result.nComps)), note: 'PCA behind the clusters' }));
       }
-      const sizes = new Int32Array(result.nClusters);
-      for (const l of result.labels) if (l >= 0) sizes[l] += 1;
-      const summary: ClustersSummary = {
-        column, clusters, sizes: Array.from(sizes), cells: result.labels.length, resolution,
-        genes_used: result.genes.length, genes_total: matrix.genes.length, n_comps: result.nComps, normalized: result.normalized, pca_key: pcaKey,
-      };
-      const kept = await keepResult(wb.key, handle.tableKey, {
-        table: { index: clusters, columns: { size: sizes } },
-        pca: { index: Array.from(result.varianceRatio, (_, i) => `PC${i + 1}`), columns: { variance_ratio: result.varianceRatio } },
-      }, {
-        kind: 'clusters',
-        title: `Clusters in ${column}`,
-        method: `${result.normalized ? 'Counts log-normalized, then PCA' : 'PCA'}, a nearest-neighbor graph and Leiden, as scanpy does by default`,
-        about: `Every ${unit} grouped with the ${unit}s whose expression is most like its own, as the column “${column}”.`,
-        parameters: { resolution, key_added: column },
-        summary,
-      }, session?.displayName ?? '');
-      openReport(kept.id);
+      const { umap } = result;
+      const umapKey = umap && `X_umap_${column}`;
+      if (umapKey) {
+        await applyEdit(wb.key, async (e) => ({ ...(await e.setObsm(handle.tableKey, umapKey, umap, umap.length / handle.fields.n_obs)), note: 'UMAP of the clusters' }));
+        showEmbedding(wb.key, umapKey);
+      }
+      await keepClusters(
+        wb.key, handle, result, Array.from({ length: result.nClusters }, (_, i) => String(i)),
+        `Leiden, resolution ${resolution}${result.normalized ? ', counts log-normalized first' : ''}`,
+        { column, resolution, genes_total: matrix.genes.length, pca_key: pcaKey, umap_key: umapKey },
+        {
+          kind: 'clusters',
+          title: `Clusters in ${column}`,
+          method: `${result.normalized ? 'Counts log-normalized, then PCA' : 'PCA'}, a nearest-neighbor graph and Leiden, as scanpy does by default`,
+          about: `Every ${unit} grouped with the ${unit}s whose expression is most like its own, as the column “${column}”.`,
+          parameters: { resolution, key_added: column },
+        },
+        session?.displayName ?? '',
+      );
     } catch (e) {
       setProblem(describeError(e));
     }
@@ -66,11 +65,9 @@ export default function ClusterTask({ wb, unit }: TaskProps) {
   return (
     <div className="task-body">
       <p className="muted">Groups {unit}s with similar expression (Leiden, as scanpy does it). The report says how.</p>
-      <label className="field">
-        <span>Resolution: {resolution.toFixed(1)} <span className="muted">(higher gives more, smaller clusters)</span></span>
-        <input type="range" min={0.1} max={3} step={0.1} value={resolution} onChange={(e) => setResolution(Number(e.target.value))} />
-      </label>
+      <ResolutionField value={resolution} onChange={setResolution} finds="clusters" />
       <label className="field"><span>Column</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
+      <label className="check"><input type="checkbox" checked={keepUmap} onChange={(e) => setKeepUmap(e.target.checked)} /> Make a cell map of them (UMAP)</label>
       <label className="check"><input type="checkbox" checked={keepPca} onChange={(e) => setKeepPca(e.target.checked)} /> Keep the PCA too (up to {formatBytes(pcaBytes)})</label>
       <JobStatus job={job} label="Clustering" />
       {problem && <p className="notice notice-danger">{problem}</p>}
