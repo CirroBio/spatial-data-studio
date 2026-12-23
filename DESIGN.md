@@ -1595,8 +1595,9 @@ Details that make it work:
 - **What a run made is kept for the next.** The web app keeps the matrix, its cell totals
   and the clustering graph (`tasks/data.ts`) of the last store analyzed, and forgets them
   when another store's matrix is read, since each can run to a gigabyte. Leiden is the only
-  step of clustering that depends on the resolution, so a second run at another one is the
-  `leiden` op over the kept graph: about 1 s against 8 s for 50,000 cells.
+  step of clustering that depends on the resolution, so a second run at another one, or
+  spatial domains after clusters, is given the kept graph (`made` in `analysis/ops.ts`):
+  about 1 s against 8 s for 50,000 cells. The UMAP, when asked for, is laid out again.
 - The image is Viv's own `loadOmeZarrFromStore` over a prefix view of the zip store,
   so the native `MultiscaleImageLayer` path (§9.4) — tiling, cache budget, prefetch,
   channel shader uniforms — is shared verbatim.

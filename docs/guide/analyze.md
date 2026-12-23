@@ -184,7 +184,7 @@ store, or of any version of it, reuse it, until you analyze a different store. C
 is the slowest: seconds for tens of thousands of cells, about half a minute for 200,000,
 and about as long again to make a cell map of them. Finding clusters again at another
 resolution, or spatial domains after clusters, takes a few seconds, since only the last
-step is repeated.
+step is repeated; a cell map is made again each time.
 
 An analysis stops when the matrix has missing or infinite values, and names a gene that
 has one.

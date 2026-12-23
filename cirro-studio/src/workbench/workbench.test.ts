@@ -4,7 +4,7 @@ import type { AsyncReadable } from '@zarrita/storage';
 import ZipFileStore from '@zarrita/storage/zip';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
+import { openZarrStore, type ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CellGraph } from '../analysis/ops';
 import type { NewVersion } from '../data/collection';
@@ -455,12 +455,22 @@ describe('saving', () => {
 });
 
 describe('opening a dataset', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
   it('can be tried again after it fails', async () => {
+    // A zip is opened before anything of it is read, so it is the first read that fails.
+    const zip = readFileSync(DEMO);
     let online = false;
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      if (!online) throw new TypeError('Failed to fetch');
+      const [, first, last] = /bytes=(\d+)-(\d+)/.exec(new Headers(init.headers).get('Range')!)!;
+      return new Response(zip.subarray(Number(first), Number(last) + 1), {
+        status: 206, headers: { 'Content-Range': `bytes ${first}-${last}/${zip.length}` },
+      });
+    });
     class OfflineCollection extends DemoCollection {
-      override async openStore() {
-        if (!online) throw new TypeError('Failed to fetch');
-        return super.openStore();
+      override openStore() {
+        return openZarrStore('https://example.invalid/demo.zarr.zip');
       }
     }
     const seen: { wb: Workbench | null } = { wb: null };
@@ -471,7 +481,7 @@ describe('opening a dataset', () => {
       return null;
     }
     createRoot(document.createElement('div')).render(createElement(Probe));
-    await vi.waitFor(() => expect(seen.wb?.status).toBe('error'));
+    await vi.waitFor(() => expect(seen.wb?.status).toBe('error'), { timeout: OPEN_TIMEOUT_MS });
     online = true;
     retryOpen(seen.wb!.key);
     await vi.waitFor(() => expect(seen.wb?.status).toBe('ready'), { timeout: OPEN_TIMEOUT_MS });

@@ -32,7 +32,7 @@ const HELD_AT_ONCE = 8;
 /** A held matrix as blocks for workers to test side by side, of about as many nonzeros
  * each: views of it, copied only as each is sent to its worker. One processor is left to
  * the page. */
-export function heldBlocks(m: ExpressionMatrix, processors = navigator.hardwareConcurrency, minBlock = MIN_HELD_BLOCK): GeneBlocks {
+export function heldBlocks(m: ExpressionMatrix, processors = navigator.hardwareConcurrency || 1, minBlock = MIN_HELD_BLOCK): GeneBlocks {
   const nonzeros = m.data.length;
   const atOnce = Math.max(1, Math.min(HELD_AT_ONCE, processors - 1));
   const count = Math.max(1, Math.ceil(nonzeros / MAX_HELD_BLOCK), Math.min(atOnce, Math.floor(nonzeros / minBlock)));
