@@ -332,6 +332,9 @@ class SessionManager:
         self.close(parent.id, save=False, reason="subset")
         return child
 
+    def save_pending(self) -> bool:
+        return any(sess.save_pending() for sess in list(self.sessions.values()))
+
     # ---- close / evict ----------------------------------------------------
     def close(self, sid: str, save: bool = False, reason: str = "closed"):
         sess = self.sessions.pop(sid, None)

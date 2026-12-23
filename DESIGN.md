@@ -2343,14 +2343,23 @@ corollary: this one process is a single point of failure.
   the open session (or the subset that replaced it), and what became of its jobs and of a
   checkpoint being loaded, so an overlay waiting on one of them is taken down. Outer ring: if the supervisor/PID 1 dies, the deployment system restarts the
   container.
-- **Crash recovery:** a hard crash recovers only **explicitly-saved** projects by
-  default; graceful shutdown checkpoints sessions to a mounted volume (so planned
-  restarts lose nothing). Optional auto-checkpoint (per-step or interval) trades
-  serialization cost for durability to the last checkpoint. Checkpoints/saves MUST live
-  on a mounted volume.
-- **Graceful shutdown** on `SIGTERM`: stop dequeuing, finish/abandon the in-flight job,
-  flush each session to its checkpoint volume, close SSE cleanly. The stop-timeout must
-  be generous — large datasets flush slowly.
+- **Crash recovery:** a restart, planned or not, recovers only **explicitly-saved**
+  projects: nothing saves a session on its own. Optional auto-checkpoint (per-step or
+  interval) would trade serialization cost for durability to the last checkpoint.
+  Checkpoints/saves MUST live on a mounted volume.
+- **Graceful shutdown** on `SIGTERM` (`app/shutdown.py`): the server stops accepting
+  connections, finishes the saves that are running or queued (with any step queued ahead
+  of one, since a session's queue is serial), ends the event streams, lets open requests
+  finish and exits. With nothing to save that takes about a second. The streams end after
+  the saves so that an open page hears that its save completed; they have to be ended,
+  because uvicorn waits for every open response and a stream has no end of its own.
+  Everything else is abandoned: a running compute, whose result was only ever in memory,
+  unsaved changes, and a Cirro upload in progress. uvicorn re-raises the signal once it has
+  shut down, which ends the process whatever its threads are doing, so any other work that
+  must survive a stop has to be waited for in `shutdown.py` too. How long a save may take
+  is up to whoever sent the signal: supervisor kills the backend after 120 s
+  (`stopwaitsecs`), and the container's own stop timeout has to be as long
+  (`stop_grace_period: 120s` in compose; `docker stop` allows 10 s unless told otherwise).
 
 ### 23.4 Memory limit, health, config, residual risk
 

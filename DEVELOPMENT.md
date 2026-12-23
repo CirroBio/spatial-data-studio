@@ -94,6 +94,8 @@ backend/    FastAPI app
                   image-render admission semaphore, and the var-name search a route shares
                   with the MCP surface. The session guards raise the session layer's own
                   errors (sessions/session.py), which main.py maps onto 404/403/423/503
+  app/shutdown.py  what a stop waits for (running and queued saves) and what ends the event
+                  streams, which uvicorn would otherwise wait on forever
   app/registry/   base.py (abstract Function + contract envelope), library_fn.py (one reflection
                   executor for squidpy/scanpy/spatialdata-io), custom/ (non-squidpy functions),
                   library_catalog.yaml (opt-in library manifests), terms.yaml + dictionary.py
@@ -513,7 +515,8 @@ know:
 `run.sh` launches the backend (`uvicorn`, no `--reload` — see below) and the
 frontend (`npm run dev`; Vite proxies `/api` to :8000) together.
 Stop with Ctrl-C or, from another shell, `./stop.sh` (it reads `.run.pids` and
-kills each process group).
+sends SIGTERM to each process group). The backend finishes a save that is running or
+queued before it exits (DESIGN §23.3).
 
 The repo is one npm workspace (`frontend` + `packages/viewer` + `packages/studio-ui` +
 `cirro-studio` + `docs-site`), so dependencies install once at the root into
@@ -696,9 +699,8 @@ uv pip install -r backend/requirements.txt
 uv pip uninstall leidenalg igraph   # GPL Leiden backends; use custom.leiden instead
 ```
 
-**Backend edits require restarting `run.sh` manually.** The long-lived SSE stream
-(`/api/events`) never closes, so `--reload` hangs on "Waiting for connections to
-close" instead of picking up the change. Frontend edits under `frontend/src/` are
+**Backend edits require restarting `run.sh` manually.** Sessions live in the backend's
+memory, so `--reload` would close every open one on each edit. Frontend edits under `frontend/src/` are
 picked up live by Vite. To run the backend alone (or hit it with `curl`), see
 [`backend/README.md`](backend/README.md).
 
@@ -1022,6 +1024,11 @@ is the first suspect.
   for `SelectiveGZipMiddleware`: which content types compress and at which gzip
   level, round-trip/passthrough correctness, and the regression guard that gzip runs off the event loop (a
   concurrent request is not stalled for the whole compress on the single worker).
+- `cd backend && PYTHONPATH=. python test_shutdown.py` — stopping the server, against real
+  uvicorn processes sent a SIGTERM (needs no dataset): with an event stream open it exits
+  within seconds, whether idle or in the middle of a compute; with a save running it exits
+  only once the save is written, after telling an open page so, and the file opens in a
+  restarted server, to which the page's stream reconnects.
 - `nextflow lint nextflow/` — Nextflow's own linter over every `.nf` and
   `nextflow.config` in the repo. Required to be clean (see `CLAUDE.md`): it catches what
   the legacy parser silently accepts but the language spec does not — top-level variable

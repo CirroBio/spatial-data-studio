@@ -9,9 +9,9 @@ The repo ships two shell scripts at its root that fully manage local dev:
 
 - `./run.sh` — starts backend (`uvicorn` on port 8000, no `--reload`) and frontend (`npm run dev`, Vite proxies `/api` and `/snapshots` to :8000). Blocks until both exit. Writes `.run.pids` while running.
 - `./run.sh --test` — same, but points `SDS_DATA_DIR` at `test-data/` instead of `data/`.
-- `./stop.sh` — reads `.run.pids` and kills each process group.
+- `./stop.sh` — reads `.run.pids` and sends SIGTERM to each process group. The backend finishes a running save before it exits.
 
-Never invoke `uvicorn` or `npm run dev` directly, and never pass `--reload` — the long-lived `/api/events` SSE stream never closes, so `--reload` hangs on "Waiting for connections to close" on every backend edit. Backend changes require a manual relaunch.
+Never invoke `uvicorn` or `npm run dev` directly, and never pass `--reload` — sessions live in the backend's memory, so it would close every open one on each backend edit. Backend changes require a manual relaunch.
 
 ## Steps
 
