@@ -52,7 +52,7 @@ everything it needs (about 700 KB compressed, and more for the codecs a store us
 
 ```html
 <script type="module"
-  src="https://cdn.jsdelivr.net/npm/@cirrobio/spatial-viewer@1.18.1/dist/element/cirro-spatial-viewer.js"></script>
+  src="https://cdn.jsdelivr.net/npm/@cirrobio/spatial-viewer@1.19.0/dist/element/cirro-spatial-viewer.js"></script>
 
 <cirro-spatial-viewer
   url="https://example.org/run.sdata.zarr.zip"
