@@ -3,14 +3,14 @@ import { createRoot } from 'react-dom/client';
 import { makeTable, Table } from 'apache-arrow';
 import { describe, expect, it, vi } from 'vitest';
 import type { CheckpointHandle, SpatialDisplaySpec } from '@cirrobio/spatial-viewer';
-import { currentDisplay, setDisplay, showDisplay, takeFit, useDisplays, type Displays } from './displayState';
+import { carryDisplays, currentDisplay, setDisplay, settleEmbedding, showDisplay, showEmbedding, takeFit, useDisplays, type Displays } from './displayState';
 
 const TISSUE = {
   type: 'spatial_canvas', title: 'Tissue', viewport: null, encoding: { color_by: null },
 } as unknown as SpatialDisplaySpec;
 
 // All that opening a store reads of it here: its display, and no groupings to color by.
-const HANDLE = { appState: { displays: [TISSUE] }, fields: { obs: [] }, source: {} } as unknown as CheckpointHandle;
+const HANDLE = { appState: { displays: [TISSUE] }, fields: { obs: [], obsm: [] }, source: {} } as unknown as CheckpointHandle;
 
 // Opened through its hook, as the page opens it.
 async function open(key: string, handle = HANDLE): Promise<SpatialDisplaySpec> {
@@ -74,7 +74,7 @@ describe('the color a store opens with', () => {
     };
     const handle = {
       appState: { displays: [{ ...TISSUE, encoding: { color_by: saved } }] },
-      fields: { obs: Object.keys(counts).map((name) => ({ name, kind: 'categorical' })) },
+      fields: { obs: Object.keys(counts).map((name) => ({ name, kind: 'categorical' })), obsm: [] },
       source: { getFieldData },
       countGroups: async (column: string) => (text.includes(column) ? null : counts[column]),
     } as unknown as CheckpointHandle;
@@ -96,5 +96,62 @@ describe('the color a store opens with', () => {
   it('is the one saved, when it sorts the cells into groups or holds something else', async () => {
     expect((await colorOf('grouped', { leiden: 12, sample: 3 }, 'obs:sample')).color).toBe('obs:sample');
     expect((await colorOf('identified', { cell_id: 5000, leiden: 12 }, 'obs:cell_id', ['cell_id'])).color).toBe('obs:cell_id');
+  });
+});
+
+describe('the cell map', () => {
+  const withMaps = (...names: string[]) => ({ ...HANDLE, fields: { obs: [], obsm: names.map((name) => ({ name })) } }) as unknown as CheckpointHandle;
+  const shown = (key: string) => {
+    const seen: Displays[] = [];
+    const root = createRoot(document.createElement('div'));
+    root.render(createElement(() => {
+      seen.push(useDisplays(key, HANDLE));
+      return null;
+    }));
+    return seen;
+  };
+
+  it('appears with an embedding made here, and goes with it', async () => {
+    const key = 'gains-a-map';
+    await open(key);
+    const seen = shown(key);
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding).toBeNull());
+    showEmbedding(key, 'X_umap_leiden');
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding?.encoding.obsm_key).toBe('X_umap_leiden'));
+    expect(takeFit(key, 'embedding')).toBe(true);
+    settleEmbedding(key, withMaps('spatial', 'X_umap_leiden'));
+    expect(currentDisplay(key, seen.at(-1)!.embedding!).encoding.obsm_key).toBe('X_umap_leiden');
+    settleEmbedding(key, withMaps('spatial'));
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding).toBeNull());
+  });
+
+  it('goes back to the embedding the store opens on when another is discarded', async () => {
+    const key = 'returns-to-its-map';
+    await open(key);
+    const seen = shown(key);
+    showEmbedding(key, 'X_umap_leiden');
+    settleEmbedding(key, withMaps('spatial', 'X_umap'));
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding?.encoding.obsm_key).toBe('X_umap'));
+  });
+
+  it('goes back to the store\'s own axes and dimensions', async () => {
+    const key = 'returns-to-its-axes';
+    await open(key);
+    const seen = shown(key);
+    const own = { id: 'own', type: 'embedding_canvas', viewport: null, encoding: { obsm_key: 'X_umap', is_3d: true, x_component: 1, y_component: 2, z_component: 0 } };
+    showEmbedding(key, 'X_umap_leiden');
+    settleEmbedding(key, { ...withMaps('spatial', 'X_umap'), appState: { displays: [TISSUE, own] } } as unknown as CheckpointHandle);
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding?.encoding).toMatchObject(own.encoding));
+  });
+
+  it('is what a version saved with it opens on, though the save resets its parent', async () => {
+    const key = 'saved-with-a-map';
+    await open(key);
+    showEmbedding(key, 'X_umap_leiden');
+    const giveLook = carryDisplays(key);
+    settleEmbedding(key, withMaps('spatial'));
+    giveLook('the-version');
+    const seen = shown('the-version');
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding?.encoding.obsm_key).toBe('X_umap_leiden'));
   });
 });

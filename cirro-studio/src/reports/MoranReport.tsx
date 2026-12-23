@@ -9,9 +9,10 @@ import { BarList } from '../charts/BarList';
 import { Histogram } from '../charts/Histogram';
 import { TissueThumb, type Paint, type Tissue } from '../charts/TissueThumb';
 import { describeError } from '../cirro/session';
+import type { SamplesSummary } from '../tasks/data';
 import { FORMATS, ResultTable, type Column } from '../tasks/parts';
 import { storeOf, type Workbench } from '../workbench/workbench';
-import { DownloadCsv, FullTable, GENE_SET_SIZE, geneValues, ScoreGenes, Section, showOnTissue, Stats, useGenes, usePickedGene, useTissue } from './parts';
+import { DownloadCsv, FullTable, GENE_SET_SIZE, geneValues, sampleStats, ScoreGenes, Section, showOnTissue, Stats, useGenes, usePickedGene, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 import { GENE_TEST_COLUMN, readResultTable, type KeptResult } from './store';
 
@@ -25,6 +26,7 @@ export type MoranSummary = {
   cutoff: { padj: number };
   // How the strongest `genes` of those were grouped into `count` patterns.
   patterns: { count: number; genes: number; grid: number; min_correlation: number; min_genes: number };
+  samples?: SamplesSummary;
 };
 
 type MoranRow = { gene: string; I: number; z: number; padj: number; pattern: number };
@@ -182,6 +184,7 @@ export default function MoranReport({ result, table, wb, handle, unit, width }: 
         { label: 'Strongest', value: top ? top.gene : '—', note: top ? `Moran's I ${FORMATS.num(top.I)}` : undefined },
         { label: 'Gene patterns', value: patterns.count, note: `among the top ${formatCount(patterns.genes)} genes` },
         { label: 'Neighbors', value: summary.neighbors, note: `nearest ${unit}s, in ${summary.coordinates}` },
+        ...sampleStats(summary.samples, unit),
       ]} />
       {problem && <p className="notice notice-danger">{problem}</p>}
       <Section title="The strongest on the tissue"

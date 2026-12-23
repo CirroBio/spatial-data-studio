@@ -12,16 +12,17 @@ import { keepFigure } from '../figures/spec';
 import { useDisplays } from '../item/displayState';
 import { useColorKey } from '../item/useColorField';
 import { useSize } from '../lib/useSize';
-import { readGroups } from '../tasks/data';
+import { readGroups, type SamplesSummary } from '../tasks/data';
 import { ResultTable, type Column } from '../tasks/parts';
-import { DownloadCsv, FullTable, GroupCard, NO_COLOR, pct, Section, showOnTissue, Stats, useSaveFigure, useTissue } from './parts';
+import { DownloadCsv, FullTable, GroupCard, NO_COLOR, pct, sampleStats, Section, showOnTissue, Stats, useSaveFigure, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 
 export type NichesSummary = {
   // The column whose groups were mixed, and the column the niches were written to.
   column: string;
   niche_column: string;
-  // Largest first, with their cells; a cell with no labelled cell near it is in none.
+  // Largest first, with their cells; a cell with no labelled cell near it, or in no
+  // sample large enough, is in none.
   niches: string[];
   sizes: number[];
   unassigned: number;
@@ -34,6 +35,7 @@ export type NichesSummary = {
   n_niches: number;
   // The positions the neighbors were found in.
   coords: string;
+  samples?: SamplesSummary;
 };
 
 type Share = { group: number; share: number };
@@ -99,7 +101,7 @@ function NicheCard({ label, size, total, color, mix, overall, groups, groupColor
 }
 
 export default function NichesReport({ result, table, wb, handle, unit, width }: ReportProps) {
-  const { column, niche_column: nicheColumn, niches, sizes, unassigned, groups, columns, neighbors, n_niches: asked, coords } = result.meta.summary as NichesSummary;
+  const { column, niche_column: nicheColumn, niches, sizes, unassigned, groups, columns, neighbors, n_niches: asked, coords, samples } = result.meta.summary as NichesSummary;
   const { session } = useStudio();
   const displays = useDisplays(wb.key, wb.handle);
   const tissue = useTissue(wb, coords);
@@ -184,9 +186,10 @@ export default function NichesReport({ result, table, wb, handle, unit, width }:
     <div className="report-body">
       <Stats stats={[
         { label: 'Niches', value: niches.length, note: niches.length < asked ? `of ${asked} asked for` : 'by k-means' },
-        { label: unitsTitle, value: total, note: unassigned ? `and ${formatCount(unassigned)} with no ${column} group near them` : undefined },
+        { label: unitsTitle, value: total, note: unassigned ? `and ${formatCount(unassigned)} ${samples?.left_out ? 'in no niche' : `with no ${column} group near them`}` : undefined },
         { label: 'Groups mixed', value: groups.length, note: `in ${column}` },
         { label: `Neighbors per ${unit}`, value: neighbors, note: `the nearest, and the ${unit} itself` },
+        ...sampleStats(samples, unit),
         { label: 'Niche column', value: nicheColumn, note: `each ${unit}'s niche` },
       ]} />
       <Section title="What each niche is made of"

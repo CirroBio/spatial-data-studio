@@ -1,8 +1,7 @@
-// The report of a clustering run: how many clusters and how big, where each one is on the
-// tissue, how much of the variance the PCA behind them holds, the way on to what sets
-// each cluster apart, and the full table.
+// The report of a clustering run, or of spatial domains, which are clusters found by place
+// as well as expression: how many clusters and how big, where each one is on the
+// tissue, how much of the variance the PCA behind them holds, and the full table.
 import { useEffect, useMemo, useState } from 'react';
-import { navigate, TASK_PARAM } from '../app/route';
 import { formatCount, plural } from '../app/ui';
 import { BarList } from '../charts/BarList';
 import { Scree } from '../charts/Scree';
@@ -10,10 +9,10 @@ import { TissueThumb, type Paint } from '../charts/TissueThumb';
 import { describeError } from '../cirro/session';
 import { useDisplays } from '../item/displayState';
 import { useColorKey } from '../item/useColorField';
-import { readGroups } from '../tasks/data';
+import { readGroups, type SamplesSummary } from '../tasks/data';
 import { ResultTable, type Column } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
-import { DownloadCsv, FullTable, NO_COLOR, pct, Section, showOnTissue, Stats, useTissue } from './parts';
+import { DownloadCsv, FullTable, NO_COLOR, pct, percent, sampleStats, Section, showOnCellMap, showOnTissue, Stats, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 import { readResultTable } from './store';
 
@@ -31,6 +30,10 @@ export type ClustersSummary = {
   normalized: boolean;
   // The obsm key the PCA was kept under, if it was.
   pca_key: string | null;
+  // The obsm key of the UMAP laid out from the same graph, if one was.
+  umap_key?: string | null;
+  // How place counted, for spatial domains.
+  domains?: { neighbors: number; weight: number; coords: string; samples?: SamplesSummary };
 };
 
 // The components the headline adds up, when the PCA has that many.
@@ -40,7 +43,6 @@ const SCREE_W = 640;
 const SCREE_H = 200;
 const THUMB_W = 120;
 
-const percent = (v: number) => `${(100 * v).toFixed(1)}%`;
 type PcaRow = { component: string; ratio: number; cumulative: number };
 const PCA_COLUMNS: Column<PcaRow>[] = [
   { key: 'component', label: 'Component' },
@@ -50,11 +52,13 @@ const PCA_COLUMNS: Column<PcaRow>[] = [
 
 export default function ClustersReport({ result, table, wb, handle, unit, width }: ReportProps) {
   const summary = result.meta.summary as ClustersSummary;
-  const { column, clusters, sizes, cells } = summary;
+  const { column, clusters, sizes, cells, umap_key: umapKey, domains } = summary;
+  const one = domains ? 'domain' : 'cluster';
+  const One = domains ? 'Domain' : 'Cluster';
   const field = `obs:${column}`;
   const units = `${unit[0].toUpperCase()}${unit.slice(1)}s`;
   const displays = useDisplays(wb.key, wb.handle);
-  const tissue = useTissue(wb, displays.spatial?.encoding.coords ?? 'obsm:spatial');
+  const tissue = useTissue(wb, domains?.coords ?? displays.spatial?.encoding.coords ?? 'obsm:spatial');
   const version = wb.dataVersions[field] ?? 0;
   const { key } = useColorKey(field, version, displays.spatial?.encoding.category_colors?.[field]);
   const colors = useMemo(() => {
@@ -119,12 +123,12 @@ export default function ClustersReport({ result, table, wb, handle, unit, width 
   const sizeColumn = table.columns.size as ArrayLike<number>;
   const sizeRows = table.index.map((cluster, i) => ({ cluster, size: sizeColumn[i], share: sizeColumn[i] / Math.max(cells, 1) }));
   const sizeColumns: Column<(typeof sizeRows)[number]>[] = [
-    { key: 'cluster', label: 'Cluster' }, { key: 'size', label: units, format: formatCount },
+    { key: 'cluster', label: One }, { key: 'size', label: units, format: formatCount },
     { key: 'share', label: 'Share', format: percent },
   ];
   const shareOf = (i: number) => percent(sizes[i] / Math.max(cells, 1));
   // How evenly the cells divided: how many of the largest clusters hold half of them.
-  let spread = `All ${formatCount(cells)} ${unit}s are in one cluster.`;
+  let spread = `All ${formatCount(cells)} ${unit}s are in one ${one}.`;
   if (order.length > 1) {
     let held = 0;
     const half = order.findIndex((i) => (held += sizes[i]) >= cells / 2) + 1;
@@ -144,33 +148,45 @@ export default function ClustersReport({ result, table, wb, handle, unit, width 
   return (
     <div className="report-body">
       <Stats stats={[
-        { label: 'Clusters', value: clusters.length, note: `in ${column}` },
+        { label: `${One}s`, value: clusters.length, note: `in ${column}` },
         { label: units, value: cells },
         {
           label: 'Genes used', value: summary.genes_used,
           note: summary.genes_used === summary.genes_total ? 'every gene in the panel' : `the most variable of ${formatCount(summary.genes_total)}`,
         },
         { label: 'PCA components', value: summary.n_comps, note: cumulative ? `${pct(cumulative[cumulative.length - 1])} of the variance` : undefined },
-        { label: 'Resolution', value: summary.resolution.toFixed(1), note: 'higher gives more clusters' },
+        { label: 'Resolution', value: summary.resolution.toFixed(1), note: `higher gives more ${one}s` },
+        ...(domains ? [
+          { label: 'Weight of location', value: domains.weight.toFixed(1), note: 'at 1, as much as expression' },
+          { label: `Neighbors per ${unit}`, value: domains.neighbors, note: 'the nearest on the tissue' },
+          ...sampleStats(domains.samples, unit),
+        ] : []),
         {
           label: 'Log-normalized', value: summary.normalized ? 'Yes' : 'No',
           note: summary.normalized ? 'counts scaled per cell, then log1p' : 'not raw counts, so used as they are',
         },
       ]} />
       {problem && <p className="notice notice-danger">{problem}</p>}
-      {/* Clustering doesn't recompute an embedding, so on one the store came with new clusters can look scattered. */}
-      {handle.fields.obsm.some((f) => /umap|tsne/i.test(f.name)) && (
-        <p className="notice notice-info">The cell map is the UMAP the store came with, made before these clusters, so they may look scattered on it.</p>
+      {/* An embedding the store came with knows nothing of new clusters, which can look scattered on it. */}
+      {!domains && !umapKey && handle.fields.obsm.some((f) => /umap|tsne/i.test(f.name)) && (
+        <p className="notice notice-info">The cell map wasn't made from these clusters, so they may look scattered on it. Find clusters can make one that is.</p>
       )}
-      <Section title="Cluster sizes" note={`Largest first, in the colors the tissue uses. ${spread}`}
-        actions={<button type="button" className="button button-small" onClick={() => showOnTissue(wb.key, field)}>Color the tissue by {column}</button>}>
-        <BarList width={Math.min(BARS_W, width - 2)} label={`${units} per cluster of ${column}`}
+      <Section title={`${One} sizes`} note={`Largest first, in the colors the tissue uses. ${spread}`}
+        actions={(
+          <>
+            {umapKey && handle.fields.obsm.some((f) => f.name === umapKey) && (
+              <button type="button" className="button button-small" onClick={() => showOnCellMap(wb.key, umapKey, field)}>Show the cell map</button>
+            )}
+            <button type="button" className="button button-small" onClick={() => showOnTissue(wb.key, field)}>Color the tissue by {column}</button>
+          </>
+        )}>
+        <BarList width={Math.min(BARS_W, width - 2)} label={`${units} per ${one} of ${column}`}
           bars={order.map((i) => ({ label: clusters[i], value: sizes[i], color: colors[i], note: `${formatCount(sizes[i])} · ${shareOf(i)}` }))} />
       </Section>
-      <Section title="Where the clusters are"
+      <Section title={`Where the ${one}s are`}
         note={stale
           ? `“${column}” has changed since this run; the maps show it as it is now, where they can.`
-          : `Each cluster's ${unit}s on the section, in its color. Pick one to color the tissue by ${column}.`}>
+          : `Each ${one}'s ${unit}s on the section, in its color. Pick one to color the tissue by ${column}.`}>
         {tissue ? (
           <div className="report-row">
             {order.map((i) => {
@@ -178,8 +194,8 @@ export default function ClustersReport({ result, table, wb, handle, unit, width 
               const caption = `${formatCount(sizes[i])} · ${shareOf(i)}`;
               return (
                 <button key={clusters[i]} type="button" className="link-button cluster-thumb" onClick={() => showOnTissue(wb.key, field)}
-                  aria-label={`Cluster ${clusters[i]}, ${caption} of the ${unit}s: color the tissue by ${column}`}>
-                  {paint ? <TissueThumb tissue={tissue} paint={paint} width={THUMB_W} label={`Where cluster ${clusters[i]} is`} />
+                  aria-label={`${One} ${clusters[i]}, ${caption} of the ${unit}s: color the tissue by ${column}`}>
+                  {paint ? <TissueThumb tissue={tissue} paint={paint} width={THUMB_W} label={`Where ${one} ${clusters[i]} is`} />
                     : <span className="thumb-empty" style={{ width: THUMB_W, height: THUMB_W }} />}
                   <span className="cluster-thumb-label"><span className="swatch" style={{ background: colors[i] }} />{clusters[i]}</span>
                   <span className="muted">{caption}</span>
@@ -190,10 +206,10 @@ export default function ClustersReport({ result, table, wb, handle, unit, width 
         ) : <p className="muted">Reading where the {unit}s are…</p>}
       </Section>
       <Section title="The PCA behind them"
-        actions={pcaRows && <DownloadCsv name={`clusters ${column} pca`} rows={pcaRows} columns={PCA_COLUMNS} />}
+        actions={pcaRows && <DownloadCsv name={`${one}s ${column} pca`} rows={pcaRows} columns={PCA_COLUMNS} />}
         note={(
           <>
-            {headline} The clusters come from the {unit}s' nearest neighbors in all {summary.n_comps} components.
+            {headline} The {one}s come from the {unit}s' nearest neighbors in all {summary.n_comps} components{domains && ' and on the tissue'}.
             {summary.pca_key && <> The scores are kept as <code>obsm['{summary.pca_key}']</code>.</>}
           </>
         )}>
@@ -208,13 +224,7 @@ export default function ClustersReport({ result, table, wb, handle, unit, width 
           </>
         )}
       </Section>
-      <Section title="Next: what sets each cluster apart"
-        note={`Marker genes tests every gene in each cluster against the rest of the ${unit}s, and shows the genes that set each cluster apart. Choose “${column}” as its groups.`}>
-        <div className="button-row">
-          <button type="button" className="button" onClick={() => navigate({ section: 'task', [TASK_PARAM]: 'markers' })}>Find marker genes</button>
-        </div>
-      </Section>
-      <Section title="All clusters" actions={<DownloadCsv name={`clusters ${column}`} rows={sizeRows} columns={sizeColumns} />}>
+      <Section title={`All ${one}s`} actions={<DownloadCsv name={`${one}s ${column}`} rows={sizeRows} columns={sizeColumns} />}>
         <FullTable count={table.index.length}>
           <ResultTable rows={sizeRows} rowKey={(r) => r.cluster} columns={sizeColumns} />
         </FullTable>

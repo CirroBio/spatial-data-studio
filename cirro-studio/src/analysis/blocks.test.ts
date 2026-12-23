@@ -1,11 +1,12 @@
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { heldBlocks, runInBlocks, type GeneBlocks } from './blocks';
+import { distanceBands } from './distance';
 import { FakeWorker } from './fakeWorker';
 import { logNormalize } from './matrix';
 import { ops } from './ops';
 import { silent } from './progress';
-import { simulatedTypes } from './testData';
+import { randomCounts, simulatedTypes } from './testData';
 
 const N = 300;
 const GENES = 50;
@@ -67,11 +68,62 @@ describe.each([['counts', counts], ['log-normalized values', lognormal], ['0/1 v
     const whole = ops.moransI({ matrix: copy(m), xy }, silent);
     expect(whole.length).toBeGreaterThan(BLOCK);
     expect(await runInBlocks('moransI', inBlocks(m), { xy })).toEqual(whole);
+    const samples = Int32Array.from({ length: N }, (_, i) => i % 2);
+    const within = ops.moransI({ matrix: copy(m), xy, samples }, silent);
+    expect(within).not.toEqual(whole);
+    expect(await runInBlocks('moransI', inBlocks(m), { xy, samples })).toEqual(within);
+  });
+
+  it('follows genes with distance as over the whole matrix', async () => {
+    const distance = Float32Array.from({ length: N }, (_, i) => Math.floor(i / 7));
+    const { band, sizes } = distanceBands(distance, new Uint8Array(N).fill(1), 5);
+    const whole = ops.distanceTrends({ matrix: copy(m), distance, band, sizes }, silent);
+    expect(whole.length).toBeGreaterThan(BLOCK);
+    expect(await runInBlocks('distanceTrends', inBlocks(m), { distance, band, sizes })).toEqual(whole);
+  });
+});
+
+describe('heldBlocks', () => {
+  const large = randomCounts(9_000, 250, 0.75, 3);
+
+  it('shares a matrix evenly among the workers there are processors for', async () => {
+    const shares = heldBlocks(large, 4);
+    expect(shares.count).toBe(3);
+    const read = await Promise.all([0, 1, 2].map(shares.read));
+    expect(read.flatMap((m) => m.genes)).toEqual(large.genes);
+    let at = 0;
+    for (const m of read) {
+      expect(m.data.every((v, p) => v === large.data[at + p]) && m.indices.every((c, p) => c === large.indices[at + p])).toBe(true);
+      at += m.data.length;
+      expect(m.indptr[0]).toBe(0);
+      expect(m.indptr[m.genes.length]).toBe(m.data.length);
+      expect(Math.abs(m.data.length / large.data.length - 1 / 3)).toBeLessThan(0.01);
+    }
+    expect(at).toBe(large.data.length);
+    expect(heldBlocks(large, 2).count).toBe(1);
+    expect(heldBlocks(counts, 8).count).toBe(1);
+  });
+
+  it('copies no more than a part of a large matrix to a worker at once', () => {
+    const [nCells, nGenes] = [500_000, 10];
+    const data = new Float32Array(nCells * nGenes).fill(1);
+    const indptr = Float64Array.from({ length: nGenes + 1 }, (_, g) => g * nCells);
+    const genes = Array.from({ length: nGenes }, (_, g) => `gene${g}`);
+    expect(heldBlocks({ nCells, genes, indptr, data, indices: new Int32Array(data.length) }, 2)).toMatchObject({ count: 2, atOnce: 1 });
+  });
+
+  it('gives the tests of the whole matrix, and leaves it as it was', async () => {
+    const before = large.data.slice();
+    const membership = Uint8Array.from({ length: large.nCells }, (_, c) => 1 + (c % 2));
+    const whole = ops.compareGroups({ matrix: copy(large), membership }, silent);
+    expect(await runInBlocks('compareGroups', heldBlocks(large, 4), { membership })).toEqual(whole);
+    expect(FakeWorker.instances).toHaveLength(3);
+    expect(large.data.every((v, p) => v === before[p])).toBe(true);
   });
 });
 
 describe.each([['counts', counts], ['log-normalized values', lognormal], ['0/1 values', binary]])('a held matrix of %s, in blocks', (_, m) => {
-  const blocks = () => heldBlocks(m, 1500);
+  const blocks = () => heldBlocks(m, 9, 1000);
 
   it('splits at whole genes and shares the matrix\'s memory', async () => {
     const { count, read, genes } = blocks();
@@ -81,7 +133,6 @@ describe.each([['counts', counts], ['log-normalized values', lognormal], ['0/1 v
     expect(parts.flatMap((p) => [...p.data])).toEqual([...m.data]);
     for (const p of parts) {
       expect(p.data.buffer).toBe(m.data.buffer);
-      expect(p.data.length).toBeLessThanOrEqual(1500);
       expect(p.indptr[0]).toBe(0);
       expect(p.indptr.at(-1)).toBe(p.data.length);
     }
@@ -111,7 +162,7 @@ it('takes a held matrix as counts, or not, over all of it rather than a block at
     data,
   };
   const membership = Uint8Array.from({ length: nCells }, (_, c) => 1 + (c % 2));
-  expect(await runInBlocks('compareGroups', heldBlocks(m, 1500), { membership })).toEqual(ops.compareGroups({ matrix: copy(m), membership }, silent));
+  expect(await runInBlocks('compareGroups', heldBlocks(m, 9, 1000), { membership })).toEqual(ops.compareGroups({ matrix: copy(m), membership }, silent));
 });
 
 describe('runInBlocks', () => {
@@ -122,7 +173,10 @@ describe('runInBlocks', () => {
     const progress: number[] = [];
     await runInBlocks('compareGroups', inBlocks(lognormal, reads), { membership }, { onProgress: (f) => progress.push(f) });
     expect(reads).toEqual([0, 1, 2, 3, 4, 5, 6]);
-    expect(progress).toEqual([0, ...reads.map((b) => (b + 1) / reads.length)]);
+    expect(progress[0]).toBe(0);
+    expect(progress.at(-1)).toBe(1);
+    expect(progress).toEqual([...progress].sort((a, b) => a - b));
+    expect(progress.length).toBeGreaterThan(reads.length);
   });
 
   it('sums the cells\' counts on the first run over the blocks alone', async () => {

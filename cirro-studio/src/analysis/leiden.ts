@@ -3,7 +3,8 @@
 // parameter (the RB configuration model). Ported from the authors' reference
 // implementation (CWTS networkanalysis: FastLocalMovingAlgorithm, LocalMergingAlgorithm,
 // LeidenAlgorithm), where modularity is CPM with node weight = strength and resolution
-// γ / 2m.
+// γ / 2m. Several graphs over the same nodes are clustered at once by the sum of their
+// modularities (a multiplex partition, as leidenalg's and SpatialLeiden's).
 import { relabelBySize } from './labels';
 import { silent, type Progress } from './progress';
 import { mulberry32, shuffle, type Random } from './random';
@@ -16,11 +17,19 @@ export interface WeightedGraph {
   weights: Float64Array;
 }
 
+/** A second graph over the same nodes, and how much it counts beside the first: at 1, its
+ * edges weigh as much in total as the first one's. */
+export interface GraphLayer {
+  graph: WeightedGraph;
+  weight: number;
+}
+
 export interface LeidenOptions {
   resolution?: number;
   seed?: number;
   // θ in the refinement step's random merge; 0.01 as in leidenalg and igraph.
   randomness?: number;
+  layer?: GraphLayer;
 }
 
 interface Network {
@@ -28,6 +37,7 @@ interface Network {
   indptr: Int32Array;
   neighbors: Int32Array;
   weights: Float64Array;
+  // Each node's strength in each graph, nNodes × gamma.length.
   nodeWeight: Float64Array;
 }
 
@@ -42,18 +52,21 @@ const MAX_ITERATIONS = 50;
 
 /** Community labels for every node, renumbered so community 0 is the largest. */
 export function leiden(graph: WeightedGraph, options: LeidenOptions = {}, progress: Progress = silent): Int32Array {
-  const { resolution = 1, seed = 0, randomness = 0.01 } = options;
+  const { resolution = 1, seed = 0, randomness = 0.01, layer } = options;
   const n = graph.indptr.length - 1;
-  const nodeWeight = new Float64Array(n);
-  let totalWeight = 0;
-  for (let v = 0; v < n; v++) {
-    for (let e = graph.indptr[v]; e < graph.indptr[v + 1]; e++) nodeWeight[v] += graph.weights[e];
-    totalWeight += nodeWeight[v];
-  }
   const clustering: Clustering = { clusters: Int32Array.from({ length: n }, (_, v) => v), nClusters: n };
-  if (totalWeight === 0) return relabelBySize(clustering.clusters);
-  const network: Network = { nNodes: n, indptr: graph.indptr, neighbors: graph.indices, weights: graph.weights, nodeWeight };
-  const gamma = resolution / totalWeight;
+  const graphs = layer && layer.weight > 0 && total(layer.graph) > 0 && total(graph) > 0
+    ? [graph, scaled(layer.graph, (layer.weight * total(graph)) / total(layer.graph))] : [graph];
+  if (total(graph) === 0) return relabelBySize(clustering.clusters);
+  const nodeWeight = new Float64Array(n * graphs.length);
+  graphs.forEach((g, l) => {
+    for (let v = 0; v < n; v++) {
+      for (let e = g.indptr[v]; e < g.indptr[v + 1]; e++) nodeWeight[v * graphs.length + l] += g.weights[e];
+    }
+  });
+  const edges = graphs.length === 1 ? graph : joined(graphs[0], graphs[1]);
+  const network: Network = { nNodes: n, indptr: edges.indptr, neighbors: edges.indices, weights: edges.weights, nodeWeight };
+  const gamma = graphs.map((g) => resolution / total(g));
   const random = mulberry32(seed);
   for (let iteration = 0; iteration < MAX_ITERATIONS; iteration++) {
     const moved = improve(network, clustering, gamma, randomness, random);
@@ -64,8 +77,28 @@ export function leiden(graph: WeightedGraph, options: LeidenOptions = {}, progre
   return relabelBySize(clustering.clusters);
 }
 
+const total = (graph: WeightedGraph) => graph.weights.reduce((sum, w) => sum + w, 0);
+
+const scaled = (graph: WeightedGraph, factor: number): WeightedGraph => ({ ...graph, weights: graph.weights.map((w) => w * factor) });
+
+/** The edges of both graphs, node by node. Two nodes joined in both keep two edges. */
+function joined(a: WeightedGraph, b: WeightedGraph): WeightedGraph {
+  const indptr = a.indptr.map((p, v) => p + b.indptr[v]);
+  const indices = new Int32Array(a.indices.length + b.indices.length);
+  const weights = new Float64Array(indices.length);
+  for (let v = 0; v + 1 < indptr.length; v++) {
+    let at = indptr[v];
+    for (const g of [a, b]) {
+      indices.set(g.indices.subarray(g.indptr[v], g.indptr[v + 1]), at);
+      weights.set(g.weights.subarray(g.indptr[v], g.indptr[v + 1]), at);
+      at += g.indptr[v + 1] - g.indptr[v];
+    }
+  }
+  return { indptr, indices, weights };
+}
+
 /** One Leiden iteration on `network`, starting from and updating `clustering`. */
-function improve(network: Network, clustering: Clustering, gamma: number, randomness: number, random: Random): boolean {
+function improve(network: Network, clustering: Clustering, gamma: number[], randomness: number, random: Random): boolean {
   let moved = moveNodesFast(network, clustering, gamma, random);
   if (clustering.nClusters === network.nNodes) return moved;
   let refinement = refine(network, clustering, gamma, randomness, random);
@@ -107,13 +140,20 @@ function removeEmptyClusters(clusters: Int32Array): number {
 
 /** Local moving with a queue: each node goes to the neighbouring (or an empty) cluster
  * with the largest quality gain; neighbours of a moved node are revisited. */
-function moveNodesFast(network: Network, clustering: Clustering, gamma: number, random: Random): boolean {
+function moveNodesFast(network: Network, clustering: Clustering, gamma: number[], random: Random): boolean {
   const { nNodes: n, indptr, neighbors, weights, nodeWeight } = network;
   const { clusters } = clustering;
-  const clusterWeight = new Float64Array(n);
+  const L = gamma.length;
+  const clusterWeight = new Float64Array(n * L);
   const clusterSize = new Int32Array(n);
+  // The weight expected by chance between node v and cluster c.
+  const expected = (v: number, c: number) => {
+    let sum = nodeWeight[v * L] * clusterWeight[c * L] * gamma[0];
+    for (let l = 1; l < L; l++) sum += nodeWeight[v * L + l] * clusterWeight[c * L + l] * gamma[l];
+    return sum;
+  };
   for (let v = 0; v < n; v++) {
-    clusterWeight[clusters[v]] += nodeWeight[v];
+    for (let l = 0; l < L; l++) clusterWeight[clusters[v] * L + l] += nodeWeight[v * L + l];
     clusterSize[clusters[v]]++;
   }
   const unused = new Int32Array(n);
@@ -130,7 +170,7 @@ function moveNodesFast(network: Network, clustering: Clustering, gamma: number, 
   do {
     const v = order[i];
     const current = clusters[v];
-    clusterWeight[current] -= nodeWeight[v];
+    for (let l = 0; l < L; l++) clusterWeight[current * L + l] -= nodeWeight[v * L + l];
     clusterSize[current]--;
     if (clusterSize[current] === 0) unused[nUnused++] = current;
 
@@ -144,10 +184,10 @@ function moveNodesFast(network: Network, clustering: Clustering, gamma: number, 
     }
     // Ties keep the node where it was, which guarantees convergence.
     let best = current;
-    let bestGain = edgeWeightTo[current] - nodeWeight[v] * clusterWeight[current] * gamma;
+    let bestGain = edgeWeightTo[current] - expected(v, current);
     for (let t = 0; t < nCandidates; t++) {
       const c = candidates[t];
-      const gain = edgeWeightTo[c] - nodeWeight[v] * clusterWeight[c] * gamma;
+      const gain = edgeWeightTo[c] - expected(v, c);
       if (gain > bestGain) {
         best = c;
         bestGain = gain;
@@ -155,7 +195,7 @@ function moveNodesFast(network: Network, clustering: Clustering, gamma: number, 
       edgeWeightTo[c] = 0;
     }
 
-    clusterWeight[best] += nodeWeight[v];
+    for (let l = 0; l < L; l++) clusterWeight[best * L + l] += nodeWeight[v * L + l];
     clusterSize[best]++;
     if (best === unused[nUnused - 1]) nUnused--;
     stable[v] = 1;
@@ -181,13 +221,26 @@ function moveNodesFast(network: Network, clustering: Clustering, gamma: number, 
 /** The refinement step: within each cluster, singletons merge into well-connected
  * sub-clusters, choosing among positive-gain options at random with probability
  * ∝ exp(gain / θ). Sub-clusters never cross cluster boundaries. */
-function refine(network: Network, clustering: Clustering, gamma: number, randomness: number, random: Random): Clustering {
+function refine(network: Network, clustering: Clustering, gamma: number[], randomness: number, random: Random): Clustering {
   const { nNodes: n, indptr, neighbors, weights, nodeWeight } = network;
   const { clusters } = clustering;
   const refined = Int32Array.from({ length: n }, (_, v) => v);
-  const coarseWeight = new Float64Array(clustering.nClusters);
-  for (let v = 0; v < n; v++) coarseWeight[clusters[v]] += nodeWeight[v];
+  const L = gamma.length;
+  const coarseWeight = new Float64Array(clustering.nClusters * L);
+  for (let v = 0; v < n; v++) for (let l = 0; l < L; l++) coarseWeight[clusters[v] * L + l] += nodeWeight[v * L + l];
   const refinedWeight = Float64Array.from(nodeWeight);
+  // The weights expected by chance: between sub-cluster c and the rest of its cluster, and
+  // between node v and sub-cluster c.
+  const expectedRest = (c: number, coarse: number) => {
+    let sum = 0;
+    for (let l = 0; l < L; l++) sum += refinedWeight[c * L + l] * (coarseWeight[coarse * L + l] - refinedWeight[c * L + l]) * gamma[l];
+    return sum;
+  };
+  const expected = (v: number, c: number) => {
+    let sum = 0;
+    for (let l = 0; l < L; l++) sum += nodeWeight[v * L + l] * refinedWeight[c * L + l] * gamma[l];
+    return sum;
+  };
   // Weight of edges from each sub-cluster to the rest of its cluster.
   const external = new Float64Array(n);
   for (let v = 0; v < n; v++) {
@@ -200,9 +253,8 @@ function refine(network: Network, clustering: Clustering, gamma: number, randomn
   const order = randomOrder(n, random);
   for (const v of order) {
     const coarse = clusters[v];
-    const total = coarseWeight[coarse];
-    if (nonSingleton[v] || external[v] < refinedWeight[v] * (total - refinedWeight[v]) * gamma) continue;
-    refinedWeight[v] = 0;
+    if (nonSingleton[v] || external[v] < expectedRest(v, coarse)) continue;
+    refinedWeight.fill(0, v * L, (v + 1) * L);
     external[v] = 0;
 
     candidates[0] = v;
@@ -219,8 +271,8 @@ function refine(network: Network, clustering: Clustering, gamma: number, randomn
     let totalTransformed = 0;
     for (let t = 0; t < nCandidates; t++) {
       const c = candidates[t];
-      if (external[c] >= refinedWeight[c] * (total - refinedWeight[c]) * gamma) {
-        const gain = edgeWeightTo[c] - nodeWeight[v] * refinedWeight[c] * gamma;
+      if (external[c] >= expectedRest(c, coarse)) {
+        const gain = edgeWeightTo[c] - expected(v, c);
         if (gain > bestGain) {
           best = c;
           bestGain = gain;
@@ -244,7 +296,7 @@ function refine(network: Network, clustering: Clustering, gamma: number, randomn
       chosen = candidates[lo];
     }
 
-    refinedWeight[chosen] += nodeWeight[v];
+    for (let l = 0; l < L; l++) refinedWeight[chosen * L + l] += nodeWeight[v * L + l];
     for (let e = indptr[v]; e < indptr[v + 1]; e++) {
       const u = neighbors[e];
       if (clusters[u] !== coarse) continue;
@@ -263,6 +315,7 @@ function refine(network: Network, clustering: Clustering, gamma: number, randomn
 function aggregate(network: Network, clustering: Clustering): Network {
   const { nNodes: n, indptr, neighbors, weights, nodeWeight } = network;
   const { clusters, nClusters } = clustering;
+  const L = nodeWeight.length / n;
   const start = new Int32Array(nClusters + 1);
   for (let v = 0; v < n; v++) start[clusters[v] + 1]++;
   for (let c = 0; c < nClusters; c++) start[c + 1] += start[c];
@@ -270,7 +323,7 @@ function aggregate(network: Network, clustering: Clustering): Network {
   const fill = start.slice(0, nClusters);
   for (let v = 0; v < n; v++) members[fill[clusters[v]]++] = v;
 
-  const reducedWeight = new Float64Array(nClusters);
+  const reducedWeight = new Float64Array(nClusters * L);
   const reducedIndptr = new Int32Array(nClusters + 1);
   const reducedNeighbors = new Int32Array(neighbors.length);
   const reducedWeights = new Float64Array(neighbors.length);
@@ -280,7 +333,7 @@ function aggregate(network: Network, clustering: Clustering): Network {
   for (let c = 0; c < nClusters; c++) {
     for (let m = start[c]; m < start[c + 1]; m++) {
       const v = members[m];
-      reducedWeight[c] += nodeWeight[v];
+      for (let l = 0; l < L; l++) reducedWeight[c * L + l] += nodeWeight[v * L + l];
       for (let e = indptr[v]; e < indptr[v + 1]; e++) {
         const d = clusters[neighbors[e]];
         if (d === c) continue;

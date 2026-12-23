@@ -12,6 +12,7 @@ import type { ObsColumn } from '../stack/editor';
 import { applyEdit } from '../workbench/workbench';
 import { readGroups } from './data';
 import type { Job } from './useJob';
+import type { NeighborChoice, SampleChoice } from './useSpatialTask';
 
 export function JobStatus({ job, label }: { job: Job; label: string }) {
   if (job.error) return <p className="notice notice-danger">{job.error}</p>;
@@ -48,6 +49,58 @@ export function ColumnSelect({ handle, wbKey, value, onChange, label }: {
       <span>{label}</span>
       <ObsFieldSelect fields={handle.fields.obs.filter((f) => f.kind === 'categorical')} value={value} onChange={onChange} placeholder="Choose…" />
     </label>
+  );
+}
+
+const MIN_NEIGHBORS = 3;
+const MAX_NEIGHBORS = 50;
+
+export function ResolutionField({ value, onChange, finds }: { value: number; onChange: (v: number) => void; finds: string }) {
+  return (
+    <label className="field">
+      <span>Resolution: {value.toFixed(1)} <span className="muted">(higher gives more, smaller {finds})</span></span>
+      <input type="range" min={0.1} max={3} step={0.1} value={value} onChange={(e) => onChange(Number(e.target.value))} />
+    </label>
+  );
+}
+
+/** How many neighbors of each cell the analyses of them look at. */
+export function NeighborCount({ neighbors, unit }: { neighbors: NeighborChoice; unit: string }) {
+  const { count, chosen, choose } = neighbors;
+  return (
+    <div className="field">
+      <label className="field">
+        <span>Neighbors per {unit}: {count}</span>
+        <input type="range" min={MIN_NEIGHBORS} max={MAX_NEIGHBORS} value={count} onChange={(e) => choose(Number(e.target.value))} />
+      </label>
+      {chosen && (
+        <p className="muted">
+          Every analysis that shares this setting uses this number.{' '}
+          <button type="button" className="link-button" onClick={() => choose(null)}>Back to each one's own</button>
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The column of samples an analysis of neighbors keeps to, or none for one sample. */
+export function SampleSelect({ handle, samples }: { handle: CheckpointHandle; samples: SampleChoice }) {
+  const { column, choose, separate, problem } = samples;
+  return (
+    <div className="field studio-ui">
+      <span>Samples</span>
+      <div className="clearable">
+        <ObsFieldSelect fields={handle.fields.obs.filter((f) => f.kind === 'categorical')} value={column ?? ''} onChange={choose} placeholder="All one sample" />
+        {/* The picker has no empty choice. */}
+        {column && <button type="button" className="icon-button" title="Treat it all as one sample" aria-label="Treat it all as one sample" onClick={() => choose('')}>×</button>}
+      </div>
+      <p className="muted">
+        {separate ? <>This dataset's samples share no coordinates, so neighbors are found within each “{separate}”.</>
+          : column ? <>Neighbors are found within each “{column}”.</>
+          : <>If this holds several samples, choose the column that names them. Otherwise differences between samples can look like spatial patterns, even when the samples don't touch.</>}
+      </p>
+      {problem && <p className="notice notice-danger">{problem}</p>}
+    </div>
   );
 }
 

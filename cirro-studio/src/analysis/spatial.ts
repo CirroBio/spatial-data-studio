@@ -1,11 +1,13 @@
 // Spatial statistics over a k-nearest-neighbour graph of cell positions, following
 // squidpy's `gr.spatial_neighbors(n_neighs=k)` (generic coordinates: directed kNN,
-// self excluded), `gr.spatial_autocorr(mode='moran')` and `gr.nhood_enrichment`.
+// self excluded), `gr.spatial_autocorr(mode='moran')` and `gr.nhood_enrichment`. Each can
+// run over several samples: the graph then joins no two of them (`sampleKnn`), and the
+// statistics compare each cell with its own sample.
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { relabelBySize } from './labels';
-import { cellsDetected } from './matrix';
-import { silent, type Progress } from './progress';
-import { mulberry32, randomInt, shuffle } from './random';
+import type { WeightedGraph } from './leiden';
+import { silent, stage, type Progress } from './progress';
+import { mulberry32, randomInt } from './random';
 import { benjaminiHochberg, normalSf } from './stats';
 
 /** Exact k nearest neighbours of each point in 2-D (self excluded), nearest first.
@@ -95,6 +97,62 @@ export function spatialKnn(xy: Float32Array, n: number, k: number, progress: Pro
   return out;
 }
 
+/** `spatialKnn` within each sample: `samples` holds each cell's sample code, negative for
+ * a cell in none. A cell in no sample, or in one of k cells or fewer, has no neighbours:
+ * its k entries are -1, and it is no other cell's neighbour. Without `samples` the cells
+ * are one sample. */
+export function sampleKnn(xy: Float32Array, n: number, k: number, samples: Int32Array | undefined, progress: Progress = silent): Int32Array {
+  if (!samples) return spatialKnn(xy, n, k, progress);
+  if (samples.length !== n) throw new RangeError(`expected ${n} sample codes, got ${samples.length}`);
+  const members = new Map<number, number[]>();
+  samples.forEach((sample, cell) => {
+    if (sample < 0) return;
+    const cells = members.get(sample);
+    if (cells) cells.push(cell);
+    else members.set(sample, [cell]);
+  });
+  const out = new Int32Array(n * k).fill(-1);
+  let searched = 0;
+  for (const cells of members.values()) {
+    if (cells.length <= k) continue;
+    const own = new Float32Array(2 * cells.length);
+    cells.forEach((cell, c) => {
+      own[2 * c] = xy[2 * cell];
+      own[2 * c + 1] = xy[2 * cell + 1];
+    });
+    const neighbors = spatialKnn(own, cells.length, k, stage(progress, searched / n, (searched + cells.length) / n));
+    cells.forEach((cell, c) => {
+      for (let a = 0; a < k; a++) out[cell * k + a] = cells[neighbors[c * k + a]];
+    });
+    searched += cells.length;
+  }
+  if (searched === 0) throw new Error(`No sample has more than ${k} cells, so none has ${k} neighbors for each.`);
+  return out;
+}
+
+/** The cells joined to their neighbours, both ways: an edge weighs 1 for each of its two
+ * cells that has the other among its nearest. `neighbors` as sampleKnn finds them. */
+export function spatialGraph(neighbors: Int32Array, k: number): WeightedGraph {
+  const n = neighbors.length / k;
+  const indptr = new Int32Array(n + 1);
+  neighbors.forEach((j, s) => {
+    if (j < 0) return;
+    indptr[Math.floor(s / k) + 1]++;
+    indptr[j + 1]++;
+  });
+  for (let i = 0; i < n; i++) indptr[i + 1] += indptr[i];
+  const fill = indptr.slice(0, n);
+  const indices = new Int32Array(indptr[n]);
+  neighbors.forEach((j, s) => {
+    if (j < 0) return;
+    const i = Math.floor(s / k);
+    indices[fill[i]++] = j;
+    indices[fill[j]++] = i;
+  });
+  // A pair that are each other's neighbours is listed twice, which weighs 2.
+  return { indptr, indices, weights: new Float64Array(indices.length).fill(1) };
+}
+
 /** A bounded max-heap of (distance, index): keeps the k smallest distances offered. */
 class KnnHeap {
   private readonly dist: Float64Array;
@@ -171,68 +229,104 @@ export interface MoranResult {
   padj: number;
 }
 
+// Deviations this small beside a gene's squared values are the rounding of its mean.
+const CONSTANT_ROUNDING = 1e-14;
+
 /** Moran's I per gene with row-standardised kNN weights and the analytical variance under
  * normality (Cliff & Ord; squidpy/PySAL `pval_norm`), sorted by I, highest first. Genes
- * detected (nonzero) in fewer than `minCells` cells, or constant, are not tested. */
+ * detected (nonzero) in fewer than `minCells` of the cells with neighbours, or constant
+ * (within each sample), are not tested.
+ *
+ * With `samples` (the codes the neighbours were found with) each cell is compared with its
+ * own sample's mean, so a gene that is merely higher in one sample has no pattern, and
+ * the moments allow for the G means: with M centring each sample, E[I] = tr(MW) / (n − G)
+ * and E[I²] = (tr(MW)² + tr(MWMW) + tr(MWMWᵀ)) / ((n − G)(n − G + 2)), which for one sample
+ * are the usual ones. Cells without neighbours are left out. */
 export function moransI(
-  m: ExpressionMatrix, neighbors: Int32Array, k: number, opts: { minCells: number }, progress: Progress = silent,
+  m: ExpressionMatrix, neighbors: Int32Array, k: number, opts: { minCells: number; samples?: Int32Array }, progress: Progress = silent,
 ): MoranResult[] {
-  const n = m.nCells;
-  if (neighbors.length !== n * k) throw new RangeError(`expected ${n * k} neighbour indices, got ${neighbors.length}`);
-  const inDegree = new Float64Array(n);
-  for (const j of neighbors) inDegree[j]++;
+  const { minCells, samples } = opts;
+  if (neighbors.length !== m.nCells * k) throw new RangeError(`expected ${m.nCells * k} neighbour indices, got ${neighbors.length}`);
+  const { sampleOf, sizes } = samplesOf(neighbors, k, samples);
+  const nSamples = sizes.length;
+  const inDegree = new Float64Array(m.nCells);
+  for (const j of neighbors) if (j >= 0) inDegree[j]++;
 
-  // Weight-matrix moments for w_ij = 1/k: s0 = n; s1 sums (w_ij + w_ji)^2 over pairs,
-  // which is 2/k^2 per edge whose reverse also exists and 1/k^2 per one-way edge.
-  let s1 = 0;
-  for (let i = 0; i < n; i++) {
-    for (let a = 0; a < k; a++) {
-      const j = neighbors[i * k + a];
-      let mutual = false;
-      for (let b = 0; b < k; b++) if (neighbors[j * k + b] === i) mutual = true;
-      s1 += mutual ? 2 : 1;
-    }
+  // Per sample, for w_ij = 1/k: s1 sums (w_ij + w_ji)^2 over pairs, which is 2/k^2 per edge
+  // whose reverse also exists and 1/k^2 per one-way edge; s2 sums (row + column weight)^2.
+  const s1 = new Float64Array(nSamples);
+  const s2 = new Float64Array(nSamples);
+  for (let i = 0; i < m.nCells; i++) {
+    const s = sampleOf[i];
+    if (s < 0) continue;
+    for (let e = i * k; e < i * k + k; e++) s1[s] += (isMutual(neighbors, k, i, neighbors[e]) ? 2 : 1) / (k * k);
+    s2[s] += (1 + inDegree[i] / k) ** 2;
   }
-  s1 /= k * k;
-  let s2 = 0;
-  for (let i = 0; i < n; i++) s2 += (1 + inDegree[i] / k) ** 2;
-  const s0 = n;
-  const expected = -1 / (n - 1);
-  const variance = (n * n * s1 - n * s2 + 3 * s0 * s0) / ((n - 1) * (n + 1) * s0 * s0) - expected * expected;
-  const se = Math.sqrt(variance);
+  let n = 0;
+  let traces = nSamples * nSamples;
+  for (let s = 0; s < nSamples; s++) {
+    n += sizes[s];
+    traces += s1[s] - s2[s] / sizes[s] + 2;
+  }
+  if (sizes.every((size) => size === k + 1)) {
+    throw new Error(`No sample has more than ${k + 1} cells, so all of its cells are neighbors and no gene can have a pattern.`);
+  }
+  const free = n - nSamples;
+  const expected = -nSamples / free;
+  const se = Math.sqrt(traces / (free * (free + 2)) - expected * expected);
 
   const { genes, indptr, indices, data } = m;
-  const detected = cellsDetected(m);
-  const dense = new Float64Array(n);
+  const dense = new Float64Array(m.nCells);
+  const sum = new Float64Array(nSamples);
+  const colWeighted = new Float64Array(nSamples);
+  const stored = new Float64Array(nSamples);
   const tested: { gene: string; I: number; z: number; pval: number }[] = [];
   for (let g = 0; g < genes.length; g++) {
     progress(g / genes.length, "Computing Moran's I");
-    if (detected[g] < opts.minCells) continue;
     const begin = indptr[g];
     const end = indptr[g + 1];
-    let sum = 0;
-    let colWeighted = 0;
-    for (let p = begin; p < end; p++) {
-      const v = data[p];
-      dense[indices[p]] = v;
-      sum += v;
-      colWeighted += v * inDegree[indices[p]];
-    }
-    const mean = sum / n;
-    // Sum over i of x_i times the sum of x over i's neighbours: only nonzero x_i contribute.
-    let lagged = 0;
-    let squares = (n - (end - begin)) * mean * mean;
+    sum.fill(0);
+    colWeighted.fill(0);
+    stored.fill(0);
+    let detected = 0;
+    let magnitude = 0;
     for (let p = begin; p < end; p++) {
       const i = indices[p];
+      const s = sampleOf[i];
+      if (s < 0) continue;
+      const v = data[p];
+      dense[i] = v;
+      sum[s] += v;
+      colWeighted[s] += v * inDegree[i];
+      stored[s]++;
+      magnitude += v * v;
+      if (v !== 0) detected++;
+    }
+    if (detected < minCells) {
+      for (let p = begin; p < end; p++) dense[indices[p]] = 0;
+      continue;
+    }
+    // Sum over i of x_i times the sum of x over i's neighbours: only nonzero x_i contribute.
+    let lagged = 0;
+    let squares = 0;
+    for (let p = begin; p < end; p++) {
+      const i = indices[p];
+      const s = sampleOf[i];
+      if (s < 0) continue;
       let neighbourSum = 0;
       for (let a = 0; a < k; a++) neighbourSum += dense[neighbors[i * k + a]];
       lagged += data[p] * neighbourSum;
-      squares += (data[p] - mean) ** 2;
+      squares += (data[p] - sum[s] / sizes[s]) ** 2;
     }
     for (let p = begin; p < end; p++) dense[indices[p]] = 0;
-    if (!(squares > 0)) continue;
     // sum_ij w_ij (x_i - mean)(x_j - mean), expanded so only the sparse terms are summed.
-    const cross = lagged / k - mean * (colWeighted / k) - mean * sum + mean * mean * n;
+    let cross = lagged / k;
+    for (let s = 0; s < nSamples; s++) {
+      const mean = sum[s] / sizes[s];
+      cross += mean * mean * sizes[s] - mean * (colWeighted[s] / k) - mean * sum[s];
+      squares += (sizes[s] - stored[s]) * mean * mean;
+    }
+    if (!(squares > CONSTANT_ROUNDING * magnitude)) continue;
     const I = cross / squares;
     const z = (I - expected) / se;
     tested.push({ gene: genes[g], I, z, pval: z > 0 ? normalSf(z) : normalSf(-z) });
@@ -242,77 +336,266 @@ export function moransI(
   return tested.map((t, i) => ({ ...t, padj: padj[i] })).sort((a, b) => b.I - a.I);
 }
 
+/** Each cell's sample, numbered from 0 over the samples whose cells have neighbours (-1 for
+ * a cell without), and how many cells each holds. */
+function samplesOf(neighbors: Int32Array, k: number, samples: Int32Array | undefined): { sampleOf: Int32Array; sizes: number[] } {
+  const numbered = new Map<number, number>();
+  const sizes: number[] = [];
+  const sampleOf = new Int32Array(neighbors.length / k).fill(-1);
+  for (let i = 0; i < sampleOf.length; i++) {
+    if (neighbors[i * k] < 0) continue;
+    const code = samples ? samples[i] : 0;
+    let s = numbered.get(code);
+    if (s === undefined) {
+      s = sizes.length;
+      numbered.set(code, s);
+      sizes.push(0);
+    }
+    sampleOf[i] = s;
+    sizes[s]++;
+  }
+  return { sampleOf, sizes };
+}
+
+/** Whether `i`, which has `j` as a neighbour, is one of j's too. */
+function isMutual(neighbors: Int32Array, k: number, i: number, j: number): boolean {
+  for (let e = j * k; e < j * k + k; e++) if (neighbors[e] === i) return true;
+  return false;
+}
+
 export interface NeighborhoodEnrichment {
   // nCategories × nCategories, row-major: edges from a cell of the row category to a
   // neighbour of the column category.
   counts: Float64Array;
-  // (count − permutation mean) / permutation standard deviation; NaN where every
-  // permutation gave the same count.
+  // (count − mean) / standard deviation over every shuffle of the labels; NaN where all
+  // of them give the same count.
   z: Float64Array;
 }
 
-/** squidpy `nhood_enrichment`: neighbour-pair counts by category against random
- * relabelings. Cells with a negative code keep their place in the graph but are never
- * counted, and the permutations shuffle labels among the labelled cells only. */
+// A variance this small beside the squared count is rounding: every shuffle gives the same.
+const VARIANCE_ROUNDING = 1e-14;
+
+/** The edges of a directed graph among labelled cells, and the ordered pairs of distinct
+ * edges by the cells the two share: each other's reverse, one source, one target, or the
+ * one's target the other's source (counted both ways round, reverses aside). */
+export interface EdgePairs {
+  edges: number;
+  reversed: number;
+  sameSource: number;
+  sameTarget: number;
+  endToEnd: number;
+}
+
+/** The mean and variance, over every shuffle of the cells' labels, of the number of edges
+ * from each category to each other one. Samples, whose labels are shuffled apart, are
+ * added one at a time. */
+export class ChanceCounts {
+  readonly mean: Float64Array;
+  private readonly variance: Float64Array;
+  private readonly scale: Float64Array;
+
+  constructor(private readonly nCategories: number) {
+    this.mean = new Float64Array(nCategories * nCategories);
+    this.variance = new Float64Array(this.mean.length);
+    this.scale = new Float64Array(this.mean.length);
+  }
+
+  /** `sizes` holds the sample's cells in each category. */
+  add(sizes: Float64Array, { edges, reversed, sameSource, sameTarget, endToEnd }: EdgePairs) {
+    const total = sizes.reduce((sum, v) => sum + v, 0);
+    const disjoint = edges ** 2 - edges - reversed - sameSource - sameTarget - endToEnd;
+    // The chance that the given numbers of distinct cells get labels a and b.
+    const chance = (ofA: number, a: number, ofB = 0, b = 0) => {
+      const possible = falling(total, ofA + ofB);
+      return possible > 0 ? (falling(sizes[a], ofA) * falling(sizes[b], ofB)) / possible : 0;
+    };
+    for (let a = 0; a < this.nCategories; a++) {
+      for (let b = 0; b < this.nCategories; b++) {
+        let first: number;
+        let second: number;
+        if (a === b) {
+          first = edges * chance(2, a);
+          second = first + reversed * chance(2, a) + (sameSource + sameTarget + endToEnd) * chance(3, a) + disjoint * chance(4, a);
+        } else {
+          first = edges * chance(1, a, 1, b);
+          second = first + sameSource * chance(1, a, 2, b) + sameTarget * chance(2, a, 1, b) + disjoint * chance(2, a, 2, b);
+        }
+        const c = a * this.nCategories + b;
+        this.mean[c] += first;
+        this.variance[c] += second - first * first;
+        this.scale[c] += second;
+      }
+    }
+  }
+
+  /** How many standard deviations each count is from its mean; NaN where every shuffle
+   * gives the same count. */
+  z(counts: Float64Array): Float64Array {
+    return counts.map((count, c) => (
+      this.variance[c] > VARIANCE_ROUNDING * this.scale[c] ? (count - this.mean[c]) / Math.sqrt(this.variance[c]) : NaN));
+  }
+}
+
+/** squidpy `nhood_enrichment`: neighbour-pair counts by category against shuffled labels,
+ * with the mean and variance over all possible shuffles rather than a sample of them.
+ * Cells with a negative code are never counted, and labels are shuffled among the
+ * labelled cells only; with `samples` (the codes the neighbours were found with), among
+ * those of each sample, whose means and variances then add up.
+ *
+ * The moments are those of join counts (Cliff & Ord 1981). The squared count of a → b
+ * pairs sums, over every two edges, the chance that both join a to b, which depends only
+ * on how the two share cells: the same edge, an edge and its reverse, a shared source, a
+ * shared target, end to end, or no cell in common. */
 export function neighborhoodEnrichment(
-  codes: Int32Array, nCategories: number, neighbors: Int32Array, k: number, permutations: number, seed: number,
-  progress: Progress = silent,
+  codes: Int32Array, nCategories: number, neighbors: Int32Array, k: number, samples?: Int32Array,
 ): NeighborhoodEnrichment {
   const n = codes.length;
   if (neighbors.length !== n * k) throw new RangeError(`expected ${n * k} neighbour indices, got ${neighbors.length}`);
   for (const code of codes) if (code >= nCategories) throw new RangeError(`category code ${code} is outside 0..${nCategories - 1}`);
-  const pairCount = nCategories * nCategories;
-  const trial = new Int32Array(pairCount);
-  const countPairs = (labels: Int16Array) => {
-    trial.fill(0);
-    for (let i = 0; i < n; i++) {
-      const a = labels[i];
-      if (a < 0) continue;
-      const row = a * nCategories;
-      for (let e = i * k; e < i * k + k; e++) {
-        const b = labels[neighbors[e]];
-        if (b >= 0) trial[row + b]++;
+  const { sampleOf, sizes } = samplesOf(neighbors, k, samples);
+  const nSamples = sizes.length;
+  const counts = new Float64Array(nCategories * nCategories);
+  const labelled = new Float64Array(nSamples * nCategories);
+  const edges = new Float64Array(nSamples);
+  const reversed = new Float64Array(nSamples);
+  const outDegree = new Int32Array(n);
+  const inDegree = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = codes[i];
+    const s = sampleOf[i];
+    if (a < 0 || s < 0) continue;
+    labelled[s * nCategories + a]++;
+    for (let e = i * k; e < i * k + k; e++) {
+      const j = neighbors[e];
+      const b = codes[j];
+      if (b < 0) continue;
+      counts[a * nCategories + b]++;
+      edges[s]++;
+      outDegree[i]++;
+      inDegree[j]++;
+      if (isMutual(neighbors, k, i, j)) reversed[s]++;
+    }
+  }
+  // Ordered pairs of edges by the cells they share.
+  const sameSource = new Float64Array(nSamples);
+  const sameTarget = new Float64Array(nSamples);
+  const endToEnd = reversed.map((r) => -2 * r);
+  for (let i = 0; i < n; i++) {
+    const s = sampleOf[i];
+    if (s < 0) continue;
+    sameSource[s] += outDegree[i] * (outDegree[i] - 1);
+    sameTarget[s] += inDegree[i] * (inDegree[i] - 1);
+    endToEnd[s] += 2 * inDegree[i] * outDegree[i];
+  }
+
+  const chance = new ChanceCounts(nCategories);
+  for (let l = 0; l < nSamples; l++) {
+    chance.add(labelled.subarray(l * nCategories, (l + 1) * nCategories), {
+      edges: edges[l], reversed: reversed[l], sameSource: sameSource[l], sameTarget: sameTarget[l], endToEnd: endToEnd[l],
+    });
+  }
+  return { counts, z: chance.z(counts) };
+}
+
+export interface NeighborPreference {
+  // nCategories × nCategories, row-major. The share of the row category's cells that have a
+  // neighbour of the column category; NaN for a category with no cells.
+  touching: Float64Array;
+  // How many such neighbours each of those cells has, on average; 0 where there are none.
+  each: Float64Array;
+  // How far that is from chance, in standard deviations; NaN where every shuffle drawn gave the same.
+  z: Float64Array;
+}
+
+/** Which way a preference between two categories goes: COZI (Schiller et al. 2026), as
+ * squidpy's `nhood_enrichment(normalization='conditional')`. The pairs from a to b are
+ * divided by the cells of a that have any b beside them, so that a few cells of a
+ * surrounded by b and many cells of a without it aren't averaged into indifference. The
+ * mean and spread are over `nShuffles` shuffles of the labels, within each sample. */
+export function neighborPreference(
+  codes: Int32Array, nCategories: number, neighbors: Int32Array, k: number, samples: Int32Array | undefined,
+  { nShuffles = 1000, seed = 0 }: { nShuffles?: number; seed?: number } = {}, progress: Progress = silent,
+): NeighborPreference {
+  const { sampleOf, sizes } = samplesOf(neighbors, k, samples);
+  const cells = sizes.map((): number[] => []);
+  codes.forEach((code, i) => { if (code >= 0 && sampleOf[i] >= 0) cells[sampleOf[i]].push(i); });
+  const pairs = nCategories * nCategories;
+  const counts = new Float64Array(pairs);
+  const holding = new Float64Array(pairs);
+  const lastSeen = new Int32Array(nCategories);
+  // The pairs from a to b for each cell of a with a neighbour in b, left in `out`.
+  const measure = (labels: Int32Array, out: Float64Array) => {
+    counts.fill(0);
+    holding.fill(0);
+    lastSeen.fill(-1);
+    for (const own of cells) {
+      for (const i of own) {
+        const row = labels[i] * nCategories;
+        for (let e = i * k; e < i * k + k; e++) {
+          const b = labels[neighbors[e]];
+          if (b < 0) continue;
+          counts[row + b]++;
+          if (lastSeen[b] === i) continue;
+          lastSeen[b] = i;
+          holding[row + b]++;
+        }
       }
     }
+    for (let c = 0; c < pairs; c++) out[c] = holding[c] ? counts[c] / holding[c] : 0;
   };
-  // Two bytes a label, so that more of the labels these loops jump between stay in cache.
-  const permuted = Int16Array.from(codes);
-  countPairs(permuted);
-  const counts = Float64Array.from(trial);
+  const observed = new Float64Array(pairs);
+  measure(codes, observed);
+  const ofEach = new Float64Array(nCategories);
+  for (const own of cells) for (const i of own) ofEach[codes[i]]++;
+  const touching = holding.map((v, c) => v / ofEach[Math.floor(c / nCategories)]);
 
-  const labelledCells = Int32Array.from(codes.keys()).filter((i) => codes[i] >= 0);
-  const labels = permuted.filter((code) => code >= 0);
   const random = mulberry32(seed);
-  // Welford's running mean and sum of squared deviations.
-  const mean = new Float64Array(pairCount);
-  const m2 = new Float64Array(pairCount);
-  for (let p = 1; p <= permutations; p++) {
-    shuffle(labels, random);
-    for (let t = 0; t < labels.length; t++) permuted[labelledCells[t]] = labels[t];
-    countPairs(permuted);
-    for (let c = 0; c < pairCount; c++) {
-      const delta = trial[c] - mean[c];
-      mean[c] += delta / p;
-      m2[c] += delta * (trial[c] - mean[c]);
+  const labels = codes.slice();
+  const drawn = new Float64Array(pairs);
+  const sum = new Float64Array(pairs);
+  const squares = new Float64Array(pairs);
+  for (let s = 0; s < nShuffles; s++) {
+    for (const own of cells) {
+      for (let i = own.length - 1; i > 0; i--) {
+        const j = randomInt(random, i + 1);
+        const t = labels[own[i]];
+        labels[own[i]] = labels[own[j]];
+        labels[own[j]] = t;
+      }
     }
-    progress(p / permutations, 'Permuting labels');
+    measure(labels, drawn);
+    // Deviations from what was observed, whose squares lose less to rounding.
+    for (let c = 0; c < pairs; c++) {
+      const d = drawn[c] - observed[c];
+      sum[c] += d;
+      squares[c] += d * d;
+    }
+    progress((s + 1) / nShuffles, 'Shuffling the labels');
   }
-  const z = new Float64Array(pairCount);
-  for (let c = 0; c < pairCount; c++) {
-    const sd = Math.sqrt(m2[c] / permutations);
-    z[c] = sd > 0 ? (counts[c] - mean[c]) / sd : NaN;
-  }
-  return { counts, z };
+  const z = sum.map((d, c) => {
+    const mean = d / nShuffles;
+    const variance = squares[c] / nShuffles - mean * mean;
+    return variance > VARIANCE_ROUNDING * Math.max(1, squares[c] / nShuffles) ? -mean / Math.sqrt(variance) : NaN;
+  });
+  return { touching, each: observed, z };
+}
+
+/** x (x − 1) … over `terms` terms: the ways to pick that many of x cells in order. */
+function falling(x: number, terms: number): number {
+  let product = 1;
+  for (let t = 0; t < terms; t++) product *= x - t;
+  return product;
 }
 
 /** Each cell's neighbourhood make-up: the fraction of each category among the labelled
  * cells in {the cell itself and its k neighbours}, row-major n × nCategories. A cell with
- * no labelled cell in its neighbourhood gets an all-zero row. */
+ * no labelled cell in its neighbourhood, or without neighbours, gets an all-zero row. */
 export function nicheComposition(codes: Int32Array, nCategories: number, neighbors: Int32Array, k: number): Float32Array {
   const n = codes.length;
   if (neighbors.length !== n * k) throw new RangeError(`expected ${n * k} neighbour indices, got ${neighbors.length}`);
   const out = new Float32Array(n * nCategories);
   for (let i = 0; i < n; i++) {
+    if (neighbors[i * k] < 0) continue;
     let labelled = 0;
     const add = (code: number) => {
       if (code < 0) return;

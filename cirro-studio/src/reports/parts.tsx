@@ -9,8 +9,8 @@ import { LENS_PARAM, navigate } from '../app/route';
 import { formatCount, formatDate, plural, RemoveButton } from '../app/ui';
 import { TissueThumb, tissueOf, type Paint, type Tissue } from '../charts/TissueThumb';
 import { describeError } from '../cirro/session';
-import { updateEncoding } from '../item/displayState';
-import { freeName, readCoords, readGenes, readMatrix } from '../tasks/data';
+import { showEmbedding, updateEncoding } from '../item/displayState';
+import { freeName, readCoords, readGenes, readMatrix, type SamplesSummary } from '../tasks/data';
 import { JobStatus, writeObsColumn, type Column } from '../tasks/parts';
 import { useJob } from '../tasks/useJob';
 import type { Workbench } from '../workbench/workbench';
@@ -27,6 +27,21 @@ const GROUP_THUMB_W = 132;
 
 /** A share as a whole percentage; a share too small to round to 1% says so. */
 export const pct = (v: number) => (v > 0 && v < 0.01 ? '<1%' : `${Math.round(100 * v)}%`);
+
+/** A share to a tenth of a percent. */
+export const percent = (v: number) => `${(100 * v).toFixed(1)}%`;
+
+const round = (v: number) => (v >= 100 ? v.toFixed(0) : v.toPrecision(2));
+
+/** A distance in the store's unit, when it says one. */
+export const withUnit = (v: number, unit: string | null) => `${round(v)}${unit ? ` ${unit}` : ''}`;
+
+/** Each band of distance by its ends, nearest first: "0–35 µm". */
+export function bandNames(edges: ArrayLike<number>, unit: string | null): string[] {
+  const names = Array.from(edges, (edge, b) => `${b === 0 ? '0' : round(edges[b - 1])}–${withUnit(edge, unit)}`);
+  // Bands too narrow to tell apart once rounded are numbered instead.
+  return new Set(names).size === names.length ? names : names.map((name, b) => `${b + 1}: ${name}`);
+}
 
 export function ReportHeader({ result, unsaved, onRemove, children }: {
   result: KeptResult; unsaved: boolean; onRemove: () => void; children?: ReactNode;
@@ -53,6 +68,10 @@ export function ReportHeader({ result, unsaved, onRemove, children }: {
   );
 }
 
+/** What a gene test's p-values leave out, said beside them. */
+export const cellsNotIndependent = (unit: string) =>
+  `The test counts each ${unit} as independent, but neighboring ${unit}s are alike and one section is not a replicate, so with many ${unit}s even small differences pass: judge a gene by its fold change, and check several samples before saying a condition changes it.`;
+
 export interface Stat { label: string; value: string | number; note?: string }
 
 export function Stats({ stats }: { stats: Stat[] }) {
@@ -68,6 +87,12 @@ export function Stats({ stats }: { stats: Stat[] }) {
     </dl>
   );
 }
+
+/** The tile that says which samples the neighbors were kept to, for a run given them. */
+export const sampleStats = (samples: SamplesSummary | undefined, unit: string): Stat[] => (samples ? [{
+  label: 'Samples', value: samples.count,
+  note: `in ${samples.column}; neighbors within each${samples.left_out ? `. ${plural(samples.left_out, [unit, `${unit}s`])} left out: in no sample, or one too small` : ''}`,
+}] : []);
 
 export function Section({ title, note, children, actions }: { title: string; note?: ReactNode; children: ReactNode; actions?: ReactNode }) {
   return (
@@ -177,6 +202,13 @@ export function ReportLinks({ title, reports }: { title: string; reports: KeptRe
   );
 }
 
+/** Color the cell map of an embedding by a field and show it. */
+export function showOnCellMap(wbKey: string, obsmKey: string, colorBy: string) {
+  updateEncoding(wbKey, 'spatial', { color_by: colorBy });
+  showEmbedding(wbKey, obsmKey);
+  navigate({ [LENS_PARAM]: 'cells' }, { replace: true });
+}
+
 /** Color the tissue by a field and show it. */
 export function showOnTissue(wbKey: string, colorBy: string) {
   updateEncoding(wbKey, 'spatial', { color_by: colorBy });
@@ -242,8 +274,10 @@ export function usePickedGene(wb: Workbench, gene: string | null): Float32Array 
 }
 
 /** Score a set of genes into a new column and show it on the tissue. */
-export function ScoreGenes({ wb, handle, genes, name, note, label }: {
+export function ScoreGenes({ wb, handle, genes, name, note, label, primary = false }: {
   wb: Workbench; handle: CheckpointHandle; genes: string[]; name: string; note: string; label: string;
+  // The main action of its panel, rather than one of a report's.
+  primary?: boolean;
 }) {
   const job = useJob();
   const [problem, setProblem] = useState<string | null>(null);
@@ -268,8 +302,8 @@ export function ScoreGenes({ wb, handle, genes, name, note, label }: {
   };
   return (
     <div className="score-genes">
-      <button type="button" className="button button-small" disabled={!genes.length || job.running} onClick={() => void run()}
-        title={genes.length ? `Each cell's mean expression of ${genes.join(', ')}, less that of genes expressed at similar levels (scanpy's score_genes)` : undefined}>
+      <button type="button" className={primary ? 'button button-primary' : 'button button-small'} disabled={!genes.length || job.running} onClick={() => void run()}
+        title={genes.length && !primary ? `Each cell's mean expression of ${genes.join(', ')}, less that of genes expressed at similar levels (scanpy's score_genes)` : undefined}>
         {label}
       </button>
       <JobStatus job={job} label="Scoring" />

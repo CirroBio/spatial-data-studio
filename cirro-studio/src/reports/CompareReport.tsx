@@ -14,7 +14,7 @@ import { useDisplays } from '../item/displayState';
 import { readGroups } from '../tasks/data';
 import { FORMATS, ResultTable, type Column, type GroupSpec } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
-import { DownloadCsv, FullTable, GENE_SET_SIZE, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useSaveFigure, useTissue } from './parts';
+import { cellsNotIndependent, DownloadCsv, FullTable, GENE_SET_SIZE, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useSaveFigure, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 import { geneTestsOf, readResultTable } from './store';
 
@@ -109,7 +109,7 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
         { label: `Higher in ${b.label}`, value: higher[1].length },
       ]} />
       <Section title="Every gene"
-        note={`Right of zero, higher in ${a.label}; left, higher in ${b.label}. Higher up, more certain. Pick a gene to map it.`}
+        note={`Right of zero, higher in ${a.label}; left, higher in ${b.label}. Higher up, more certain. Pick a gene to map it. ${cellsNotIndependent(unit)}`}
         actions={(
           <button type="button" className="button button-small" disabled={figure !== null} onClick={() => void saveFigure()}>
             {figure === 'saved' ? 'Saved as a figure' : 'Save the volcano as a figure'}

@@ -1,4 +1,4 @@
-import { act, createElement } from 'react';
+import { act, createElement, StrictMode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useJob, type Job } from './useJob';
@@ -14,7 +14,7 @@ beforeEach(() => {
     return null;
   }
   root = createRoot(document.createElement('div'));
-  act(() => root.render(createElement(Task)));
+  act(() => root.render(createElement(StrictMode, null, createElement(Task))));
 });
 afterEach(() => act(() => root.unmount()));
 
@@ -60,6 +60,13 @@ describe('useJob', () => {
     finish('a');
     await settle();
     expect(kept).toEqual([]);
+  });
+
+  it('starts nothing it is asked to once the task is left', async () => {
+    act(() => root.unmount());
+    const steps = vi.fn();
+    expect(await job.work(steps)).toBeNull();
+    expect(steps).not.toHaveBeenCalled();
   });
 
   it('runs only the second of two runs when the first was cancelled while reading', async () => {

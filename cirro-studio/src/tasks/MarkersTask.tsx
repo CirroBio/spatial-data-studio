@@ -16,10 +16,10 @@ import { useJob } from './useJob';
 // More groups than this is a column of identifiers, not of groups.
 const MAX_GROUPS = 200;
 
-export default function MarkersTask({ wb, unit }: TaskProps) {
+export default function MarkersTask({ wb, unit, startOn }: TaskProps) {
   const handle = wb.handle!;
   const { session } = useStudio();
-  const [column, setColumn] = useState('');
+  const [column, setColumn] = useState(startOn);
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
 

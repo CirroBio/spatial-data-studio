@@ -17,26 +17,30 @@ import type { StoreItem, VersionItem } from '../data/model';
 import { ChartFigure } from '../figures/ChartFigure';
 import { coordinateUnit, storeReader } from '../figures/scaleBar';
 import { readFigures, removeFigure, type FigureSpec, type Kept, type Unreadable } from '../figures/spec';
+import type { NextStep } from '../reports/nextSteps';
 import { REPORT_LENS } from '../reports/parts';
 import { ReportView } from '../reports/ReportView';
 import { readResults, type KeptResult } from '../reports/store';
 import { TaskList, TASKS } from '../tasks/TaskList';
 import TaskPanel from '../tasks/TaskPanel';
+import { useAnalysisRunning } from '../tasks/useJob';
 import { retryOpen, storeOf, useWorkbench, type Workbench } from '../workbench/workbench';
 import { Composition } from './Composition';
 import { DraftBar } from './DraftBar';
 import { Facts, kinOf } from './Facts';
 import { History } from './History';
 import { DatasetCanvases, EmbeddingLens, SpatialLens } from './LensCanvas';
-import { showDisplay, updateEncoding, useDisplays } from './displayState';
+import { settleEmbedding, showDisplay, updateEncoding, useDisplays } from './displayState';
 import { useSelection } from './selection';
 import { ViewTabs, type ViewDef } from './ViewTabs';
 import { BAR_ROOM, useDrawers, ViewFrame } from './ViewFrame';
 
-// An embedding's obsm key as people say it: X_umap_3d is "UMAP 3D".
+// An embedding's obsm key as people say it: X_umap_3d is "UMAP 3D", and the X_umap_leiden
+// that Find clusters makes "UMAP of leiden".
 const EMBEDDING_NAMES: Record<string, string> = { umap: 'UMAP', tsne: 't-SNE', pca: 'PCA', phate: 'PHATE', draw_graph_fa: 'ForceAtlas2' };
 function embeddingName(key: string): string {
   const [, base, dims] = /^(.*?)(?:_(\d)d)?$/.exec(key.replace(/^X_/, ''))!;
+  if (base.startsWith('umap_')) return `UMAP of ${base.slice('umap_'.length)}`;
   return `${EMBEDDING_NAMES[base] ?? base.replace(/_/g, ' ')}${dims ? ` ${dims}D` : ''}`;
 }
 
@@ -59,7 +63,8 @@ function summary(fields: SessionFields, unit: string): string {
 
 /** The open figure's caption, and Remove…: out of the draft, or for a figure saved in a
  * version, out of the next one. */
-function FigureCaption({ figure, wb }: { figure: FigureSpec; wb: Workbench }) {
+function FigureCaption({ figure, wb, onDownload }: { figure: FigureSpec; wb: Workbench; onDownload: () => void }) {
+  const running = useAnalysisRunning();
   const [problem, setProblem] = useState<string | null>(null);
   const unsaved = wb.changes.some((c) => c.op === 'set-figure' && c.id === figure.id);
   const remove = async () => {
@@ -78,7 +83,7 @@ function FigureCaption({ figure, wb }: { figure: FigureSpec; wb: Workbench }) {
         {unsaved && <span className="chip chip-static">In the unsaved changes</span>}
         {figure.view.kind === 'canvas' && (
           <button type="button" className="button button-small" title="As a PNG, PDF or SVG, from Save as a figure"
-            onClick={() => navigate({ section: 'task', [TASK_PARAM]: 'figure' })}>Download…</button>
+            disabled={running} onClick={onDownload}>Download…</button>
         )}
         <RemoveButton onRemove={() => void remove()} />
       </div>
@@ -96,7 +101,28 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
   const task = route.section === 'task' ? route.params.get(TASK_PARAM) : null;
   const taskDef = TASKS.find((t) => t.id === task) ?? null;
   const selecting = useSelection(wb.key).armed;
-  const drawers = useDrawers(Boolean(taskDef));
+  const drawers = useDrawers(taskDef?.id ?? null);
+  const openFigureTask = () => {
+    navigate({ section: 'task', [TASK_PARAM]: 'figure' });
+    drawers.show('left');
+  };
+  // The report's step a task was opened by, and the column it starts on; `nth` opens the
+  // task afresh when it is already open.
+  const [stepped, setStepped] = useState<{ task: string; column: string; nth: number } | null>(null);
+  useEffect(() => {
+    if (!task) setStepped(null);
+  }, [task]);
+  const takeStep = ({ column, open }: NextStep) => {
+    updateEncoding(wb.key, 'spatial', { color_by: `obs:${column}` });
+    if ('across' in open) {
+      navigate({ [LENS_PARAM]: 'composition', [ACROSS_PARAM]: open.across });
+      return;
+    }
+    setStepped((s) => ({ task: open.task, column, nth: (s?.nth ?? 0) + 1 }));
+    navigate({ section: 'task', [TASK_PARAM]: open.task });
+    drawers.show('left');
+  };
+  const startOn = stepped && stepped.task === task ? stepped : null;
   // The canvas' overlays (legends, overview, drawing hints) start below the views bar,
   // which takes a second row when the view is narrow.
   const [bar, setBar] = useState<HTMLDivElement | null>(null);
@@ -149,6 +175,9 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
   const unit = reader && SPOT_READERS.has(reader) ? 'spot' : 'cell';
   const hasCells = Boolean(fields && fields.n_obs > 0);
   const embedding = displays.embedding;
+  useEffect(() => {
+    if (wb.handle) settleEmbedding(wb.key, wb.handle);
+  }, [wb.key, wb.handle]);
   const saved = entity?.versions.length ?? 0;
   const views: ViewDef[] = [
     { id: 'tissue', label: 'Tissue' },
@@ -182,7 +211,8 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
     navigate({ [LENS_PARAM]: id === 'tissue' ? null : id }, { replace: true });
   };
   // A figure lens shows its saved view; the canvas behind it is the one it was saved from.
-  const canvasSlot = lens === 'cells' || (figureOpen?.view.kind === 'canvas' && figureOpen.view.display.type === 'embedding_canvas') ? 'embedding' : 'spatial';
+  const onCellMap = lens === 'cells' || (figureOpen?.view.kind === 'canvas' && figureOpen.view.display.type === 'embedding_canvas');
+  const canvasSlot = onCellMap && displays.embedding ? 'embedding' : 'spatial';
   const colorBy = (canvasSlot === 'embedding' ? displays.embedding?.encoding.color_by : displays.spatial?.encoding.color_by) ?? null;
   const overrides = displays.spatial?.encoding.category_colors?.[colorBy ?? ''];
   // A link can carry the column from another store; one this store lacks counts nothing.
@@ -226,7 +256,7 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
       return <div className="sheet"><History entity={entity} openRef={refOfItem(item)} draft={wb.changes} /></div>;
     }
     if (reportOpen) {
-      return <div className="sheet sheet-report"><ReportView result={reportOpen} wb={wb} unit={unit} /></div>;
+      return <div className="sheet sheet-report"><ReportView result={reportOpen} wb={wb} unit={unit} onStep={takeStep} /></div>;
     }
     if (figureOpen?.view.kind === 'chart') {
       return <div className="sheet"><ChartFigure spec={figureOpen} store={storeOf(wb.key)} table={handle.tableKey} /></div>;
@@ -234,11 +264,14 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
     if (lens === 'composition' && displays.spatial) {
       return <Composition field={colorBy} overrides={overrides} across={across} wb={wb} unit={unit} />;
     }
+    const onFigure = hasCells ? openFigureTask : null;
     let canvas: ReactNode;
     if (canvasSlot === 'embedding' && displays.embedding) {
-      canvas = <EmbeddingLens display={displays.embedding} wbKey={wb.key} handle={handle} selecting={selecting} slots={slots} />;
+      canvas = <EmbeddingLens display={displays.embedding} wbKey={wb.key} handle={handle} selecting={selecting} slots={slots}
+        onFigure={onFigure} />;
     } else if (displays.spatial) {
-      canvas = <SpatialLens display={displays.spatial} wbKey={wb.key} selecting={selecting} slots={slots} unit={coordinateUnit(reader)} />;
+      canvas = <SpatialLens display={displays.spatial} wbKey={wb.key} selecting={selecting} slots={slots} unit={coordinateUnit(reader)}
+        onFigure={onFigure} />;
     } else {
       canvas = <p className="view-empty muted">Nothing in this store can be drawn.</p>;
     }
@@ -293,9 +326,9 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
             left={{
               label: 'Tasks',
               content: taskDef ? (
-                <TaskPanel task={taskDef} wb={wb} name={title} inset={drawers.inset} unit={unit} reports={reports} figures={figures} />
+                <TaskPanel key={startOn?.nth} task={taskDef} startOn={startOn?.column ?? ''} wb={wb} name={title} inset={drawers.inset} unit={unit} canvas={canvasSlot} reports={reports} figures={figures} />
               ) : (
-                <TaskList hasCells={hasCells} hasGenes={Boolean(fields?.has_x)} reports={reports} figures={figures} onFigure={(id) => chooseLens(`figure:${id}`)} />
+                <TaskList wb={wb} hasCells={hasCells} hasGenes={Boolean(fields?.has_x)} reports={reports} figures={figures} onLens={chooseLens} />
               ),
             }}
             // Versions and a report have nothing to set, and the composition's two choices are on
@@ -305,7 +338,7 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
               icon: <SettingsIcon />,
               content: (
                 <>
-                  {figureOpen && <FigureCaption figure={figureOpen} wb={wb} />}
+                  {figureOpen && <FigureCaption figure={figureOpen} wb={wb} onDownload={openFigureTask} />}
                   {displayBody}
                 </>
               ),

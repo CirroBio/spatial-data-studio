@@ -45,6 +45,9 @@ code, .mono { font-family: var(--sds-font-mono); font-size: 0.92em; }
 textarea.input { resize: vertical; }
 .field { display: grid; gap: 4px; font-size: var(--sds-text-sm); }
 .field > span { color: var(--sds-color-text-muted); }
+/* A picker with a button that empties it. */
+.clearable { display: flex; align-items: center; gap: 4px; }
+.clearable > :first-child { flex: 1; min-width: 0; }
 .chip {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--sds-color-border);
   background: var(--sds-color-surface-raised); border-radius: 999px; padding: 1px var(--sds-space-3); font-size: var(--sds-text-sm); cursor: pointer;
@@ -296,13 +299,14 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 }
 /* Short of room, the tools move under the tabs whole, rather than either breaking apart. */
 .view-bar { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 6px var(--sds-space-2); }
-/* The color search and the zoom tools travel together, at the right, clear of the overview. */
-.view-side { margin-left: auto; display: flex; align-items: flex-start; gap: var(--sds-space-2); }
+/* The color search and the canvas tools travel together, at the right, clear of the overview;
+   with no room for both on a row, the tools go under the search. */
+.view-side { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; gap: var(--sds-space-2); }
 .view-color {
-  pointer-events: auto; flex: 0 1 240px; min-width: 150px; padding: 3px; border: 1px solid var(--sds-color-border); border-radius: var(--sds-radius-md);
+  pointer-events: auto; flex: 1 1 200px; max-width: 300px; padding: 3px; border: 1px solid var(--sds-color-border); border-radius: var(--sds-radius-md);
   background: color-mix(in srgb, var(--sds-color-surface-raised) 90%, transparent); box-shadow: var(--sds-shadow-raised);
 }
-.view-labelled { display: flex; align-items: center; gap: 6px; flex-basis: 300px; font-size: var(--sds-text-xs); color: var(--sds-color-text-muted); }
+.view-labelled { display: flex; align-items: center; gap: 6px; font-size: var(--sds-text-xs); color: var(--sds-color-text-muted); }
 .view-labelled > span { padding-left: 4px; white-space: nowrap; }
 .view-labelled > div { flex: 1; min-width: 0; }
 .view-tabs, .view-tools {
@@ -403,9 +407,17 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 .task-button:disabled { background: transparent; border-style: dashed; cursor: not-allowed; }
 .task-button:disabled .task-label { opacity: 0.55; }
 .task-label { font-weight: var(--sds-weight-medium); }
+/* A group of the tasks drawer: its question, which folds it, over a line or two per task. */
+.task-group > summary { margin: 0; padding: 4px 0; cursor: pointer; }
+.task-row {
+  font: inherit; color: inherit; text-align: left; display: grid; width: 100%; padding: 3px var(--sds-space-2); background: none; border: 0;
+  border-radius: var(--sds-radius-sm); cursor: pointer;
+}
+.task-row:hover { background: var(--sds-color-surface); }
+.task-row:hover .task-label { color: var(--sds-color-accent); }
+.task-row .task-about { font-size: var(--sds-text-xs); }
 .task-about { grid-column: 1; font-size: var(--sds-text-sm); color: var(--sds-color-text-muted); }
 .task-unavailable { font-size: var(--sds-text-xs); color: var(--sds-color-text-muted); margin-top: var(--sds-space-2); }
-.task-arrow { grid-row: 1 / span 2; grid-column: 2; align-self: center; color: var(--c, var(--sds-color-accent)); }
 .figure-link { font: inherit; color: inherit; background: none; border: 0; text-align: left; display: flex; gap: var(--sds-space-2); align-items: center; padding: 2px 0; cursor: pointer; }
 .figure-link:hover { color: var(--sds-color-accent); }
 .task-panel { display: grid; gap: var(--sds-space-3); align-content: start; }
@@ -595,7 +607,9 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 .report-section { display: grid; gap: var(--sds-space-2); min-width: 0; }
 .report-section-head { display: flex; gap: var(--sds-space-3); align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
 .report-section-head h3 { margin: 0; font-size: var(--sds-text-md); }
+.report-section > h4 { margin: 0; font-size: var(--sds-text-sm); }
 .report-note { margin: 0; font-size: var(--sds-text-sm); max-width: 72ch; }
+.report-next { display: flex; flex-wrap: wrap; gap: var(--sds-space-2) var(--sds-space-3); align-items: center; }
 .report-row { display: flex; gap: var(--sds-space-4); flex-wrap: wrap; align-items: flex-start; }
 .report-thumbs { display: flex; flex-direction: column; gap: var(--sds-space-2); align-items: flex-start; }
 .report-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--sds-space-6); align-items: start; }

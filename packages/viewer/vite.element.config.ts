@@ -41,8 +41,12 @@ const UNMARKED_LAYERS = '/node_modules/@geoarrow/deck.gl-layers/';
 export default defineConfig({
   plugins: [react(), thirdPartyLicenses()],
   resolve: {
-    // A page whose script rules forbid `eval` refuses numcodecs' zstd (src/data/zstd.ts).
-    alias: { 'numcodecs/zstd': resolve(__dirname, 'src/data/zstd.ts') },
+    // A page whose script rules forbid `eval` refuses numcodecs' own (src/data/zstd.ts).
+    alias: {
+      'numcodecs/zstd': resolve(__dirname, 'src/data/zstd.ts'),
+      'numcodecs/blosc': resolve(__dirname, 'src/data/blosc.ts'),
+      'numcodecs/lz4': resolve(__dirname, 'src/data/lz4.ts'),
+    },
     dedupe: [
       'react', 'react-dom', '@deck.gl/core', '@luma.gl/core', '@luma.gl/engine', '@luma.gl/webgl',
       '@math.gl/core', 'apache-arrow',

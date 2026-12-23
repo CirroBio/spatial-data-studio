@@ -4,7 +4,6 @@
 // with the title, legend and (on the tissue) a scale bar as vectors.
 import { useMemo, useState } from 'react';
 import { colorByLabel, downloadBlob, plotCanvas, VIRIDIS_CSS_STOPS, type DisplaySpec } from '@cirrobio/spatial-viewer';
-import { LENS_PARAM, useRoute } from '../app/route';
 import { useStudio } from '../app/studio';
 import { plural } from '../app/ui';
 import { describeError } from '../cirro/session';
@@ -45,10 +44,9 @@ function visiblePart(canvas: HTMLCanvasElement, inset: { left: number; right: nu
 }
 
 
-export default function FigureTask({ wb, name, inset, figures }: TaskProps) {
+export default function FigureTask({ wb, name, inset, canvas: slot, figures }: TaskProps) {
   const { session } = useStudio();
   const displays = useDisplays(wb.key, wb.handle);
-  const slot = useRoute().params.get(LENS_PARAM) === 'cells' && displays.embedding ? 'embedding' : 'spatial';
   const display = displays[slot];
   const where = slot === 'embedding' ? 'the cell map' : 'the tissue';
   const colorBy = display?.encoding.color_by ?? null;

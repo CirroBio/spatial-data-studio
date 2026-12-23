@@ -80,6 +80,8 @@ function paintThumb(canvas: HTMLCanvasElement, tissue: Tissue, paint: Paint, wid
 
   const total = new Float32Array(gw * gh);
   const shown = new Float32Array(gw * gh);
+  // The cells in each bin that have a value to average.
+  const valued = new Float32Array(gw * gh);
   for (let c = 0; c < cells; c++) {
     const x = xy[2 * c];
     const y = xy[2 * c + 1];
@@ -90,7 +92,10 @@ function paintThumb(canvas: HTMLCanvasElement, tissue: Tissue, paint: Paint, wid
       if (paint.member(c)) shown[b] += 1;
     } else {
       const v = paint.values[c];
-      if (Number.isFinite(v)) shown[b] += v;
+      if (Number.isFinite(v)) {
+        shown[b] += v;
+        valued[b] += 1;
+      }
     }
   }
   // A bin's density against a typical bin's, so the section reads at any cell count.
@@ -98,7 +103,7 @@ function paintThumb(canvas: HTMLCanvasElement, tissue: Tissue, paint: Paint, wid
   const typical = filled[Math.floor(filled.length / 2)] || 1;
   let top = 0;
   if (paint.kind === 'values') {
-    const means = Array.from(shown, (v, b) => (total[b] ? v / total[b] : 0)).filter((m) => m > 0).sort((a, b) => a - b);
+    const means = Array.from(shown, (v, b) => (valued[b] ? v / valued[b] : 0)).filter((m) => m > 0).sort((a, b) => a - b);
     top = means[Math.floor(means.length * 0.99)] || 1;
   }
   const color = paint.kind === 'group' ? hexRgb(paint.color) : null;
@@ -132,8 +137,8 @@ function paintThumb(canvas: HTMLCanvasElement, tissue: Tissue, paint: Paint, wid
     } else if (color && halo[b]) {
       rgb = color;
       a = 0.85;
-    } else if (paint.kind === 'values') {
-      rgb = VIRIDIS_RGB[Math.min(255, Math.round((255 * shown[b]) / total[b] / top))];
+    } else if (paint.kind === 'values' && valued[b]) {
+      rgb = VIRIDIS_RGB[Math.min(255, Math.round((255 * shown[b]) / valued[b] / top))];
       a = 0.25 + 0.75 * presence;
     }
     const pixel = [rgb[0], rgb[1], rgb[2], Math.round(255 * a)];

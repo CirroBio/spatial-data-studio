@@ -78,6 +78,7 @@ function SaveDialog({ wb, baseSize, datasetName, onClose }: { wb: Workbench; bas
   const save = async () => {
     setProblem(null);
     setProgress(0);
+    const giveLook = carryDisplays(wb.key);
     try {
       const { datasetId, key, notice } = await saveDraft(wb.key, {
         title: title.trim() || suggestTitle(wb.changes),
@@ -85,7 +86,7 @@ function SaveDialog({ wb, baseSize, datasetName, onClose }: { wb: Workbench; bas
         createdBy: session?.displayName ?? '',
         name: versionName(datasetName, title.trim() || suggestTitle(wb.changes)),
       }, setProgress);
-      carryDisplays(wb.key, key);
+      giveLook(key);
       reloadCatalog(collection);
       if (notice) setNotice({ datasetId, note: notice });
       else openItem(datasetId, LAYER_MANIFEST);

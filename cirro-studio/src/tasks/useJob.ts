@@ -1,6 +1,6 @@
 // One analysis at a time in a task panel: read its inputs, run it in the worker, show its
 // progress from the first click, let the user cancel it, and keep the error if it fails.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { runInBlocks, type BlockArgs, type GeneBlocks, type GeneTestOp } from '../analysis/blocks';
 import { runInWorker, type RunOptions } from '../analysis/client';
 import type { OpArgs, OpName, OpResult } from '../analysis/ops';
@@ -18,7 +18,7 @@ export interface Job {
   /** Moves the progress bar while `prepare` waits, for a read that says how far it has got. */
   prepareProgress: (fraction: number) => void;
   run: <O extends OpName>(op: O, args: OpArgs<O>) => Promise<OpResult<O> | null>;
-  /** `run` for a test of each gene, a few blocks of genes at a time. */
+  /** `run` for a test of each gene, a block of genes to a worker. */
   testGenes: <O extends GeneTestOp>(op: O, expression: GeneBlocks, args: BlockArgs<O>) => Promise<OpResult<O> | null>;
   /** Shows the job as running while the page does `work`. Null when it fails, as the job's
    * error, or is cancelled. */
@@ -35,6 +35,19 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+// The jobs under way on the page, for a control that would close their task and so stop them.
+let runningJobs = 0;
+const runningListeners = new Set<() => void>();
+function countJob(change: 1 | -1) {
+  runningJobs += change;
+  runningListeners.forEach((l) => l());
+}
+const subscribeRunning = (l: () => void) => {
+  runningListeners.add(l);
+  return () => runningListeners.delete(l);
+};
+export const useAnalysisRunning = () => useSyncExternalStore(subscribeRunning, () => runningJobs > 0);
+
 const IDLE = { running: false, progress: 0, message: '', error: null as string | null };
 
 export function useJob(): Job {
@@ -42,8 +55,20 @@ export function useJob(): Job {
   const abort = useRef<AbortController | null>(null);
   // The inputs are still being read; the run that follows reports its own progress.
   const preparing = useRef(false);
-  // Leaving the task stops what it started.
-  useEffect(() => () => abort.current?.abort(), []);
+  // Leaving the task stops what it started, and what it would start next.
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+      abort.current?.abort();
+    };
+  }, []);
+  useEffect(() => {
+    if (!state.running) return;
+    countJob(1);
+    return () => countJob(-1);
+  }, [state.running]);
   // Cancelled, or left behind by a later run, it never settles: the code waiting on it goes
   // no further, so what it was reading for doesn't start.
   const prepare = useCallback(<T,>(message: string, work: Promise<T>): Promise<T> => {
@@ -67,6 +92,7 @@ export function useJob(): Job {
     if (preparing.current) setState((s) => ({ ...s, progress }));
   }, []);
   const work = useCallback(async <R,>(steps: (options: RunOptions) => Promise<R>): Promise<R | null> => {
+    if (left.current) return null;
     preparing.current = false;
     abort.current?.abort();
     const controller = new AbortController();

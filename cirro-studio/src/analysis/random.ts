@@ -26,7 +26,7 @@ export function randomInt(random: Random, below: number): number {
 }
 
 /** Fisher–Yates, in place. */
-export function shuffle(values: Int32Array | Int16Array, random: Random): void {
+export function shuffle(values: Int32Array, random: Random): void {
   for (let i = values.length - 1; i > 0; i--) {
     const j = randomInt(random, i + 1);
     const t = values[i];

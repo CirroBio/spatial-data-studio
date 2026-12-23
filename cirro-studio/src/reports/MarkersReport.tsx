@@ -11,7 +11,7 @@ import { useColorKey } from '../item/useColorField';
 import { readGroups } from '../tasks/data';
 import { FORMATS, ResultTable, type Column } from '../tasks/parts';
 import type { Workbench } from '../workbench/workbench';
-import { DownloadCsv, FullTable, GENE_SET_SIZE, GroupCard, NO_COLOR, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue } from './parts';
+import { cellsNotIndependent, DownloadCsv, FullTable, GENE_SET_SIZE, GroupCard, NO_COLOR, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 import { geneTestsOf } from './store';
 
@@ -165,7 +165,7 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
         { label: 'Groups with markers', value: `${significant.filter((s) => s.length).length} of ${groups.length}` },
       ]} />
       <Section title="Markers at a glance"
-        note={`Each group's strongest markers. A dot's size is the share of the group's ${unit}s that express the gene; its color, the group's mean expression of it, from the gene's lowest group to its highest.`}
+        note={`Each group's strongest markers. A dot's size is the share of the group's ${unit}s that express the gene; its color, the group's mean expression of it, from the gene's lowest group to its highest. ${cellsNotIndependent(unit)}`}
         actions={(
           <>
             {/* The full table is far below the group cards, so its download is offered up here too. */}
