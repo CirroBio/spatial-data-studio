@@ -23,16 +23,17 @@ import {
 } from '../types';
 import { applyAffineXy } from '../canvas/imageAffine';
 import { afterThisTask } from '../lib/afterThisTask';
+import { retryNetworkError } from '../lib/retryNetworkError';
 import { sanitizeSvg } from '../lib/sanitizeSvg';
 import { SHAPE_ANNOTATIONS_ELEMENT } from '../lib/shapeAnnotations';
 import type { ShapeAnnotation } from '../schemas/annotations';
 import type { FileMetaData } from 'hyparquet';
 import type { ShapeIndexEntry, ShapeReader } from './parquetShapes';
 import type { DataSource, ElementInventory, ImageLoader, LocalCategorical } from './types';
-import { readMatrixThrough } from './expressionMatrix';
+import { estimateNonzerosThrough, readDenseMatrixLayout, readMatrixThrough, type Port } from './expressionMatrix';
 import { type FolderAccess, HostSignedFolderStore } from './folderStore';
 import { readGroupAttrs, readTyped, type Root } from './zarrRead';
-import { ZipRangeStore } from './zipStore';
+import { ZipRangeStore, type RangeReadOptions } from './zipStore';
 import {
   autoDisplays, cellIndexOf, childrenOf, type Contents, deriveSidecar, UnrenderableStoreError,
 } from './plainSpatialData';
@@ -62,6 +63,8 @@ const MAX_COALESCED_BYTES = 16 * 1024 * 1024;
 interface PendingRead {
   offset: number;
   size: number;
+  cache: RequestCache | undefined;
+  signal: AbortSignal | undefined;
   resolve: (bytes: Uint8Array<ArrayBuffer>) => void;
   reject: (err: unknown) => void;
 }
@@ -99,17 +102,17 @@ export class RangeGetReader {
     await this.refreshing;
   }
 
-  private async fetchRange(range: string): Promise<Response> {
+  private async fetchRange(range: string, cache?: RequestCache): Promise<Response> {
     const attemptUrl = this.url;
-    const res = await fetch(attemptUrl, { headers: { Range: range } });
+    const res = await fetch(attemptUrl, { headers: { Range: range }, cache });
     if (res.ok || !this.refreshUrl || !EXPIRED_URL_STATUSES.has(res.status)) return res;
     await this.refresh(this.refreshUrl, attemptUrl);
-    return fetch(this.url, { headers: { Range: range } });
+    return fetch(this.url, { headers: { Range: range }, cache });
   }
 
   async getLength(): Promise<number> {
     if (this.length === undefined) {
-      const res = await this.fetchRange('bytes=0-0');
+      const res = await retryNetworkError(() => this.fetchRange('bytes=0-0'), () => false);
       if (!res.ok) throw new Error(`length probe failed for ${this.url}: ${res.status} ${res.statusText}`);
       const contentRange = res.headers.get('content-range'); // "bytes 0-0/<total>"
       const total = contentRange?.split('/')[1];
@@ -123,11 +126,12 @@ export class RangeGetReader {
   /** Reads requested in the same tick, coalesced: a whole-array read asks for thousands
    * of chunks that sit next to each other in a ZIP_STORED zip, and one GET per chunk
    * makes such a read take minutes (or fail with ERR_INSUFFICIENT_RESOURCES). Nearby
-   * ranges become one GET of up to MAX_COALESCED_BYTES, sliced back to each caller. */
-  read(offset: number, size: number): Promise<Uint8Array<ArrayBuffer>> {
+   * ranges become one GET of up to MAX_COALESCED_BYTES, sliced back to each caller. Reads
+   * asking for different `cache` modes never share a GET. */
+  read(offset: number, size: number, { cache, signal }: RangeReadOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
     if (size === 0) return Promise.resolve(new Uint8Array(0));
     return new Promise((resolve, reject) => {
-      this.pending.push({ offset, size, resolve, reject });
+      this.pending.push({ offset, size, cache, signal, resolve, reject });
       if (!this.flushScheduled) {
         this.flushScheduled = true;
         afterThisTask(() => this.flush());
@@ -147,7 +151,7 @@ export class RangeGetReader {
       this.readSpan(start, end - start, members).catch((err: unknown) => members.forEach((m) => m.reject(err)));
     };
     for (const r of batch) {
-      const fits = group.length > 0 && r.offset <= end + MAX_COALESCE_GAP && r.offset + r.size - start <= MAX_COALESCED_BYTES;
+      const fits = group.length > 0 && r.cache === group[0].cache && r.offset <= end + MAX_COALESCE_GAP && r.offset + r.size - start <= MAX_COALESCED_BYTES;
       if (!fits) {
         if (group.length) send();
         group = [];
@@ -162,9 +166,35 @@ export class RangeGetReader {
 
   /** GETs one coalesced span and hands each read in it its bytes as soon as they have
    * arrived: a span runs to megabytes, and the chunks at its start can be decoded (and
-   * counted as progress) while the rest is still downloading. */
+   * counted as progress) while the rest is still downloading. A connection that drops
+   * partway is picked up from the last byte that arrived. */
   private async readSpan(offset: number, size: number, members: PendingRead[]): Promise<void> {
-    const res = await this.fetchRange(`bytes=${offset}-${offset + size - 1}`);
+    // Allocated once a response opens: a whole-array read queues many spans at once.
+    let span = new Uint8Array(0);
+    const waiting = [...members].sort((a, b) => a.offset + a.size - (b.offset + b.size));
+    let received = 0;
+    const readRest = async () => {
+      const body = await this.openSpan(offset + received, size - received, members[0].cache);
+      if (!span.length) span = new Uint8Array(size);
+      for (let part = await body.read(); !part.done; part = await body.read()) {
+        span.set(part.value.subarray(0, size - received), received);
+        received = Math.min(size, received + part.value.length);
+        while (waiting.length && waiting[0].offset + waiting[0].size - offset <= received) {
+          const m = waiting.shift()!;
+          m.resolve(span.slice(m.offset - offset, m.offset - offset + m.size));
+        }
+      }
+    };
+    await retryNetworkError(readRest, () => waiting.every((m) => m.signal?.aborted));
+    // A span reaching past the end of the file comes back short, and so do the reads at
+    // its end.
+    for (const m of waiting) m.resolve(span.slice(m.offset - offset, Math.min(received, m.offset - offset + m.size)));
+  }
+
+  private async openSpan(
+    offset: number, size: number, cache: RequestCache | undefined,
+  ): Promise<ReadableStreamDefaultReader<Uint8Array>> {
+    const res = await this.fetchRange(`bytes=${offset}-${offset + size - 1}`, cache);
     if (!res.ok) {
       throw new Error(`range GET failed for ${this.url} at ${offset}+${size}: ${res.status} ${res.statusText}`);
     }
@@ -179,24 +209,7 @@ export class RangeGetReader {
         + 'the server or a proxy in front of it ignored the Range header.');
     }
     if (!res.body) throw new Error(`range GET for ${this.url} at ${offset}+${size} had no body.`);
-    const span = new Uint8Array(size);
-    const waiting = [...members].sort((a, b) => a.offset + a.size - (b.offset + b.size));
-    const handOut = (received: number) => {
-      while (waiting.length && waiting[0].offset + waiting[0].size - offset <= received) {
-        const m = waiting.shift()!;
-        m.resolve(span.slice(m.offset - offset, m.offset - offset + m.size));
-      }
-    };
-    const body = res.body.getReader();
-    let received = 0;
-    for (let part = await body.read(); !part.done; part = await body.read()) {
-      span.set(part.value.subarray(0, size - received), received);
-      received = Math.min(size, received + part.value.length);
-      handOut(received);
-    }
-    // A span reaching past the end of the file comes back short, and so do the reads at
-    // its end.
-    for (const m of waiting) m.resolve(span.slice(m.offset - offset, Math.min(received, m.offset - offset + m.size)));
+    return res.body.getReader();
   }
 }
 
@@ -336,7 +349,17 @@ export async function openZarrStore(
 ): Promise<Required<AsyncReadable>> {
   if (typeof target !== 'string') return new ZipRangeStore(new BlobReader(target));
   if (!isFolderUrl(target)) return new ZipRangeStore(new RangeGetReader(target, refreshUrl));
-  return limitRequests(folder ? await HostSignedFolderStore.open(folder) : new FetchStore(target));
+  return limitRequests(retryReads(folder ? await HostSignedFolderStore.open(folder) : new FetchStore(target)));
+}
+
+// A folder store reads each response whole, so a retry covers a body that breaks partway.
+function retryReads(store: Required<AsyncReadable>): Required<AsyncReadable> {
+  return {
+    get: (key, options) =>
+      retryNetworkError(() => store.get(key, options), () => options?.signal?.aborted ?? false),
+    getRange: (key, range, options) =>
+      retryNetworkError(() => store.getRange(key, range, options), () => options?.signal?.aborted ?? false),
+  };
 }
 
 // Requests a folder store has in flight at once. It makes one request per key, and a
@@ -627,18 +650,14 @@ export async function openCheckpointStore(
       return new Blob([body], { type: FIGURE_MEDIA_TYPES[format] });
     },
 
-    async getExpressionMatrix(onProgress) {
+    async getExpressionMatrix(onProgress, range) {
       const genes = await varNamesOnce();
-      const worker = new Worker(new URL('./matrixWorker.ts', import.meta.url), { type: 'module' });
-      const failed = new Promise<never>((_, reject) => {
-        worker.onerror = (event) => reject(new Error(event.message || 'The expression matrix reader failed to start.'));
-      });
-      try {
-        return await Promise.race([readMatrixThrough(worker, store, table, genes, onProgress), failed]);
-      } finally {
-        worker.terminate();
-      }
+      return inMatrixWorker((worker) => readMatrixThrough(worker, store, table, genes, onProgress, range));
     },
+
+    getDenseMatrixLayout: () => readDenseMatrixLayout(root, table),
+
+    estimateDenseNonzeros: () => inMatrixWorker((worker) => estimateNonzerosThrough(worker, store, table)),
 
     async searchVarNames(query: string, limit = 50): Promise<string[]> {
       // Same ranking as `GET /var-names`: prefix hits first, then substring hits.
@@ -845,6 +864,18 @@ async function readObsValues(root: Root, table: string, key: string): Promise<(s
     return globalThis.Array.from(column.getChild('code')?.toArray() as Int32Array, (code) => levels[code]);
   }
   return globalThis.Array.from(column.getChild('value')?.toArray() as Float64Array);
+}
+
+async function inMatrixWorker<T>(ask: (worker: Port) => Promise<T>): Promise<T> {
+  const worker = new Worker(new URL('./matrixWorker.ts', import.meta.url), { type: 'module' });
+  const failed = new Promise<never>((_, reject) => {
+    worker.onerror = (event) => reject(new Error(event.message || 'The expression matrix reader failed to start.'));
+  });
+  try {
+    return await Promise.race([ask(worker), failed]);
+  } finally {
+    worker.terminate();
+  }
 }
 
 // One gene's column as a dense float32 `value` column, matching `_gene_batch`.

@@ -11,7 +11,7 @@ import { TissueThumb, type Paint, type Tissue } from '../charts/TissueThumb';
 import { describeError } from '../cirro/session';
 import { FORMATS, ResultTable, type Column } from '../tasks/parts';
 import { storeOf, type Workbench } from '../workbench/workbench';
-import { DownloadCsv, FullTable, GENE_SET_SIZE, geneValues, ScoreGenes, Section, showOnTissue, Stats, useMatrix, useTissue } from './parts';
+import { DownloadCsv, FullTable, GENE_SET_SIZE, geneValues, ScoreGenes, Section, showOnTissue, Stats, useGenes, usePickedGene, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 import { GENE_TEST_COLUMN, readResultTable, type KeptResult } from './store';
 
@@ -70,7 +70,7 @@ function PatternCard({ wb, handle, result, pattern, genes, tissue, grid }: {
 }) {
   // Read here, not handed down: React's development build lists every value of a changed
   // prop, and the matrix has tens of millions of them.
-  const matrix = useMatrix(wb);
+  const matrix = useGenes(wb, useMemo(() => genes.map((g) => g.gene), [genes]));
   const [gene, setGene] = useState<string | null>(null);
   const mean = useMemo(() => (matrix ? meanValues(matrix, genes.map((g) => g.gene)) : null), [matrix, genes]);
   const picked = useMemo(() => (gene && matrix ? geneValues(matrix, gene) : null), [gene, matrix]);
@@ -131,7 +131,6 @@ export default function MoranReport({ result, table, wb, handle, unit, width }: 
   const summary = result.meta.summary as MoranSummary;
   const { cutoff, patterns } = summary;
   const tissue = useTissue(wb, summary.coordinates);
-  const matrix = useMatrix(wb);
   const [problem, setProblem] = useState<string | null>(null);
 
   // Each grouped gene's pattern, kept beside the main table; null while it is read.
@@ -159,15 +158,17 @@ export default function MoranReport({ result, table, wb, handle, unit, width }: 
   const groups = useMemo(() => Array.from({ length: patterns.count }, (_, p) => rows.filter((r) => r.pattern === p)), [rows, patterns.count]);
   const top = spatial[0] ?? rows[0];
 
+  const strongest = useMemo(() => spatial.slice(0, GALLERY), [spatial]);
+  const matrix = useGenes(wb, useMemo(() => strongest.map((r) => r.gene), [strongest]));
   const gallery = useMemo(
-    () => spatial.slice(0, GALLERY).map((r) => ({ row: r, values: matrix ? geneValues(matrix, r.gene) : null })),
-    [spatial, matrix],
+    () => strongest.map((r) => ({ row: r, values: matrix ? geneValues(matrix, r.gene) : null })),
+    [strongest, matrix],
   );
   const cols = Math.max(2, Math.min(6, Math.floor((width + GALLERY_GAP) / (GALLERY_MIN_W + GALLERY_GAP))));
   const galleryW = Math.floor((width - (cols - 1) * GALLERY_GAP) / cols);
 
   const [picked, setPicked] = useState<string | null>(null);
-  const pickedValues = useMemo(() => (picked && matrix ? geneValues(matrix, picked) : null), [picked, matrix]);
+  const pickedValues = usePickedGene(wb, picked);
   const allI = useMemo(() => Float64Array.from(rows, (r) => r.I), [rows]);
   const weakest = spatial[spatial.length - 1];
   const barsW = width - SIDE_W - 24 >= 320 ? width - SIDE_W - 24 : width;

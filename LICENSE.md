@@ -8,7 +8,9 @@ Copyright (c) 2026 Cirro Bio, Inc. All rights reserved.
 
 **"Software"** means the source code, object code, documentation, tests,
 examples, and other materials contained in this repository, and any
-modifications or derivative works thereof.
+modifications or derivative works thereof. It does not include the contents of
+the `packages/viewer` directory (the `@cirrobio/spatial-viewer` package), which
+are licensed separately under the MIT License in that directory's `LICENSE` file.
 
 **"Licensor"** means Cirro Bio, Inc.
 

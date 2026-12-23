@@ -90,6 +90,22 @@ a good connection. The page stays usable while it reads, and later analyses of t
 store, or of any version of it, reuse it. Clustering is the slowest: seconds for tens of thousands of cells, about
 half a minute for 200,000.
 
+Some matrices are too large for a browser to hold, such as the gene scores of a spatial
+ATAC-seq section, which have a value for nearly every gene in every cell. **Compare
+groups**, **Marker genes** and **Spatially variable genes** still run on them, reading a
+few hundred genes at a time, and give the same results. Each run reads the matrix again
+(twice, if it holds counts), so expect a minute or more: 3.4 GB for the public AtlasXomics
+stomach sections.
+**Find clusters** and **Score** need every gene at once, and say that they can't run.
+
+<details>
+<summary>Which matrices are read in parts</summary>
+
+An `X` stored dense (not as a sparse matrix) with more than about 134 million nonzero
+values, estimated from a sample of it.
+
+</details>
+
 ## Compare composition
 
 The **Composition** tab counts the cells in each group of what the tissue is colored

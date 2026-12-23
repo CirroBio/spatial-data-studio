@@ -140,8 +140,9 @@ src/reports/        each analysis's report, drawn from the result kept in uns (s
 src/analysis/       the analyses, run in a Web Worker (ops.ts is the table of operations;
                     client.ts hands the expression matrix over as a transferred copy, which
                     the worker normalizes in place: the tab holds it twice during a run, not
-                    three and a half times); composition.ts, a count and a test per pair of
-                    groups, runs on the page
+                    three and a half times); blocks.ts, the per-gene tests over a matrix
+                    too large to hold, a few blocks of genes at a time; composition.ts, a
+                    count and a test per pair of groups, runs on the page
 src/charts/         SVG charts (volcano, heatmap, dot plot, bar list, stacked bars,
                     histogram, scree) and the tissue thumbnails reports draw
 src/figures/        figure specs in uns, and SVG/PNG/PDF export
@@ -307,20 +308,18 @@ What changes inside the gallery:
   `data:` address. The app's two workers (`src/analysis/worker.ts` and the viewer's
   `matrixWorker.ts`) load from files in the build. OME-TIFF images decode on the main
   thread, with no geotiff decoder `Pool`.
-  - **Zarr codecs.** zarrita (both its own copy and Viv's) reads zstd, Blosc and LZ4
-    chunks with numcodecs' codecs. Those are Emscripten builds that make functions with
-    the `Function` constructor, so the gallery build points their modules elsewhere in
-    `vite.config.ts`:
-    - `numcodecs/zstd` at `src/cirro/zstd.ts`, which decodes with fzstd. The Studio writes
-      its checkpoints' images with zstd.
-    - `numcodecs/blosc` and `numcodecs/lz4` at `@cirrobio/zarr-codecs-js`, plain-JavaScript
-      decoders vendored from
-      [cirro-gallery-packages](https://github.com/CirroBio/cirro-gallery-packages) into
-      `vendor/zarr-codecs-js`. Blosc is zarr-python's default compressor for Zarr v2
-      stores. They decode Blosc 1 frames with blosclz, lz4, lz4hc, zlib or zstd inside, and
-      refuse Blosc 2 and snappy.
-
-    The standalone build keeps numcodecs' codecs.
+  - **zstd.** zarrita (its own copy and Viv's) reads zstd chunks with numcodecs' zstd, an
+    Emscripten build that makes functions with the `Function` constructor. The Studio
+    writes its checkpoints' images with zstd. So the gallery build points
+    `numcodecs/zstd` at the viewer's `packages/viewer/src/data/zstd.ts` (`vite.config.ts`),
+    which decodes the same chunks with zstddec, the C library compiled to WebAssembly
+    without such bindings, as the `<cirro-spatial-viewer>` script does. zstddec fetches its
+    WebAssembly from a `data:` address, which the gallery's `connect-src` allows. The
+    standalone build keeps numcodecs' zstd.
+  - **Blosc and LZ4 still break the rules.** numcodecs' blosc and lz4 are the same kind of
+    build, and neither has a replacement here. A Zarr store compressed
+    with either one, such as a Zarr v2 store written with zarr-python's default Blosc
+    compressor, fails to load in the gallery.
   - **Unreached.** Three more dependencies bundle code that breaks the rules, but the app
     never reaches it:
     - `@geoarrow/deck.gl-layers` 0.3 builds its earcut worker from a blob, through
@@ -336,16 +335,9 @@ What changes inside the gallery:
   To find it again, search the gallery build for `createObjectURL`, `new Function`,
   `=Function` (Emscripten's form) and `importScripts`. Before each release, open the build
   in the gallery in Chrome, load a checkpoint's image, and check the console for
-  content-security-policy errors. The gallery's `npm run headless` runs the build without a
-  Cirro account, and `node serve.mjs log` lists any `script-src blocked eval`, but its
-  stand-in tenant has no spatial data. The built-in browser in Claude's desktop app can't
-  run the gallery's service worker.
-
-`vendor/` holds the packages copied from cirro-gallery-packages, with
-`vendor/packages.lock.json` recording each one's commit and every file's sha256. Don't edit
-them: pull a new commit with `node tools/vendor-packages.mjs pull <commit> zarr-codecs-js`
-from the repository root, and read the diff before committing. CI runs
-`node tools/vendor-packages.mjs check` and `verify` before installing.
+  content-security-policy errors. The gallery's `npm run headless` can run the build
+  without a Cirro account, but its stand-in tenant has no spatial data. The built-in
+  browser in Claude's desktop app can't run the gallery's service worker.
 
 `src/cirro/cirro-gallery-sdk.ts`, `cirro-gallery.js` and `cirro-gallery-types/` are
 copies from the gallery's repository (`client/sdk/` and the built `client/dist/`); as with

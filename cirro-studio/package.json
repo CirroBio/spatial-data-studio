@@ -1,7 +1,7 @@
 {
   "name": "spatial-data-studio-cirro",
   "private": true,
-  "version": "1.16.0",
+  "version": "1.19.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,7 +15,6 @@
     "@cirrobio/sdk": "0.13.39",
     "@cirrobio/spatial-viewer": "*",
     "@cirrobio/studio-ui": "*",
-    "@cirrobio/zarr-codecs-js": "file:../vendor/zarr-codecs-js",
     "@radix-ui/react-slider": "^1.4.5",
     "@radix-ui/react-tabs": "^1.1.0",
     "@deck.gl/core": "^9.0.0",
@@ -34,7 +33,6 @@
     "apache-arrow": "^18.0.0",
     "d3-hierarchy": "^3.1.2",
     "d3-scale": "^4.0.2",
-    "fzstd": "0.1.1",
     "jspdf": "4.2.1",
     "oidc-client-ts": "3.5.0",
     "react": "^19.2.8",

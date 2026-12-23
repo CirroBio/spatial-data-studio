@@ -99,6 +99,24 @@ do. `&theme=light` or `&theme=dark` sets the colors it opens with, and
 and it draws only the canvas, with no header, sidebar, settings panel
 or picker: the page around it owns the display settings, setting them and following
 changes through messages to and from the frame. Cirro's dashboards host it like that;
-[`EMBED_PROTOCOL.md`](../EMBED_PROTOCOL.md) is the contract. A developer can also build
-the canvas into a React app of their own from
-[`packages/viewer`](../../packages/viewer/README.md).
+[`EMBED_PROTOCOL.md`](../EMBED_PROTOCOL.md) is the contract.
+
+## Add it to a page as a component
+
+Without a frame, one script and one element put the section straight into a page:
+
+```html
+<script type="module"
+  src="https://cdn.jsdelivr.net/npm/@cirrobio/spatial-viewer@1.19.0/dist/element/cirro-spatial-viewer.js"></script>
+
+<cirro-spatial-viewer url="https://example.org/run.sdata.zarr.zip" style="height: 600px"></cirro-spatial-viewer>
+```
+
+It shows the canvas alone: people can pan, zoom, point at a cell to see its group, and click
+groups in the legend, but there is no settings panel. The page can choose how the section
+first looks, change it later, and hear when someone moves the view. As with the frame, a
+file on another site needs that site to allow it (CORS).
+
+A React app can use the same viewer as a component, from the npm package
+`@cirrobio/spatial-viewer`, which is under the MIT license. The
+[viewer library](../../packages/viewer/README.md) page lists everything both accept.

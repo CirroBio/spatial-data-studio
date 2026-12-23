@@ -2,7 +2,7 @@
 // summary numbers, sections, the folded full table and its CSV download, the card of one
 // group, the tissue they draw thumbnails of, and the actions that reach back into the data
 // (color the tissue, score a gene set) or keep a chart as a figure.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { downloadBlob, type CheckpointHandle, type ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { geneIndex } from '../analysis/matrix';
 import { LENS_PARAM, navigate } from '../app/route';
@@ -10,7 +10,7 @@ import { formatCount, formatDate, plural, RemoveButton } from '../app/ui';
 import { TissueThumb, tissueOf, type Paint, type Tissue } from '../charts/TissueThumb';
 import { describeError } from '../cirro/session';
 import { updateEncoding } from '../item/displayState';
-import { freeName, readCoords, readMatrix } from '../tasks/data';
+import { freeName, readCoords, readGenes, readMatrix } from '../tasks/data';
 import { JobStatus, writeObsColumn, type Column } from '../tasks/parts';
 import { useJob } from '../tasks/useJob';
 import type { Workbench } from '../workbench/workbench';
@@ -218,20 +218,27 @@ export function geneValues(matrix: ExpressionMatrix, gene: string): Float32Array
   return values;
 }
 
-/** The expression matrix, null until read (or if the store has none). */
-export function useMatrix(wb: Workbench): ExpressionMatrix | null {
+/** A matrix that holds at least `genes`, null until read (or if the store has none). Keep
+ * `genes` the same array while it means the same. */
+export function useGenes(wb: Workbench, genes: string[]): ExpressionMatrix | null {
   const [matrix, setMatrix] = useState<ExpressionMatrix | null>(null);
   const handle = wb.handle;
   useEffect(() => {
     if (!handle?.fields.has_x) return;
     let live = true;
     // Without a matrix the reports draw no gene thumbnails.
-    readMatrix(wb.key, handle).then((m) => live && setMatrix(m), () => undefined);
+    readGenes(wb.key, handle, genes).then((m) => live && setMatrix(m), () => undefined);
     return () => {
       live = false;
     };
-  }, [wb.key, handle]);
+  }, [wb.key, handle, genes]);
   return matrix;
+}
+
+/** One gene's values as `geneValues` gives them, null while none is picked or it is read. */
+export function usePickedGene(wb: Workbench, gene: string | null): Float32Array | null {
+  const matrix = useGenes(wb, useMemo(() => (gene ? [gene] : []), [gene]));
+  return useMemo(() => (gene && matrix ? geneValues(matrix, gene) : null), [gene, matrix]);
 }
 
 /** Score a set of genes into a new column and show it on the tissue. */

@@ -231,13 +231,15 @@ describe('edits, discards and saves on one dataset', () => {
 describe('reading the expression matrix', () => {
   it('reads it once for a store and every version on it', async () => {
     // The version's store is the demo opened as `chunkless-base`. Each handle's read is
-    // replaced below, so the chunks it refuses don't come into it.
+    // replaced below, so neither the chunks it refuses nor the demo's having no X comes
+    // into it.
     const store = await openDemo('chunkless-base');
     const version = await openDemo('matrix-version', ChunklessVersionCollection, 'version');
     const matrix: ExpressionMatrix = { nCells: 0, genes: [], indptr: new Float64Array(1), indices: new Int32Array(0), data: new Float32Array(0) };
     const reads: string[] = [];
     for (const seen of [store, version]) {
       const { key, handle } = seen.wb!;
+      handle!.source.getDenseMatrixLayout = async () => null;
       handle!.source.getExpressionMatrix = async () => {
         reads.push(key);
         return matrix;

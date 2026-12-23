@@ -46,16 +46,8 @@ export default defineConfig(({ mode }) => ({
       '@cirrobio/spatial-viewer': resolve(__dirname, '../packages/viewer/src/index.ts'),
       // The Studio's own display settings, so the two apps show the same panel.
       '@cirrobio/studio-ui': resolve(__dirname, '../packages/studio-ui/src/index.ts'),
-      // The gallery's script rules refuse numcodecs' Emscripten codecs, which call the
-      // Function constructor (src/cirro/zstd.ts says more). Aliasing the modules covers Viv's
-      // copy of zarrita too. Blosc and LZ4 come from the vendored zarr-codecs-js.
-      ...(mode === GALLERY_MODE
-        ? {
-            'numcodecs/zstd': resolve(__dirname, 'src/cirro/zstd.ts'),
-            'numcodecs/blosc': '@cirrobio/zarr-codecs-js/blosc',
-            'numcodecs/lz4': '@cirrobio/zarr-codecs-js/lz4',
-          }
-        : {}),
+      // The gallery's script rules refuse numcodecs' zstd (the viewer's zstd.ts says why).
+      ...(mode === GALLERY_MODE ? { 'numcodecs/zstd': resolve(__dirname, '../packages/viewer/src/data/zstd.ts') } : {}),
     },
   },
   optimizeDeps: { include: ['@vivjs/loaders', '@vivjs/layers'] },

@@ -1,5 +1,11 @@
 // @cirrobio/spatial-viewer — the public surface. See README.md.
 
+// ---- A whole viewer from an address ------------------------------------------
+export {
+  CheckpointViewer,
+  type CheckpointViewerHandle, type CheckpointViewerProps, type DisplayPatch,
+} from './CheckpointViewer';
+
 // ---- Canvases ---------------------------------------------------------------
 export { default as SpatialCanvas, type SpatialCanvasControls } from './canvas/SpatialCanvas';
 export { default as EmbeddingCanvas, type EmbeddingCanvasControls } from './canvas/EmbeddingCanvas';
@@ -12,7 +18,7 @@ export {
 
 // ---- Where the data comes from ----------------------------------------------
 export { DataSourceProvider, useDataSource } from './data/context';
-export type { DataSource, ElementInventory, ExpressionMatrix, ImageLoader, LocalCategorical } from './data/types';
+export type { DataSource, DenseMatrixLayout, ElementInventory, ExpressionMatrix, ImageLoader, LocalCategorical } from './data/types';
 export {
   isFolderUrl, openCheckpoint, openCheckpointStore, openZarrStore, RangeGetReader,
   type CheckpointHandle, type CheckpointUrlRefresher,

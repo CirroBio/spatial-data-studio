@@ -5,23 +5,34 @@
 // second: two dependent requests per chunk, and the coalescing reader then downloads the
 // stretch between a whole array's headers twice. This store reads header and bytes in one
 // range, so the chunks of an array requested together become a few large GETs.
-import type { AbsolutePath, AsyncReadable, RangeQuery } from '@zarrita/storage';
+import type { AbsolutePath, AsyncReadable, GetOptions, RangeQuery } from '@zarrita/storage';
 import { unzip, type Reader, type ZipEntry } from 'unzipit';
 
 const LOCAL_HEADER_BYTES = 30;
 const LOCAL_HEADER_SIGNATURE = 0x04034b50;
 const STORED = 0;
 
+/** What a `getRange` may ask of the fetch behind it. zarrita types only the signal, but its
+ *  FetchStore passes every option on to `fetch`, so a folder store honours these too. */
+export interface RangeReadOptions extends GetOptions {
+  cache?: RequestCache;
+}
+
+/** An unzipit reader that may act on the options a `getRange` was given. */
+interface RangeReader extends Reader {
+  read(offset: number, size: number, options?: RangeReadOptions): Promise<Uint8Array<ArrayBuffer>>;
+}
+
 export class ZipRangeStore implements Required<AsyncReadable> {
   private readonly entries: Promise<Record<string, ZipEntry>>;
   // Where each entry's bytes start, once its local header has been read.
   private readonly dataStarts = new Map<string, Promise<number>>();
 
-  constructor(private readonly reader: Reader) {
+  constructor(private readonly reader: RangeReader) {
     this.entries = unzip(reader).then((info) => info.entries);
   }
 
-  async get(key: AbsolutePath): Promise<Uint8Array | undefined> {
+  async get(key: AbsolutePath, options?: RangeReadOptions): Promise<Uint8Array | undefined> {
     const entry = (await this.entries)[key.slice(1)];
     if (!entry) return undefined;
     if (entry.compressionMethod !== STORED) return new Uint8Array(await entry.arrayBuffer());
@@ -30,18 +41,18 @@ export class ZipRangeStore implements Required<AsyncReadable> {
     // longer one costs a second read for the tail.
     const { relativeOffsetOfLocalHeader: at, extraFieldLength } = rawEntry(entry);
     const guess = LOCAL_HEADER_BYTES + entry.nameBytes.length + extraFieldLength + entry.compressedSize;
-    const bytes = await this.reader.read(at, guess);
+    const bytes = await this.reader.read(at, guess, options);
     const start = dataStart(bytes, key);
     const end = start + entry.compressedSize;
     if (end <= bytes.length) return bytes.subarray(start, end);
-    const tail = await this.reader.read(at + bytes.length, end - bytes.length);
+    const tail = await this.reader.read(at + bytes.length, end - bytes.length, options);
     const whole = new Uint8Array(entry.compressedSize);
     whole.set(bytes.subarray(start));
     whole.set(tail, bytes.length - start);
     return whole;
   }
 
-  async getRange(key: AbsolutePath, range: RangeQuery): Promise<Uint8Array | undefined> {
+  async getRange(key: AbsolutePath, range: RangeQuery, options?: RangeReadOptions): Promise<Uint8Array | undefined> {
     const entry = (await this.entries)[key.slice(1)];
     if (!entry) return undefined;
     if (entry.compressionMethod !== STORED) {
@@ -52,8 +63,8 @@ export class ZipRangeStore implements Required<AsyncReadable> {
     }
     const start = await this.dataStartOf(key, entry);
     return 'suffixLength' in range
-      ? this.reader.read(start + entry.compressedSize - range.suffixLength, range.suffixLength)
-      : this.reader.read(start + range.offset, range.length);
+      ? this.reader.read(start + entry.compressedSize - range.suffixLength, range.suffixLength, options)
+      : this.reader.read(start + range.offset, range.length, options);
   }
 
   // A sharded image reads many ranges of one entry; its header is read once for all.

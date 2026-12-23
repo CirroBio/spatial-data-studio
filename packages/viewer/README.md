@@ -5,8 +5,83 @@ plus the checkpoint reader that feeds them, as a library. Spatial Data Studio re
 its canvas from this package; a Cirro dashboard tile can import the same components
 instead of embedding the whole app in an iframe. **One source of truth for the canvas.**
 
+## Show a checkpoint
+
+In a React 19 app:
+
+```bash
+npm install @cirrobio/spatial-viewer
+```
+
+```tsx
+import { CheckpointViewer } from '@cirrobio/spatial-viewer';
+
+<div style={{ height: 600 }}>
+  <CheckpointViewer url="https://example.org/run.sdata.zarr.zip" />
+</div>
+```
+
+It fills its parent, so the parent needs a height. Pan, zoom, hover and the legend work;
+there is no settings panel, and nothing is written.
+
+The package loads only in a browser: importing it in Node fails. In an app rendered on a
+server, import it on the client alone (in Next.js, `dynamic(() => …, { ssr: false })`).
+
+| Prop | |
+|---|---|
+| `url` | a `.zarr.zip`, or a `.zarr/` folder when it ends in `/`. The server must answer range requests, and allow the page's origin (CORS) when it is another site |
+| `view` | `"spatial"` or `"embedding"`; by default the spatial display, or the embedding of a store with no other |
+| `initialDisplay` | `{ encoding, viewport }` laid over the saved display when the store opens |
+| `onReady` | `({ displays, fields })`: the displays saved in the store, and its columns, embeddings and images |
+| `onDisplayChange` | the display after someone pans, zooms or picks groups in the legend, once they pause |
+| `onError` | a message; the viewer shows it as well |
+| `ref` | a `CheckpointViewerHandle`, whose `setDisplay({ encoding, viewport })` changes the display without reading the store again |
+
+`encoding` takes any keys of `DisplayEncoding` (`EmbeddingEncoding` for an embedding), such as
+`color_by`, `invert_y`, `legend_visible`, `category_colors` or `isolated_categories`. A key
+given replaces that key's whole value and the others stay as they are. `viewport` is
+`{ target: [x, y], zoom }`, where one unit spans 2^`zoom` CSS pixels, or `null` to fit all
+the data; left out of `setDisplay`, the camera stays put. The unit is a pixel of the image
+when the display has one (`encoding.image_layer`), and the cells' own coordinates when not. The viewer opens fitted to the
+data rather than on a saved camera, which was framed for a window of another size.
+
+### On a page without React
+
+`<cirro-spatial-viewer>` is the same viewer as a custom element, in one script that carries
+everything it needs (about 700 KB compressed, and more for the codecs a store uses):
+
+```html
+<script type="module"
+  src="https://cdn.jsdelivr.net/npm/@cirrobio/spatial-viewer@1.19.0/dist/element/cirro-spatial-viewer.js"></script>
+
+<cirro-spatial-viewer
+  url="https://example.org/run.sdata.zarr.zip"
+  display='{"encoding": {"invert_y": true}, "viewport": null}'
+  style="height: 600px"></cirro-spatial-viewer>
+```
+
+It draws in the page, with no iframe. `url`, `view` and `display` (JSON, read when the store
+opens) are the props above; `setDisplay` is a method; and the callbacks are events, with
+their argument as `detail`: `ready`, `display-changed` and `error` (`detail.message`). To
+serve the script yourself, copy the whole `dist/element/` folder.
+
+```js
+const viewer = document.querySelector('cirro-spatial-viewer');
+viewer.addEventListener('ready', () => viewer.setDisplay({ encoding: { legend_visible: false } }));
+```
+
+**In the Cirro App Gallery, or under a similar content security policy.** The gallery runs
+scripts and workers only from the app's own files, so it refuses the CDN address above:
+copy the whole `dist/element/` folder into the app and load the script from there. A policy
+of your own needs `'wasm-unsafe-eval'` in `script-src`, and `data:` in `connect-src` if it
+limits that: the zstd decoder is WebAssembly, fetched from a `data:` address inside the
+script. Neither zstd nor the cell outlines need `'unsafe-eval'`. A Zarr store compressed
+with Blosc (zarr-python's default for Zarr v2) or LZ4 still does, which the gallery doesn't
+allow, so it fails to load there.
+
 ## What's in it
 
+- `CheckpointViewer` — the whole viewer from an address, above.
 - `SpatialCanvas` / `EmbeddingCanvas` — the deck.gl canvases, with their layers,
   legends, minimap, cell selection (lasso plus the circle/ellipse/square/rectangle
   tools of `selectionShapes`) and shape-annotation editing.
@@ -34,7 +109,10 @@ instead of embedding the whole app in an iframe. **One source of truth for the c
   canvases apply for absent encoding fields, so a host authoring a display agrees with
   what the canvas will actually render.
 
-## Using it
+## Hosting the canvases yourself
+
+For a host that needs its own controls, editing or persistence, `CheckpointViewer`
+(`src/CheckpointViewer.tsx`) is the smallest example of what it assembles:
 
 ```tsx
 import {
@@ -69,13 +147,18 @@ much of the canvas' left and right edges (and, optionally, its top) the host cov
 panels of its own; the legends, overview and hints then keep clear of them while the
 canvas still fills its box.
 
-A `DataSource` may also offer `getExpressionMatrix(onProgress?)`: the whole expression
+A `DataSource` may also offer `getExpressionMatrix(onProgress?, range?)`: the whole expression
 matrix, gene-major (CSC), for host-side statistics over every gene. The checkpoint source
 reads the store's `X_csc` mirror when there is one and transposes `X` otherwise, in a
 module worker so the page stays responsive; `onProgress` gets the fraction of chunks read.
+A dense `X` can hold too many nonzeros to keep in memory: `getDenseMatrixLayout()` gives its
+cells and its genes per chunk (null when `X` is sparse), `estimateDenseNonzeros()` samples
+how many of its values are nonzero, and `getExpressionMatrix(onProgress, [start, stop])`
+reads those genes alone.
 The build emits that worker beside the bundle (`dist/assets/matrixWorker-*.js`) and loads
 it relative to it. Reads of a `.zarr.zip` coalesce nearby chunk ranges into single GETs,
-and a chunk is handed over as soon as its bytes arrive.
+and a chunk is handed over as soon as its bytes arrive. A read that a dropped connection
+fails is retried up to three times before the error is reported.
 
 ### No stylesheet
 
@@ -88,13 +171,16 @@ An in-canvas settings panel is *not* included — it is host UI. Both canvases t
 optional `controls` slot that receives the canvas-internal state a panel needs
 (channels, the live camera, the resolved legend); pass nothing for a bare canvas.
 
-## Peer dependencies — you must dedupe
+## Peer dependencies — one copy of each
+
+`npm install` adds the peers by itself. `@deck.gl/*` is held to `~9.3.3` because that is what
+Viv accepts: with a wider range npm picks a newer deck.gl and the install fails.
 
 `@deck.gl/*`, `@luma.gl/*` and `@math.gl/*` are peers, never dependencies. deck.gl
 registers layers on a module-level registry and checks `instanceof` across package
 boundaries, so a second copy of any of them silently breaks picking and layer updates.
-Viv (`@vivjs/*`) pulls its own copies, so a consumer must force a single one — this
-repo does it with Vite's `resolve.dedupe`:
+A fresh npm install gets a single copy. In an app that brings deck.gl versions of its own,
+force one — this repo does it with Vite's `resolve.dedupe`:
 
 ```js
 resolve: {
@@ -116,23 +202,30 @@ condition, so a CJS-typed package resolves its `Arrow.dom.d.ts` while an ESM one
 not — which is what lets a consumer still type-checking against an older arrow resolve
 these declarations at all. Do not add `"type": "module"`.
 
+## License
+
+MIT (`LICENSE` in this directory), unlike the rest of the repository, which is under the
+[Cirro Bio Source Available License](../../LICENSE.md). The build writes the licenses of the
+packages bundled into `dist/` to `dist/element/THIRD_PARTY_LICENSES.txt`.
+
 ## Releasing
 
-Nothing is published yet, and `package.json` deliberately declares no `license` —
-neither this repo nor `frontend/package.json` declares one, so picking a license for
-the extracted package is a decision for a human, not a default to invent. Set it
-before publishing.
+A `v*` tag builds the package, attaches it to the GitHub release as
+`cirrobio-spatial-viewer-<version>.tgz`, and publishes that same file to npm (the `npm` job
+in `.github/workflows/release.yml`). The version comes from the tag. A version published to
+npm can't be replaced, so a fix needs a new tag.
 
-To make this consumable outside the repo, a human has to either:
+The job signs in by npm
+[trusted publishing](https://docs.npmjs.com/trusted-publishers): npm accepts this
+repository's `release.yml` as the publisher, and no token is stored. npm allows that to be
+set up only on a package that already exists, so the first version is published by hand by a
+member of the `cirrobio` npm organization, from the release's `.tgz`:
 
-- **Publish to npm** — `npm publish -w @cirrobio/spatial-viewer` under the `@cirrobio`
-  scope (`--access public` if the scope is public), after bumping `version`. Consumers
-  then take a normal semver range.
-- **Or reference it from git**, the way `Cirro-portal` references `Cirro-components`: a
-  dependency on `github:CirroBio/squidpy-viewer#<ref>` with the package under
-  `packages/viewer`. That needs `dist/` to be committed or a `prepare` script that
-  builds it on install, since git installs run no publish pipeline.
+```bash
+gh release download v1.18.0 --repo CirroBio/spatial-data-studio --pattern 'cirrobio-spatial-viewer-*.tgz'
+npm login --registry https://registry.npmjs.org/
+npm publish ./cirrobio-spatial-viewer-1.18.0.tgz
+```
 
-Either way `npm run build` (Vite library mode + `tsc --emitDeclarationOnly`) is what
-produces `dist/`, and the app is built from the same sources by the repo root's
-`npm run build`.
+Then, in the package's settings on npmjs.com, add a GitHub Actions trusted publisher:
+organization `CirroBio`, repository `spatial-data-studio`, workflow `release.yml`.

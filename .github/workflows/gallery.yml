@@ -63,13 +63,6 @@ jobs:
         run: |
           python3 .cirro-app-kit/tools/scan.py cirro-studio
           python3 .cirro-app-kit/tools/scan.py packages
-          python3 .cirro-app-kit/tools/scan.py vendor
-
-      - name: Check vendored packages
-        # As in ci.yml: vendor/ against its lock, then the lock against cirro-gallery-packages.
-        run: |
-          node tools/vendor-packages.mjs check
-          node tools/vendor-packages.mjs verify
 
       - name: Build the gallery build
         run: |

@@ -1538,6 +1538,12 @@ Details that make it work:
   c/100…`, and the earlier reads in index-order waves of 256 chunks landed all over the
   file. A folder store, which makes one request per key, caps itself at 256 in flight
   instead (`openZarrStore`).
+- **A dropped connection does not fail a read.** A read the network fails (`fetch`
+  rejects, or the body breaks partway) is asked for again up to three times, half a second
+  apart (`lib/retryNetworkError.ts`), for a zip and a folder alike. A zip's span resumes
+  from the last byte that arrived. An HTTP error status is not retried, nor is a
+  read whose caller passed the store an abort signal and has aborted it (Viv's image tiles
+  pass none through); an expired signature is re-signed once.
 - **The expression matrix is read in a worker.** `getExpressionMatrix` (the web app's
   gene analyses) reads the table's whole matrix gene-major — the `X_csc` mirror when the
   store has one, else `X` transposed or sparsified — in a module worker
@@ -1551,6 +1557,24 @@ Details that make it work:
   to 12 s in nine range GETs on a ~10 MB/s link, and on the Xenium Prime 5K melanoma
   (110k cells x 5,004 genes, 33M non-zeros, 97 MB) from 18 s to 8.6 s in seven, each
   byte fetched once.
+- **A dense matrix too large to hold is read a range of genes at a time.** Held gene-major,
+  a nonzero takes 8 bytes on the page and 8 more in the analysis worker. The public
+  AtlasXomics stomach sections (38,957 spots x 24,919 ArchR gene scores, dense, about 950M
+  nonzeros) would need some 15 GB. `getDenseMatrixLayout` gives a dense `X`'s genes per
+  chunk, and when it has more than 2^27 values `estimateDenseNonzeros` samples eight chunks,
+  spread over cells and genes, in the matrix worker. With more than 2^27 nonzeros the web
+  app (`cirro-studio/src/tasks/data.ts`) plans blocks of whole chunks, about 2^24 values
+  each, and `analysis/blocks.ts` reads and tests up to four at once, a worker each, then
+  adjusts the p-values over every gene. Wider chunks make larger blocks and fewer at once,
+  down to one, to keep about 2^26 values in the tab. A test that takes each gene alone
+  (Wilcoxon, Moran's I) gives its whole-matrix result this way. Counts need each cell's
+  total over every gene first, which takes a pass of its own. Reports read only the genes
+  they draw, each chunk once, and keep them. Clustering and gene-set scores need the matrix
+  whole and refuse. A dense matrix that is mostly zeros fits, and is unpacked at most 2^26
+  values at a time on its way to being held. Two clusters of the stomach store compare in
+  about a minute on a fast connection, with the tab's process under 3 GB; one block at a
+  time took over three minutes, since ranking a gene with a value in every cell is slower
+  than reading it.
 - The image is Viv's own `loadOmeZarrFromStore` over a prefix view of the zip store,
   so the native `MultiscaleImageLayer` path (§9.4) — tiling, cache budget, prefetch,
   channel shader uniforms — is shared verbatim.
@@ -1588,7 +1612,11 @@ Details that make it work:
   `struct<x, y>` coordinates and an int32 `cell_index` — so `usePolygonBbox` and its
   `GeoArrowPolygonLayer` are shared verbatim. The reader is **code-split**: a parquet
   reader plus a zstd decompressor is ~100 KB gzipped, and only a checkpoint with
-  indexed boundaries loads it.
+  indexed boundaries loads it. These reads bypass the browser's
+  HTTP cache (`cache: 'no-store'`): Chrome answers concurrent range requests to one URL one
+  at a time while they go through it, which on a store without a `cell_index` mirror made
+  the first zoom to outlines take 43 s rather than 7 s. Image tiles still use the cache,
+  which the idle look-ahead fetches them into.
 - **Shape annotations** (`packages/viewer/src/data/parquetAnnotations.ts`) come out of
   `shapes/annotations/shapes.parquet` the same way, as a plain zip entry read by
   `hyparquet` — but whole, since the element is a handful of shapes and the writer

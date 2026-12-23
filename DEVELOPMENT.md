@@ -137,6 +137,9 @@ packages/viewer/  @cirrobio/spatial-viewer — the deck.gl canvases and the chec
                   reader as a library, so a Cirro dashboard can render the same canvas
                   natively instead of embedding the app in an iframe. See
                   packages/viewer/README.md
+  src/CheckpointViewer.tsx  a whole read-only viewer from a URL: opens the store and is its
+                  own CanvasHost. src/element.tsx wraps it as <cirro-spatial-viewer>, built
+                  with every dependency inside by vite.element.config.ts (dist/element/)
   src/canvas/     the canvases and their layers, legends, minimap, cell-selection
                   (lasso + geometric shapes) and shape-annotation editing, plus
                   canvas-host.tsx (the CanvasHost contract) and the palettes/view-fit
@@ -146,7 +149,8 @@ packages/viewer/  @cirrobio/spatial-viewer — the deck.gl canvases and the chec
                   Range, or a .zarr/ folder — the serverless viewer, DESIGN §14.2).
                   zipStore.ts reads a zip entry in one range; expressionMatrix.ts +
                   matrixWorker.ts read the whole expression matrix in a worker that asks
-                  the page for each chunk's bytes (`getExpressionMatrix`).
+                  the page for each chunk's bytes (`getExpressionMatrix`), or a range of
+                  genes of a dense one.
                   folderStore.ts reads a folder whose objects an embed host signs one by
                   one (docs/EMBED_PROTOCOL.md "Folder stores"); plainSpatialData.ts derives
                   the viewer sidecar and default displays for a store this app did not
@@ -203,10 +207,6 @@ scripts/    test-data prep: prepare_test_data.py (Visium H&E), prepare_xenium_da
             internal studio-data repository (builders/spatial-data-studio/), not here
 sds-governance/  governance bundle: RULES.md + AGENTS.md + skills/ + checks/ executable gate
                  (`make check`) + license allowlist
-tools/      vendor-packages.mjs, a copy of cirro-gallery-packages' vendoring tool: pulls,
-            checks and verifies vendor/
-vendor/     packages copied from cirro-gallery-packages (zarr-codecs-js, for the web app's
-            gallery build), with packages.lock.json; never edited here
 ```
 
 Component-level notes: [`backend/README.md`](backend/README.md),
@@ -247,7 +247,8 @@ Component-level notes: [`backend/README.md`](backend/README.md),
 | Change the docs site's live demos | `docs-site/demo/*.md` + `.vitepress/theme/components/ViewerEmbed.vue`; the catalog, `index.json` and the data itself come from `builders/spatial-data-studio/fetch_example_checkpoints.py` in Cirro's internal studio-data repository | below |
 | Give the canvas something new from the app (store state, an action, a way to persist) | `packages/viewer/src/canvas/canvas-host.tsx` (the `CanvasHost` contract), then `frontend/src/components/StudioCanvasHost.tsx` (the app's implementation of it) — the canvas never reaches for the store or `api.ts` itself | below |
 | Change an in-canvas settings panel, or what the canvas hands one | `packages/studio-ui/src/canvas/` (`CanvasControls.tsx` / `EmbeddingControls.tsx` and their fields; `Settings.tsx` maps the slot payload to them), which changes the Studio and the web app together; `SpatialCanvasControls` / `EmbeddingCanvasControls` in `packages/viewer/src/canvas/` for the slot payload | [packages/studio-ui/README.md](packages/studio-ui/README.md) |
-| Publish or version the canvas library | `packages/viewer/package.json` + [packages/viewer/README.md](packages/viewer/README.md) ("Releasing") | — |
+| Change the embeddable viewer (`<CheckpointViewer>`, `<cirro-spatial-viewer>`) | `packages/viewer/src/CheckpointViewer.tsx` + `src/element.tsx` + `vite.element.config.ts` (the element's build, which reads zstd with `src/data/zstd.ts`) | [packages/viewer/README.md](packages/viewer/README.md) ("Show a checkpoint") |
+| Publish or version the canvas library | `packages/viewer/package.json` + `.github/workflows/release.yml` (the `npm` job) + [packages/viewer/README.md](packages/viewer/README.md) ("Releasing") | — |
 | Change how a display setting is persisted (the debounced PUT, the edit gate, the refetch flush) | `frontend/src/hooks/useDisplayPersistence.ts` | below |
 | Retune the palette, theme tokens, fonts, or the Cirro mark | `frontend/src/index.css` (tokens) + `packages/studio-ui/tailwind.preset.js` (names) + `packages/viewer/src/canvas/overlayStyles.ts` (the library overlays' fallbacks) + `frontend/src/components/CirroMark.tsx` / `public/favicon.svg` (logo) + `docs-site/.vitepress/theme/style.css` and the `CIRRO_MARK` in `docs-site/.vitepress/config.mts` (the docs site's copy of the same palette and mark) | [frontend/README.md](frontend/README.md) |
 | Change how a numeric color-by is colored (its default range, the legend's ends, the **Color range** control) | `packages/viewer/src/canvas/colorUtils.ts` (`defaultColorLimits`, `buildNumericColormap`) + `useSpotColors.ts` (`buildColorLegend`, `useColorRangeControl`) + `packages/studio-ui/src/canvas/ColorRangeControls.tsx`; the web app's figure legend in `cirro-studio/src/tasks/FigureTask.tsx` + `figures/layout.ts`; the server-side figure in `backend/app/snapshots.py` (`default_color_limits`, `_cell_rgba`), held to the canvas by `test_e2e.run_color_limits_parity` | [DESIGN.md](DESIGN.md) §9.9 |
@@ -259,16 +260,16 @@ Component-level notes: [`backend/README.md`](backend/README.md),
 | Change Cirro upload | `backend/app/cirro.py` (client + bundle + `UploadQueue`) + `backend/app/routers/cirro.py` (routes) + `frontend/src/components/CirroUploadDialog.tsx` | [DESIGN.md](DESIGN.md) §15 |
 | Change the web app's version format (layer.json, the overlay, how a stack is read) | `cirro-studio/src/stack/` (`manifest.ts`, `layeredStore.ts`, `editor.ts`, `zarrWrite.ts`) + `backend/app/persistence/sds_layers.py` (the Python reader, which the Studio also opens versions through) + [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) in the same commit; `src/stack/python.test.ts` reads a written stack back with anndata, and `test_e2e.run_version_flow` opens a hand-written one in the Studio | [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) |
 | Change how the web app imports a table of cells (Import annotations: the file parser, matching rows to cells, the column kinds, the cell table it downloads) | `cirro-studio/src/tasks/ImportTask.tsx` (the panel) + `importTable.ts` (kinds, matching, building the column, `cellTableCsv` for the download; `importTable.test.ts`) + `parseDelimited` in `src/reports/csv.ts` (`csv.test.ts`); the cells' names through `readCellLabels` in `packages/viewer/src/data/checkpointSource.ts`; a new column kind in `src/stack/editor.ts` (`ObsColumn`) and `manifest.ts` (`set-obs` `kind`) with [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) | [docs/guide/analyze.md](docs/guide/analyze.md) |
-| Change an analysis the web app runs in the browser | `cirro-studio/src/analysis/` (the method + its test), `ops.ts` (the worker's operation table) and `defaults.ts` (the parameters a panel records in a version's provenance); its panel in `cirro-studio/src/tasks/`, listed in `TASKS` in `TaskList.tsx` (with the kind of report it keeps) | [cirro-studio/README.md](cirro-studio/README.md) |
+| Change an analysis the web app runs in the browser | `cirro-studio/src/analysis/` (the method + its test), `ops.ts` (the worker's operation table), `blocks.ts` (the per-gene tests over a matrix too large to hold, a few blocks of genes at a time, and the adjustment of their p-values over every gene; `blocks.test.ts` holds each to its whole-matrix result) and `defaults.ts` (the parameters a panel records in a version's provenance); its panel in `cirro-studio/src/tasks/`, listed in `TASKS` in `TaskList.tsx` (with the kind of report it keeps) | [cirro-studio/README.md](cirro-studio/README.md) |
 | Change the web app's Composition view (cells per group, or counted across another column) | `cirro-studio/src/item/Composition.tsx` (the view, and Keep as a report) + the **Across** picker in `item/StorePage.tsx` (`ACROSS_PARAM` in `src/app/route.ts`) + `src/analysis/composition.ts` (the counts and the chi-square test of each pair, with `composition.test.ts` against scipy) + `src/reports/CompositionReport.tsx` (the sections the view and its kept report share) + `src/charts/StackedBars.tsx`, which a saved figure also draws (`ChartSpec` in `src/figures/spec.ts`, `ChartFigure.tsx`) | [docs/guide/analyze.md](docs/guide/analyze.md#compare-composition) |
-| Change how the web app reads a store's whole expression matrix (the gene analyses' input) | `packages/viewer/src/data/expressionMatrix.ts` (the read, from the `X_csc` mirror or `X`, and the page/worker exchange of chunk bytes; `expressionMatrix.test.ts`) + `matrixWorker.ts` + `getExpressionMatrix` in `checkpointSource.ts`; the zip reads under it in `zipStore.ts` and `RangeGetReader` (`zipStore.test.ts`, `rangeReader.test.ts`); the web app's one read per base store, shared by every version on it, with progress for every task waiting on it, in `cirro-studio/src/tasks/data.ts` (`readMatrix`) | [DESIGN.md](DESIGN.md) §14.2 |
+| Change how the web app reads a store's whole expression matrix (the gene analyses' input) | `packages/viewer/src/data/expressionMatrix.ts` (the read, from the `X_csc` mirror or `X`, and the page/worker exchange of chunk bytes; `expressionMatrix.test.ts`) + `matrixWorker.ts` + `getExpressionMatrix` in `checkpointSource.ts`; the zip reads under it in `zipStore.ts` and `RangeGetReader` (`zipStore.test.ts`, `rangeReader.test.ts`); the web app's one read per base store, shared by every version on it, with progress for every task waiting on it, in `cirro-studio/src/tasks/data.ts` (`readMatrix`), which also decides when a dense matrix is too large to hold and is read in blocks of genes (`readExpression`, `readGenes`; `data.test.ts`) | [DESIGN.md](DESIGN.md) §14.2 |
 | Change what an analysis's report shows in the web app | `cirro-studio/src/reports/<Kind>Report.tsx` (registered by kind in `ReportView.tsx`), drawn from what the task keeps with `keepResult` (`reports/store.ts`: the tables and `meta.summary`); shared parts (stat tiles, sections, the gene-set action, tissue thumbnails) in `reports/parts.tsx` and `src/charts/` | [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) |
 | Change the web app's public projects (the default list, adding or dropping one, how one is read) | `cirro-studio/src/data/publicProjects.ts` (the visitor's list in `localStorage`, `DEFAULT_PUBLIC_PROJECT`; tested in `publicProjects.test.ts`) + `publicProject.ts` (one opened: a publication through the shim, or a folder's `index.json` through `indexFolder.ts`, tested in `indexFolder.test.ts`) + `src/app/Settings.tsx` (the dialog); the `index.json` fields go in `backend/app/schemas/checkpoint/checkpoint_index.schema.json` and [docs/CHECKPOINT_FORMAT.md](docs/CHECKPOINT_FORMAT.md) §8 too | [docs/guide/public-data.md](docs/guide/public-data.md#public-projects) |
 | Change which datasets the web app recognizes, or what it finds in them | `cirro-studio/src/data/discover.ts` (stores, images, versions; runs come from `nextflow/data_types.json`) + `cirro-studio/src/cirro/cirroCollection.ts` (`worthScanning`) + `catalogSheet.ts` (the project catalog's columns) | [cirro-studio/README.md](cirro-studio/README.md) |
 | Change how the web app lays out an opened item, or its look | `cirro-studio/src/item/ViewFrame.tsx` (the view edge to edge, the drawers, `[` / `]` / `\`, the bar over the view) + `ViewTabs.tsx` (the views) + `ViewTools.tsx` (scale bar, zoom and fit on the canvas) + `StorePage.tsx`; how a store first looks (its color or else outlined cells, its backdrop, the color the views share) in `displayState.ts`; the docked display settings in `LensCanvas.tsx`, styled by `src/styles/studio-ui.css`; the palette in `cirro-studio/src/styles/tokens.css`, which mirrors `frontend/src/index.css` (change both) | [cirro-studio/README.md](cirro-studio/README.md) |
 | Change the web app's sign-in, tenants or permissions | `cirro-studio/src/auth.ts` + `signInState.ts` + `tenants.ts` + `public/tenants.json` / `deploy/tenants.json` + `cirro-permissions.json` | [cirro-studio/README.md](cirro-studio/README.md) |
 | Change where the web app opens, or its log-in box | `cirro-studio/src/tenants.ts` (`startOf`: the tenant still logged in to, else the public projects, else `?sign-in` for the box; `homeUrl` / `signInUrl`, tested in `tenants.test.ts`) + `src/start/Start.tsx` (the log-in box, the session-ended page, the fatal error) + `src/main.tsx` | [docs/guide/cirro.md](docs/guide/cirro.md#log-in) |
-| Change how the web app runs inside the Cirro App Gallery | `GALLERY_BUILD` in `cirro-studio/src/app/appInfo.ts` (Vite's mode `gallery`, `build:gallery`, which `vite.config.ts` sends to `dist-gallery/` with `cirro-app.json`) + `startInGallery` in `src/main.tsx` + `src/cirro/gallerySession.ts` (tested in `gallerySession.test.ts`) + the `gallery` seams in `src/cirro/session.ts` (and `isUserRefusal` there, the user's no told from a missing permission), used by `cirroCollection.ts` (saving a version; the catalog sheet's writes wait for one) and `src/workspaces/cirro.ts` (`openWorkspace`); `src/cirro/zstd.ts` (the gallery build's stand-in for numcodecs' zstd, which the gallery's script rules refuse; tested in `zstd.test.ts`) and the vendored `vendor/zarr-codecs-js` for numcodecs' blosc and lz4 (both aliased in `vite.config.ts`; `vendor/` is updated only with `tools/vendor-packages.mjs`); `cirro-gallery-sdk.ts`, `cirro-gallery.js` and `cirro-gallery-types/` are copies from the gallery's repository | [cirro-studio/README.md](cirro-studio/README.md#in-the-cirro-app-gallery) |
+| Change how the web app runs inside the Cirro App Gallery | `GALLERY_BUILD` in `cirro-studio/src/app/appInfo.ts` (Vite's mode `gallery`, `build:gallery`, which `vite.config.ts` sends to `dist-gallery/` with `cirro-app.json`) + `startInGallery` in `src/main.tsx` + `src/cirro/gallerySession.ts` (tested in `gallerySession.test.ts`) + the `gallery` seams in `src/cirro/session.ts` (and `isUserRefusal` there, the user's no told from a missing permission), used by `cirroCollection.ts` (saving a version; the catalog sheet's writes wait for one) and `src/workspaces/cirro.ts` (`openWorkspace`); `packages/viewer/src/data/zstd.ts` (the stand-in for numcodecs' zstd, which the gallery's script rules refuse, in this build and in `<cirro-spatial-viewer>`; tested in `zstd.test.ts`); `cirro-gallery-sdk.ts`, `cirro-gallery.js` and `cirro-gallery-types/` are copies from the gallery's repository | [cirro-studio/README.md](cirro-studio/README.md#in-the-cirro-app-gallery) |
 | Change how a store opens by its address (`?open=`) | `OPEN_PARAM` in `cirro-studio/src/app/route.ts` (kept through navigation) + `openedStoreProject` in `src/data/publicProjects.ts` (tested in `publicProjects.test.ts`) + `storeIndex` in `src/data/indexFolder.ts` + `OpenedStore` in `src/app/App.tsx` + `src/main.tsx` (the one page allowed to run in another site's frame) + the stand-alone shell in `src/app/Shell.tsx` | [docs/guide/link-a-dataset.md](docs/guide/link-a-dataset.md), [cirro-studio/README.md](cirro-studio/README.md) |
 | Change where a link that names a dataset but no item lands (`section=item&dataset=`) | `cirro-studio/src/item/landing.ts` (`landingFor`, tested in `landing.test.ts`) + `useDatasetLanding` in `item/ItemPage.tsx` (scans the dataset and replaces the address) + `stageOfItem` in `src/app/library.ts` | [docs/guide/find-a-dataset.md](docs/guide/find-a-dataset.md#link-to-a-dataset-in-a-project) |
 | Change what a read-only project allows, or where its versions go | `Collection.access` in `cirro-studio/src/data/collection.ts`; a Cirro project's from the user's role (`projectAccess` in `src/main.tsx`, `accessOfRole` in `src/cirro/session.ts`), learned again from a refused save in `cirroCollection.ts` (tested in `cirroCollection.test.ts`); versions kept in this browser by `src/data/browserStore.ts`, which public and read-only Cirro projects share; what the shell shows in `src/app/Shell.tsx`, and an image's or a run's pipelines, switched off, in `src/item/PipelineLinks.tsx` | [docs/guide/cirro.md](docs/guide/cirro.md#projects-you-can-only-read) |
@@ -818,10 +819,9 @@ resolving.
 **The live demos** are the other new prose (`docs-site/demo/`). They embed the real
 serverless viewer through `<ViewerEmbed>`
 (`.vitepress/theme/components/ViewerEmbed.vue`), registered globally by the theme. It is
-an `<iframe>` over the built SPA, not the `@cirrobio/spatial-viewer` library: this site
-is Vue and the library is React, the library ships no control panel (controls stay
-app-side behind a render-prop slot, so a page built on it would have nothing to click),
-and it needs a `CanvasHost` adapter per host. The iframe also keeps each demo's WebGL
+an `<iframe>` over the built SPA, not the `@cirrobio/spatial-viewer` library: the
+library ships no control panel (controls stay app-side behind a render-prop slot), so a
+page built on it would have nothing to click. The iframe also keeps each demo's WebGL
 context disposable, and — because the SPA and the `.zarr.zip` files come off the same
 origin — needs no CORS for the reader's range requests. Nothing loads until the reader
 clicks: the SPA bundle is ~4 MB, so three demos on a page would otherwise cost 12 MB up
@@ -1040,8 +1040,8 @@ is the first suspect.
   canvas library's (vitest; `frontend/vite.config.ts` includes
   `../packages/viewer/src/**/*.test.ts`): among them the checkpoint reader's zip reads
   (`zipStore.test.ts`, `rangeReader.test.ts`) and the whole-matrix read from each layout
-  `X` may be held in, through the page/worker split it runs under
-  (`expressionMatrix.test.ts`).
+  `X` may be held in, or of a range of a dense one's genes, through the page/worker split
+  it runs under (`expressionMatrix.test.ts`).
 - `cd frontend && npm run check:tours` — static guard that every guided-tour anchor
   reaches the DOM (it reads `frontend/src` and `packages/studio-ui/src`): as a `data-tour="…"` attribute placed directly, or as the prop a
   shared component renders that attribute from (`dataTour` in `PanelTabs`) — the check
@@ -1176,6 +1176,9 @@ the tag at pack time, so `v0.1.1` attaches `cirrobio-spatial-viewer-0.1.1.tgz` �
 in-repo `version` field is a placeholder, not the thing consumers resolve. Neither asset
 exists on a tag released before its step did; `workflow_dispatch` re-runs the job against
 an existing tag to attach them.
+
+The same `.tgz` is then published to npm as `@cirrobio/spatial-viewer`, on a tag push only.
+See [packages/viewer/README.md](packages/viewer/README.md) ("Releasing").
 
 ## Snapshots
 
