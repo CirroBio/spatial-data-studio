@@ -15,6 +15,12 @@ export const DOMAIN_WEIGHT = 1;
 // SpotSweeper's local outliers: 36 neighbours, and a robust z-score past 3.
 export const QUALITY_NEIGHBOURS = 36;
 export const QUALITY_CUTOFF = 3;
+// How far relationships across distances look, in typical spacings between cells, and in
+// how many rings.
+export const ACROSS_REACH = 50;
+export const ACROSS_RINGS = 10;
+// The shuffles of the labels behind the direction of a neighbor preference, as squidpy's.
+export const PREFERENCE_SHUFFLES = 1000;
 // The bands of distance a gene's expression is averaged in, and the followed cells a gene
 // must be detected in to be followed.
 export const DISTANCE_BANDS = 10;

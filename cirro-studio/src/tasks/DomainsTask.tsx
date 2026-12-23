@@ -27,10 +27,10 @@ export default function DomainsTask({ wb, unit }: TaskProps) {
   const run = async () => {
     setProblem(null);
     try {
-      const [xy, within] = await job.prepare('Reading the positions', Promise.all([
+      const [xy, within, matrix] = await job.prepare('Reading the expression matrix', Promise.all([
         readCoords(handle, coords), samples.column ? readSamples(handle, samples.column, neighbors) : undefined,
+        readMatrix(wb.key, handle, job.prepareProgress),
       ]));
-      const matrix = await job.prepare('Reading the expression matrix', readMatrix(wb.key, handle, job.prepareProgress));
       const result = await job.run('domains', { matrix, xy, samples: within?.codes, k: neighbors, resolution, spatialWeight: weight });
       if (!result) return;
       const column = name.trim();

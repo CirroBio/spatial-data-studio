@@ -1,7 +1,8 @@
 // The analyses the worker runs, by name. Expression ops log-normalize first when the
 // stored values look like raw counts; spatial ops build the kNN graph from positions.
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
-import { DISTANCE_MIN_CELLS, MORAN_MIN_CELLS, NICHE_COUNT, NICHE_NEIGHBOURS, QUALITY_NEIGHBOURS, SPATIAL_NEIGHBOURS } from './defaults';
+import { acrossDistances } from './across';
+import { DISTANCE_MIN_CELLS, MORAN_MIN_CELLS, NICHE_COUNT, NICHE_NEIGHBOURS, PREFERENCE_SHUFFLES, QUALITY_NEIGHBOURS, SPATIAL_NEIGHBOURS } from './defaults';
 import { distanceToNearest, distanceTrends } from './distance';
 import { highlyVariableGenes, pca } from './embedding';
 import { labelCount, relabelBySize } from './labels';
@@ -12,7 +13,7 @@ import { stage, type Progress } from './progress';
 import { cellQuality } from './quality';
 import { compareGroups, markersForAll } from './rankGenes';
 import { scoreGenes } from './score';
-import { kmeans, moransI, neighborhoodEnrichment, nicheComposition, sampleKnn, spatialGraph, spatialKnn } from './spatial';
+import { kmeans, moransI, neighborhoodEnrichment, neighborPreference, nicheComposition, sampleKnn, spatialGraph, spatialKnn } from './spatial';
 import { transferables } from './transfer';
 import { umapLayout } from './umap';
 
@@ -76,7 +77,8 @@ interface ExpressionGraphArgs {
 /** The cells joined to those most like them in expression, as scanpy's defaults do it. */
 function expressionGraph(args: ExpressionGraphArgs, progress: Progress): { graph: WeightedGraph; embedding: ExpressionEmbedding } {
   // k excludes the cell itself, so the default 14 is scanpy's n_neighbors=15.
-  const { matrix, nTopGenes = 2000, nComps = 50, k = 14, seed = 0 } = args;
+  const { matrix, nTopGenes = 2000, nComps = 50, seed = 0 } = args;
+  const k = Math.min(args.k ?? 14, matrix.nCells - 1);
   const normalized = looksLikeCounts(matrix);
   const m = normalized ? logNormalize(matrix, undefined, true) : matrix;
   progress(0.02, 'Selecting variable genes');
@@ -109,6 +111,15 @@ export const ops = {
     const { codes, nCategories, xy, samples, k = SPATIAL_NEIGHBOURS } = args;
     return neighborhoodEnrichment(codes, nCategories, sampleKnn(xy, codes.length, k, samples, progress), k, samples);
   },
+
+  neighborPreference: (args: NeighborArgs & { codes: Int32Array; nCategories: number; nShuffles?: number }, progress: Progress) => {
+    const { codes, nCategories, xy, samples, k = SPATIAL_NEIGHBOURS, nShuffles = PREFERENCE_SHUFFLES } = args;
+    const neighbors = sampleKnn(xy, codes.length, k, samples, stage(progress, 0, 0.1));
+    return neighborPreference(codes, nCategories, neighbors, k, samples, { nShuffles }, stage(progress, 0.1, 1));
+  },
+
+  acrossDistances: (args: { codes: Int32Array; nCategories: number; xy: Float32Array; samples?: Int32Array; reach: number; rings: number }, progress: Progress) =>
+    acrossDistances(args.codes, args.nCategories, args.xy, args.samples, { reach: args.reach, rings: args.rings }, progress),
 
   cellQuality: (args: NeighborArgs & { matrix: ExpressionMatrix }, progress: Progress) => {
     const { matrix, xy, samples, k = QUALITY_NEIGHBOURS } = args;

@@ -4,7 +4,7 @@
 // every other edit re-renders the page.
 import { useCallback, useSyncExternalStore } from 'react';
 import {
-  boundarySets, isEmbeddingDisplay, isSpatialDisplay, type CheckpointHandle, type DisplaySpec, type EmbeddingDisplaySpec,
+  boundarySets, EMBEDDING_ENCODING_DEFAULTS, isEmbeddingDisplay, isSpatialDisplay, type CheckpointHandle, type DisplaySpec, type EmbeddingDisplaySpec,
   type EmbeddingEncoding, type SpatialDisplaySpec, type Viewport,
 } from '@cirrobio/spatial-viewer';
 import { readObs } from '../tasks/data';
@@ -45,8 +45,8 @@ function embeddingDisplay(obsmKey: string, current: EmbeddingDisplaySpec | null)
   return {
     id: 'auto-embedding', type: 'embedding_canvas', ...current, viewport: null,
     encoding: {
-      color_by: null, point_size: 4, opacity: 0.85, colormap: 'viridis', legend_visible: true, legend_title: '',
-      ...current?.encoding, obsm_key: obsmKey, x_component: 0, y_component: 1, z_component: 2, is_3d: false,
+      color_by: null, ...EMBEDDING_ENCODING_DEFAULTS, ...current?.encoding,
+      obsm_key: obsmKey, x_component: 0, y_component: 1, z_component: 2, is_3d: false,
     },
   };
 }
@@ -193,10 +193,13 @@ export function updateEncoding(key: string, slot: keyof Displays, patch: Record<
  * gains one. */
 export function showEmbedding(key: string, obsmKey: string) {
   const e = entries.get(key);
-  if (!e) return;
-  e.displays = shareColor({ ...e.displays, embedding: embeddingDisplay(obsmKey, e.displays.embedding) }, 'spatial');
+  if (e) showCellMap(e, embeddingDisplay(obsmKey, e.displays.embedding));
+}
+
+function showCellMap(e: Entry, embedding: EmbeddingDisplaySpec | null) {
+  e.displays = shareColor({ ...e.displays, embedding }, 'spatial');
   e.viewports.embedding = null;
-  e.fits.add('embedding');
+  if (embedding) e.fits.add('embedding');
   e.listeners.forEach((l) => l());
 }
 
@@ -206,12 +209,9 @@ export function settleEmbedding(key: string, handle: CheckpointHandle) {
   const e = entries.get(key);
   const shown = e?.displays.embedding?.encoding.obsm_key;
   if (!e || !shown || handle.fields.obsm.some((f) => f.name === shown)) return;
-  const own = fromHandle(handle).embedding?.encoding.obsm_key;
-  if (own && own !== shown) showEmbedding(key, own);
-  else {
-    e.displays = { ...e.displays, embedding: null };
-    e.listeners.forEach((l) => l());
-  }
+  const own = fromHandle(handle).embedding;
+  const held = own && handle.fields.obsm.some((f) => f.name === own.encoding.obsm_key) ? own : null;
+  showCellMap(e, held);
 }
 
 /** Show a display exactly as given, camera included: a figure as saved, or the display
@@ -236,11 +236,15 @@ export function takeFit(key: string, slot: keyof Displays): boolean {
   return entries.get(key)?.fits.delete(slot) ?? false;
 }
 
-/** A version just saved opens looking as its parent did. */
-export function carryDisplays(fromKey: string, toKey: string) {
+/** A version about to be saved opens looking as its parent does now: takes the look, and
+ * returns what gives it to the version. The save resets the parent, whose cell map may
+ * have been in the draft. */
+export function carryDisplays(fromKey: string): (toKey: string) => void {
   const e = entries.get(fromKey);
-  if (!e) return;
-  entries.set(toKey, { displays: e.displays, viewports: { ...e.viewports }, listeners: new Set(), cameraListeners: new Set(), fits: new Set() });
+  const look = e && { displays: e.displays, viewports: { ...e.viewports } };
+  return (toKey) => {
+    if (look) entries.set(toKey, { ...look, listeners: new Set(), cameraListeners: new Set(), fits: new Set() });
+  };
 }
 
 // World units per screen pixel of each dataset's spatial canvas, as the canvas reports it:

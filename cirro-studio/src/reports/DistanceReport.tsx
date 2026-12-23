@@ -12,7 +12,7 @@ import { useColorKey } from '../item/useColorField';
 import { readObs, type SamplesSummary } from '../tasks/data';
 import { ResultTable, type Column, type GroupSpec } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
-import { DownloadCsv, FullTable, GENE_SET_SIZE, NO_COLOR, pct, sampleStats, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue } from './parts';
+import { DownloadCsv, FullTable, GENE_SET_SIZE, NO_COLOR, pct, sampleStats, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue, withUnit } from './parts';
 import type { ReportProps } from './ReportView';
 import { matrixOf, readResultTable, type DataFrame } from './store';
 
@@ -50,15 +50,7 @@ const THUMB_W = 240;
 const RISE_COLOR = 'var(--sds-div-pos)';
 const FALL_COLOR = 'var(--sds-div-neg)';
 
-const round = (v: number) => (v >= 100 ? v.toFixed(0) : v.toPrecision(2));
 const fmtRho = (v: number) => v.toFixed(2);
-
-/** Each band of distance by its ends, nearest first: "0–35 µm". */
-export function bandNames(edges: ArrayLike<number>, unit: string | null): string[] {
-  const names = Array.from(edges, (edge, b) => `${b === 0 ? '0' : round(edges[b - 1])}–${round(edge)}${unit ? ` ${unit}` : ''}`);
-  // Bands too narrow to tell apart once rounded are numbered instead.
-  return new Set(names).size === names.length ? names : names.map((name, b) => `${b + 1}: ${name}`);
-}
 
 export default function DistanceReport({ result, table, wb, handle, unit, width }: ReportProps) {
   const { from, from_size: fromSize, follow, followed, distance_column: distanceColumn, median, no_distance: noDistance, from_group: fromGroup, unit: measure, group_column: groupColumn, coords, samples } = result.meta.summary as DistanceSummary;
@@ -139,7 +131,6 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
   const values = usePickedGene(wb, picked);
 
   const units = `${unit}s`;
-  const withUnit = (v: number) => `${round(v)}${measure ? ` ${measure}` : ''}`;
   const heatW = Math.min(width - 2, HEAT_LABELS_W + bands.length * HEAT_CELL + 10);
   const barsW = Math.min(width - 2, MAX_BARS_W);
   const columns: Column<GeneRow>[] = [
@@ -152,7 +143,7 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
       <Stats stats={[
         { label: 'Measured from', value: from, note: `${formatCount(fromSize)} ${units}${fromGroup.kind === 'category' ? `, in ${fromGroup.column}` : ''}` },
         { label: 'Followed', value: followed, note: `${units}, of ${follow}${noDistance ? `; ${formatCount(noDistance)} more are in no sample with ${from}` : ''}` },
-        { label: 'Half are within', value: withUnit(median), note: measure ? undefined : "in the dataset's own units" },
+        { label: 'Half are within', value: withUnit(median, measure), note: measure ? undefined : "in the dataset's own units" },
         ...(genes ? [
           { label: 'Genes that rise', value: rising.length, note: `correlation of ${RHO_NOTABLE} or more` },
           { label: 'Genes that fall', value: falling.length, note: `−${RHO_NOTABLE} or less` },
@@ -188,7 +179,7 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
             <StackedBars rows={bands} segments={mix.names} colors={mix.colors} counts={mix.counts} overall="Overall" unit={unit} width={barsW} label={`${groupColumn} by distance from ${from}`} />
           </div>
           <BarList width={Math.min(560, width - 2)} label={`Median distance of each ${groupColumn} group`}
-            bars={mix.medians.map((m) => ({ ...m, note: withUnit(m.value) }))} />
+            bars={mix.medians.map((m) => ({ ...m, note: withUnit(m.value, measure) }))} />
         </Section>
       )}
       {genes && (

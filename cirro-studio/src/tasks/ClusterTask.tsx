@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { useStudio } from '../app/studio';
 import { formatBytes } from '../app/ui';
 import { describeError } from '../cirro/session';
-import { showEmbedding } from '../item/displayState';
+import { showEmbedding, useDisplays } from '../item/displayState';
 import { applyEdit } from '../workbench/workbench';
 import { keepClusters } from './clusters';
 import { freeName, readMatrix } from './data';
@@ -21,7 +21,7 @@ export default function ClusterTask({ wb, unit }: TaskProps) {
   const [name, setName] = useState(() => freeName('leiden', taken));
   const [keepPca, setKeepPca] = useState(false);
   // On to begin with where there is no cell map yet.
-  const [keepUmap, setKeepUmap] = useState(() => !handle.fields.obsm.some((f) => /umap|tsne/i.test(f.name)));
+  const [keepUmap, setKeepUmap] = useState(useDisplays(wb.key, wb.handle).embedding === null);
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
   // 50 components of float32 at most; a small panel gets fewer.

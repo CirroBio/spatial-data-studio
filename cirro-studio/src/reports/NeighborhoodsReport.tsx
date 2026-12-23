@@ -32,10 +32,12 @@ export type NeighborhoodsSummary = {
   samples?: SamplesSummary;
   // How many shuffles a run by an earlier version drew; now chance is over all of them.
   permutations?: number;
+  // The shuffles behind the direction of each preference, when it was asked for.
+  shuffles?: number;
 };
 
 type Pair = { a: number; b: number; z: number };
-type PairRow = { from: string; to: string; z: number; count: number; share: number };
+type PairRow = { from: string; to: string; z: number; count: number; share: number; touching: number; direction: number };
 
 // A z-score beyond this either way is unlikely to be chance (two-sided p < 0.05).
 const Z_NOTABLE = 2;
@@ -57,6 +59,9 @@ const PAIR_COLUMNS: Column<PairRow>[] = [
   { key: 'z', label: 'z-score', format: fmtZ },
   { key: 'count', label: 'Neighbor pairs', format: (v) => (Number.isFinite(v) ? formatCount(v) : '—') },
   { key: 'share', label: 'Share of its neighbors', format: fmtShare },
+];
+const DIRECTION_COLUMNS: Column<PairRow>[] = [
+  { key: 'touching', label: 'Have one as a neighbor', format: fmtShare }, { key: 'direction', label: 'Directional z-score', format: fmtZ },
 ];
 const listed = (items: string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`);
 
@@ -102,7 +107,7 @@ function NeighborsCard({ label, groups, index, size, total, colors, z, shares, t
 }
 
 export default function NeighborhoodsReport({ result, table, wb, handle, unit, width }: ReportProps) {
-  const { column, groups, sizes, neighbors, permutations, coords, samples } = result.meta.summary as NeighborhoodsSummary;
+  const { column, groups, sizes, neighbors, permutations, shuffles, coords, samples } = result.meta.summary as NeighborhoodsSummary;
   const { session } = useStudio();
   const field = `obs:${column}`;
   const version = wb.dataVersions[field] ?? 0;
@@ -137,6 +142,22 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
     }
     return out;
   }, [counts, n]);
+
+  // Which way each preference goes, for a run that asked.
+  const [preference, setPreference] = useState<{ z: Float64Array; touching: Float64Array } | null>(null);
+  useEffect(() => {
+    if (!shuffles) return;
+    let live = true;
+    const read = (name: string) => readResultTable(storeOf(wb.key), handle.tableKey, result, name).then((t) => matrixOf(t));
+    // Without them the report leaves the directions out, as it does for a run without them.
+    Promise.all([read('direction'), read('touching')]).then(([d, touching]) => live && setPreference({ z: d, touching }), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [wb.key, handle.tableKey, result, shuffles]);
+  const oneSided = useMemo(() => (preference ? groups.flatMap((_, a) => groups.map((_, b) => ({ a, b, gap: preference.z[a * n + b] - preference.z[b * n + a] })))
+    .filter((p) => preference.z[p.a * n + p.b] >= Z_NOTABLE && p.gap >= Z_NOTABLE)
+    .sort((x, y) => y.gap - x.gap).slice(0, SHOWN_PAIRS) : []), [preference, groups, n]);
 
   // The column as it is now, for where each group's cells are.
   const [current, setCurrent] = useState<{ codes: Int32Array; categories: string[] } | null>(null);
@@ -192,7 +213,9 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
 
   const rows = useMemo((): PairRow[] => groups.flatMap((from, i) => groups.map((to, j) => ({
     from, to, z: z[i * n + j], count: counts?.[i * n + j] ?? NaN, share: shares?.[i * n + j] ?? NaN,
-  }))), [groups, z, n, counts, shares]);
+    touching: preference?.touching[i * n + j] ?? NaN, direction: preference?.z[i * n + j] ?? NaN,
+  }))), [groups, z, n, counts, shares, preference]);
+  const pairColumns = preference ? [...PAIR_COLUMNS, ...DIRECTION_COLUMNS] : PAIR_COLUMNS;
 
   // The heatmap as a table: a row per group, a column per neighbor group.
   const zRows = useMemo(
@@ -263,6 +286,26 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
           )}
         </Section>
       )}
+      {preference && (
+        <Section title="Who is surrounded by whom"
+          note={`Being neighbors can run one way: a T cell inside a tumor has tumor ${unit}s all around it, while each of those has one T cell at most. This takes a group's ${unit}s that have any of the other beside them, and compares how many each has with ${formatCount(shuffles!)} shuffles of the labels (COZI's directional score). It says what happens where two groups meet, not how often they do, so two groups that mostly keep apart can be listed. The pairs shown differ most between the two directions.`}>
+          {oneSided.length ? (
+            <table className="marker-mini">
+              <thead><tr><th>Group</th><th>Surrounded by</th><th>Its {unit}s with one beside them</th><th>The other way</th><th>Directional z</th><th>The other way</th></tr></thead>
+              <tbody>
+                {oneSided.map(({ a, b }) => (
+                  <tr key={`${a} ${b}`}>
+                    <td><span className="dot" style={{ background: colors[a] }} /> {groups[a]}</td>
+                    <td><span className="dot" style={{ background: colors[b] }} /> {groups[b]}</td>
+                    <td>{fmtShare(preference.touching[a * n + b])}</td><td>{fmtShare(preference.touching[b * n + a])}</td>
+                    <td>{fmtZ(preference.z[a * n + b])}</td><td>{fmtZ(preference.z[b * n + a])}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <p className="muted">No group is surrounded by another more than it surrounds it.</p>}
+        </Section>
+      )}
       <Section title="The groups"
         note={stale
           ? `${column} has changed since this ran; the maps show it as it is now, where they can.`
@@ -275,9 +318,9 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
         </div>
       </Section>
       <Section title="All pairs" note={`One row per ordered pair: the first group's ${unit}s, with the second's among their neighbors.`}
-        actions={<DownloadCsv name={`neighborhoods ${column}`} rows={rows} columns={PAIR_COLUMNS} />}>
+        actions={<DownloadCsv name={`neighborhoods ${column}`} rows={rows} columns={pairColumns} />}>
         <FullTable count={rows.length}>
-          <ResultTable rows={rows} rowKey={(r) => `${r.from}\u0000${r.to}`} columns={PAIR_COLUMNS} />
+          <ResultTable rows={rows} rowKey={(r) => `${r.from}\u0000${r.to}`} columns={pairColumns} />
         </FullTable>
       </Section>
     </div>

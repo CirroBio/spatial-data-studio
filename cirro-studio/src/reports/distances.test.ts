@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { bandNames } from './DistanceReport';
+import { ringsTogether } from './AcrossReport';
+import { bandNames } from './parts';
 
 describe('bandNames', () => {
   it('names each band by its ends', () => {
@@ -9,5 +10,13 @@ describe('bandNames', () => {
 
   it('keeps bands apart that round alike', () => {
     expect(new Set(bandNames([10.01, 10.02, 10.03], 'µm')).size).toBe(3);
+  });
+});
+
+describe('ringsTogether', () => {
+  it('counts rings beyond chance from the nearest out, up to the first that is not', () => {
+    expect(ringsTogether([2, 1, 0.5, 1], [9, 5, 1.5, 4])).toBe(2);
+    expect(ringsTogether([-1, 1], [-4, 9])).toBe(0);
+    expect(ringsTogether([1, 1], [3, NaN])).toBe(1);
   });
 });

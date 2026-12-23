@@ -2,12 +2,13 @@
 // Timings at realistic sizes; they log and assert nothing, so they are skipped unless
 // asked for: ANALYSIS_PERF=1 npx vitest run src/analysis/perf.test.ts
 import { describe, it } from 'vitest';
+import { acrossDistances } from './across';
 import { knnGraph } from './neighbors';
 import { ops } from './ops';
 import { silent } from './progress';
 import { mulberry32 } from './random';
 import { markersForAll } from './rankGenes';
-import { moransI, neighborhoodEnrichment, spatialKnn } from './spatial';
+import { moransI, neighborhoodEnrichment, neighborPreference, spatialKnn } from './spatial';
 import { adjustedRandIndex, gaussianBlobs, randomCounts, simulatedTypes } from './testData';
 
 const LONG = 20 * 60 * 1000;
@@ -59,6 +60,8 @@ describe.skipIf(!process.env.ANALYSIS_PERF)('performance', () => {
     timed("moransI 200k × 400", () => moransI(m, neighbors, 6, { minCells: 10 }));
     const codes = Int32Array.from({ length: n }, () => Math.floor(random() * 15));
     timed('neighborhoodEnrichment 200k, 15 types', () => neighborhoodEnrichment(codes, 15, neighbors, 6));
+    timed('neighborPreference 200k, 15 types', () => neighborPreference(codes, 15, neighbors, 6, undefined));
+    timed('acrossDistances 200k, 15 types, reach 50', () => acrossDistances(codes, 15, xy, undefined, { reach: 50, rings: 10 }));
     timed('niches 200k, 15 types, k=10, 10 niches', () => ops.niches({ codes, nCategories: 15, xy }, silent));
   }, LONG);
 });

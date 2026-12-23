@@ -169,7 +169,7 @@ export default function ClustersReport({ result, table, wb, handle, unit, width 
       {problem && <p className="notice notice-danger">{problem}</p>}
       {/* An embedding the store came with knows nothing of new clusters, which can look scattered on it. */}
       {!domains && !umapKey && handle.fields.obsm.some((f) => /umap|tsne/i.test(f.name)) && (
-        <p className="notice notice-info">The cell map was made before these clusters, so they may look scattered on it. Find clusters can make one of them.</p>
+        <p className="notice notice-info">The cell map wasn't made from these clusters, so they may look scattered on it. Find clusters can make one that is.</p>
       )}
       <Section title={`${One} sizes`} note={`Largest first, in the colors the tissue uses. ${spread}`}
         actions={(

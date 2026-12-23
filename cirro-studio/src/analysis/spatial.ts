@@ -375,6 +375,67 @@ export interface NeighborhoodEnrichment {
 // A variance this small beside the squared count is rounding: every shuffle gives the same.
 const VARIANCE_ROUNDING = 1e-14;
 
+/** The edges of a directed graph among labelled cells, and the ordered pairs of distinct
+ * edges by the cells the two share: each other's reverse, one source, one target, or the
+ * one's target the other's source (counted both ways round, reverses aside). */
+export interface EdgePairs {
+  edges: number;
+  reversed: number;
+  sameSource: number;
+  sameTarget: number;
+  endToEnd: number;
+}
+
+/** The mean and variance, over every shuffle of the cells' labels, of the number of edges
+ * from each category to each other one. Samples, whose labels are shuffled apart, are
+ * added one at a time. */
+export class ChanceCounts {
+  readonly mean: Float64Array;
+  private readonly variance: Float64Array;
+  private readonly scale: Float64Array;
+
+  constructor(private readonly nCategories: number) {
+    this.mean = new Float64Array(nCategories * nCategories);
+    this.variance = new Float64Array(this.mean.length);
+    this.scale = new Float64Array(this.mean.length);
+  }
+
+  /** `sizes` holds the sample's cells in each category. */
+  add(sizes: Float64Array, { edges, reversed, sameSource, sameTarget, endToEnd }: EdgePairs) {
+    const total = sizes.reduce((sum, v) => sum + v, 0);
+    const disjoint = edges ** 2 - edges - reversed - sameSource - sameTarget - endToEnd;
+    // The chance that the given numbers of distinct cells get labels a and b.
+    const chance = (ofA: number, a: number, ofB = 0, b = 0) => {
+      const possible = falling(total, ofA + ofB);
+      return possible > 0 ? (falling(sizes[a], ofA) * falling(sizes[b], ofB)) / possible : 0;
+    };
+    for (let a = 0; a < this.nCategories; a++) {
+      for (let b = 0; b < this.nCategories; b++) {
+        let first: number;
+        let second: number;
+        if (a === b) {
+          first = edges * chance(2, a);
+          second = first + reversed * chance(2, a) + (sameSource + sameTarget + endToEnd) * chance(3, a) + disjoint * chance(4, a);
+        } else {
+          first = edges * chance(1, a, 1, b);
+          second = first + sameSource * chance(1, a, 2, b) + sameTarget * chance(2, a, 1, b) + disjoint * chance(2, a, 2, b);
+        }
+        const c = a * this.nCategories + b;
+        this.mean[c] += first;
+        this.variance[c] += second - first * first;
+        this.scale[c] += second;
+      }
+    }
+  }
+
+  /** How many standard deviations each count is from its mean; NaN where every shuffle
+   * gives the same count. */
+  z(counts: Float64Array): Float64Array {
+    return counts.map((count, c) => (
+      this.variance[c] > VARIANCE_ROUNDING * this.scale[c] ? (count - this.mean[c]) / Math.sqrt(this.variance[c]) : NaN));
+  }
+}
+
 /** squidpy `nhood_enrichment`: neighbour-pair counts by category against shuffled labels,
  * with the mean and variance over all possible shuffles rather than a sample of them.
  * Cells with a negative code are never counted, and labels are shuffled among the
@@ -427,38 +488,95 @@ export function neighborhoodEnrichment(
     endToEnd[s] += 2 * inDegree[i] * outDegree[i];
   }
 
-  const mean = new Float64Array(counts.length);
-  const variance = new Float64Array(counts.length);
-  const scale = new Float64Array(counts.length);
-  for (let s = 0; s < nSamples; s++) {
-    const sizesHere = labelled.subarray(s * nCategories, (s + 1) * nCategories);
-    const total = sizesHere.reduce((sum, v) => sum + v, 0);
-    const disjoint = edges[s] ** 2 - edges[s] - reversed[s] - sameSource[s] - sameTarget[s] - endToEnd[s];
-    // The chance that the given numbers of distinct cells get labels a and b.
-    const chance = (ofA: number, a: number, ofB = 0, b = 0) => {
-      const possible = falling(total, ofA + ofB);
-      return possible > 0 ? (falling(sizesHere[a], ofA) * falling(sizesHere[b], ofB)) / possible : 0;
-    };
-    for (let a = 0; a < nCategories; a++) {
-      for (let b = 0; b < nCategories; b++) {
-        let first: number;
-        let second: number;
-        if (a === b) {
-          first = edges[s] * chance(2, a);
-          second = first + reversed[s] * chance(2, a) + (sameSource[s] + sameTarget[s] + endToEnd[s]) * chance(3, a) + disjoint * chance(4, a);
-        } else {
-          first = edges[s] * chance(1, a, 1, b);
-          second = first + sameSource[s] * chance(1, a, 2, b) + sameTarget[s] * chance(2, a, 1, b) + disjoint * chance(2, a, 2, b);
+  const chance = new ChanceCounts(nCategories);
+  for (let l = 0; l < nSamples; l++) {
+    chance.add(labelled.subarray(l * nCategories, (l + 1) * nCategories), {
+      edges: edges[l], reversed: reversed[l], sameSource: sameSource[l], sameTarget: sameTarget[l], endToEnd: endToEnd[l],
+    });
+  }
+  return { counts, z: chance.z(counts) };
+}
+
+export interface NeighborPreference {
+  // nCategories × nCategories, row-major. The share of the row category's cells that have a
+  // neighbour of the column category; NaN for a category with no cells.
+  touching: Float64Array;
+  // How far the neighbours of the column category that such a cell has, on average, are from
+  // chance, in standard deviations; NaN where every shuffle drawn gave the same.
+  z: Float64Array;
+}
+
+/** Which way a preference between two categories goes: COZI (Schiller et al. 2026), as
+ * squidpy's `nhood_enrichment(normalization='conditional')`. The pairs from a to b are
+ * divided by the cells of a that have any b beside them, so that a few cells of a
+ * surrounded by b and many cells of a without it aren't averaged into indifference. The
+ * mean and spread are over `nShuffles` shuffles of the labels, within each sample. */
+export function neighborPreference(
+  codes: Int32Array, nCategories: number, neighbors: Int32Array, k: number, samples: Int32Array | undefined,
+  { nShuffles = 1000, seed = 0 }: { nShuffles?: number; seed?: number } = {}, progress: Progress = silent,
+): NeighborPreference {
+  const { sampleOf, sizes } = samplesOf(neighbors, k, samples);
+  const cells = sizes.map((): number[] => []);
+  codes.forEach((code, i) => { if (code >= 0 && sampleOf[i] >= 0) cells[sampleOf[i]].push(i); });
+  const pairs = nCategories * nCategories;
+  const counts = new Float64Array(pairs);
+  const holding = new Float64Array(pairs);
+  const lastSeen = new Int32Array(nCategories);
+  // The pairs from a to b for each cell of a with a neighbour in b, left in `out`.
+  const measure = (labels: Int32Array, out: Float64Array) => {
+    counts.fill(0);
+    holding.fill(0);
+    lastSeen.fill(-1);
+    for (const own of cells) {
+      for (const i of own) {
+        const row = labels[i] * nCategories;
+        for (let e = i * k; e < i * k + k; e++) {
+          const b = labels[neighbors[e]];
+          if (b < 0) continue;
+          counts[row + b]++;
+          if (lastSeen[b] === i) continue;
+          lastSeen[b] = i;
+          holding[row + b]++;
         }
-        const c = a * nCategories + b;
-        mean[c] += first;
-        variance[c] += second - first * first;
-        scale[c] += second;
       }
     }
+    for (let c = 0; c < pairs; c++) out[c] = holding[c] ? counts[c] / holding[c] : 0;
+  };
+  const observed = new Float64Array(pairs);
+  measure(codes, observed);
+  const ofEach = new Float64Array(nCategories);
+  for (const own of cells) for (const i of own) ofEach[codes[i]]++;
+  const touching = holding.map((v, c) => v / ofEach[Math.floor(c / nCategories)]);
+
+  const random = mulberry32(seed);
+  const labels = codes.slice();
+  const drawn = new Float64Array(pairs);
+  const sum = new Float64Array(pairs);
+  const squares = new Float64Array(pairs);
+  for (let s = 0; s < nShuffles; s++) {
+    for (const own of cells) {
+      for (let i = own.length - 1; i > 0; i--) {
+        const j = randomInt(random, i + 1);
+        const t = labels[own[i]];
+        labels[own[i]] = labels[own[j]];
+        labels[own[j]] = t;
+      }
+    }
+    measure(labels, drawn);
+    // Deviations from what was observed, whose squares lose less to rounding.
+    for (let c = 0; c < pairs; c++) {
+      const d = drawn[c] - observed[c];
+      sum[c] += d;
+      squares[c] += d * d;
+    }
+    progress((s + 1) / nShuffles, 'Shuffling the labels');
   }
-  const z = counts.map((count, c) => (variance[c] > VARIANCE_ROUNDING * scale[c] ? (count - mean[c]) / Math.sqrt(variance[c]) : NaN));
-  return { counts, z };
+  const z = sum.map((d, c) => {
+    const mean = d / nShuffles;
+    const variance = squares[c] / nShuffles - mean * mean;
+    return variance > VARIANCE_ROUNDING * Math.max(1, squares[c] / nShuffles) ? -mean / Math.sqrt(variance) : NaN;
+  });
+  return { touching, z };
 }
 
 /** x (x − 1) … over `terms` terms: the ways to pick that many of x cells in order. */

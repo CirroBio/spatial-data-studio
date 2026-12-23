@@ -52,6 +52,7 @@ export const TASKS: TaskDef[] = [
   { id: 'domains', group: 'organization', label: 'Spatial domains', about: 'Regions by expression and location', needs: 'genes', panel: lazy(() => import('./DomainsTask')), report: 'domains', neighbors: SPATIAL_NEIGHBOURS },
   { id: 'niches', group: 'organization', label: 'Cellular niches', about: 'Regions with the same mix of groups', needs: 'cells', panel: lazy(() => import('./NichesTask')), report: 'niches', neighbors: NICHE_NEIGHBOURS },
   { id: 'neighborhoods', group: 'near', label: 'Neighborhood enrichment', about: 'Which groups sit side by side', needs: 'cells', panel: lazy(() => import('./NeighborhoodsTask')), report: 'neighborhoods', neighbors: SPATIAL_NEIGHBOURS },
+  { id: 'across', group: 'near', label: 'Relationships across distances', about: 'Who keeps company close up, and who farther out', needs: 'cells', panel: lazy(() => import('./AcrossTask')), report: 'across' },
   { id: 'distance', group: 'near', label: 'Distance to a region or cell type', about: 'How cells and genes change going away from it', needs: 'cells', panel: lazy(() => import('./DistanceTask')), report: 'distance' },
   { id: 'spatial-genes', group: 'genes', label: 'Spatially variable genes', about: 'Genes with a spatial pattern', needs: 'genes', panel: lazy(() => import('./SpatialGenesTask')), report: 'moran', neighbors: SPATIAL_NEIGHBOURS },
   { id: 'figure', group: null, label: 'Save as a figure', about: 'This view, kept with the data it shows', needs: 'cells', panel: lazy(() => import('./FigureTask')) },

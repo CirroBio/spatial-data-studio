@@ -31,6 +31,18 @@ export const pct = (v: number) => (v > 0 && v < 0.01 ? '<1%' : `${Math.round(100
 /** A share to a tenth of a percent. */
 export const percent = (v: number) => `${(100 * v).toFixed(1)}%`;
 
+const round = (v: number) => (v >= 100 ? v.toFixed(0) : v.toPrecision(2));
+
+/** A distance in the store's unit, when it says one. */
+export const withUnit = (v: number, unit: string | null) => `${round(v)}${unit ? ` ${unit}` : ''}`;
+
+/** Each band of distance by its ends, nearest first: "0–35 µm". */
+export function bandNames(edges: ArrayLike<number>, unit: string | null): string[] {
+  const names = Array.from(edges, (edge, b) => `${b === 0 ? '0' : round(edges[b - 1])}–${withUnit(edge, unit)}`);
+  // Bands too narrow to tell apart once rounded are numbered instead.
+  return new Set(names).size === names.length ? names : names.map((name, b) => `${b + 1}: ${name}`);
+}
+
 export function ReportHeader({ result, unsaved, onRemove, children }: {
   result: KeptResult; unsaved: boolean; onRemove: () => void; children?: ReactNode;
 }) {

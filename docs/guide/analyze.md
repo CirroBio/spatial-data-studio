@@ -80,7 +80,14 @@ neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
 - **Neighborhood enrichment**: how often each pair of groups are neighbors, against
   what shuffling the labels would give. The report shows the heatmap, the pairs that sit
   together and apart most, and a card per group saying which groups it neighbors.
-
+  **Also find who is surrounded by whom** adds a directional score (COZI's): a T cell inside
+  a tumor has tumor cells all around it, while each of those has one T cell at most. It
+  looks only at the cells where two groups meet, so a pair can score high here and still
+  keep apart over the tissue as a whole. It draws 1,000 shuffles; leave it off for a faster
+  run.
+- **Relationships across distances**: the same question asked at every distance, from a
+  cell's immediate surroundings to regions of the tissue. See
+  [Compare distances](#compare-distances).
 - **Distance to a region or cell type**: how far each cell is from the nearest of a cell
   type, or of the cells you drew around, and which groups and genes change going away from
   it. See [Follow a change with distance](#follow-a-change-with-distance).
@@ -323,6 +330,41 @@ layer ratios don't carry over.
 
 </details>
 
+## Compare distances
+
+**Neighborhood enrichment** looks at the few nearest cells. Two groups can sit side by side
+there, or never touch and still share a region, and a group can keep together in patches a
+few cells across or in whole layers. **Relationships across distances** tells these apart:
+it counts the pairs of cells of each two groups in ten rings of distance, and compares each
+count with what shuffled labels would give.
+
+**Look as far as** sets the last ring, as a number of cells; the report gives the distances
+themselves, in microns when the dataset says its coordinates are. It shows:
+
+- how far each group keeps together, which is about the size of the patches it forms;
+- who is how far from the group you pick: red where there are more of a group at that
+  distance than chance, blue where fewer, blank where chance could give the same;
+- the pairs of groups in closest company, and those that keep their distance.
+
+Over long distances nearly every group is above or below chance somewhere, because tissue
+has regions. A pair that is red close up and fades is in touch; one that is as red far out
+only shares a region. The analysis asks a question like CRAWDAD's, which instead shuffles
+the labels within tiles of growing size, so that what it finds at a small scale leaves the
+larger regions out.
+
+<details>
+<summary>How the pairs are counted</summary>
+
+The first ring reaches twice the typical distance between a cell and its nearest, and each
+of the others is wider than the last by the same factor. Colors are log2 of the pairs
+counted over the pairs expected, and a square is blank within two standard deviations of
+chance. Both are worked out over every shuffle of the labels (within each sample, with
+**Samples** chosen) and not drawn. A dataset with more than about 200 million pairs in
+reach is measured from a random share of its cells to all the others; the report says how
+many.
+
+</details>
+
 ## Follow a change with distance
 
 **Distance to a region or cell type** measures from a group of cells: a category of any
@@ -386,11 +428,15 @@ with what Python gives on the same data, with these differences:
   the others; scanpy counts them in.
 - Leiden partitions differ from scanpy's about as much as two scanpy runs with
   different seeds differ from each other; the number of clusters is much the same.
+- A cell map made here starts from the first two principal components (umap-learn's
+  `init="pca"`), where scanpy starts from the graph's eigenvectors, so clusters land in
+  different places. Which cells are near each other agrees as well as between two such maps.
 - The most variable genes are exactly the number asked for; scanpy also keeps genes
   tied at the cutoff. The PCA takes at most 5,000 of them.
 - Neighborhood enrichment's z-scores are exact: they use the mean and spread over every
   possible shuffle of the labels, worked out by formula, where squidpy draws 1,000
-  shuffles. The two differ by the noise in squidpy's draw.
+  shuffles. The two differ by the noise in squidpy's draw. **Who is surrounded by whom**
+  does draw 1,000, as squidpy's `normalization="conditional"`.
 - With **Samples** chosen, enrichment is squidpy's with that column as its `library_key`.
   Moran's I compares each cell with its own sample's mean, where squidpy compares it with
   the mean of all cells.
@@ -427,6 +473,12 @@ SpNeigh does, with a rank correlation in place of its spline models:
   [doi:10.1186/s13059-025-03489-7](https://doi.org/10.1186/s13059-025-03489-7)
 - McInnes, L., Healy, J. & Melville, J. UMAP: Uniform Manifold Approximation and Projection
   for Dimension Reduction. [arXiv:1802.03426](https://arxiv.org/abs/1802.03426) (2018).
+- Dos Santos Peixoto, R. et al. Characterizing cell-type spatial relationships across
+  length scales in spatially resolved omics data. *Nat Commun* 16, 350 (2025).
+  [doi:10.1038/s41467-024-55700-1](https://doi.org/10.1038/s41467-024-55700-1)
+- Schiller, C. et al. Comparison and optimization of cellular neighbor preference methods
+  for quantitative tissue analysis. *Nat Commun* 17 (2026).
+  [doi:10.1038/s41467-026-71699-z](https://doi.org/10.1038/s41467-026-71699-z)
 - Marconato, L., Palla, G., Yamauchi, K.A. et al. SpatialData: an open and universal data
   framework for spatial omics. *Nat Methods* 22, 58-62 (2025).
   [doi:10.1038/s41592-024-02212-x](https://doi.org/10.1038/s41592-024-02212-x)

@@ -39,6 +39,13 @@ describe('analysis ops', () => {
     expect(neighborsAlike(umap!, types, 10)).toBeGreaterThan(0.95);
   });
 
+  it('clusters a store of fewer cells than a neighborhood holds', () => {
+    const { matrix } = simulatedTypes(2, 8, 12, 3, 1);
+    const { labels, umap } = ops.cluster({ matrix, umap: true }, silent);
+    expect(labels.length).toBe(8);
+    expect(umap!.every(Number.isFinite)).toBe(true);
+  });
+
   it('finds domains that hold together on the tissue where clusters of expression do not', () => {
     // Two halves of a tissue, each a different mix of the same three cell types.
     const n = 1200;

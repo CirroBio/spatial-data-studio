@@ -13,7 +13,7 @@ import { RESULTS, UNS_ROOT } from '../stack/manifest';
 import { applyEdit } from '../workbench/workbench';
 
 // The analyses with a report: each analysis task's, and the Composition view's.
-export type ReportKind = 'markers' | 'compare' | 'moran' | 'neighborhoods' | 'niches' | 'clusters' | 'domains' | 'composition' | 'quality' | 'distance';
+export type ReportKind = 'markers' | 'compare' | 'moran' | 'neighborhoods' | 'niches' | 'clusters' | 'domains' | 'composition' | 'across' | 'quality' | 'distance';
 
 export interface ResultMeta {
   kind: ReportKind;

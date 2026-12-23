@@ -34,6 +34,7 @@ const REPORTS: Partial<Record<ReportKind, LazyExoticComponent<(p: ReportProps) =
   clusters: lazy(() => import('./ClustersReport')),
   domains: lazy(() => import('./ClustersReport')),
   composition: lazy(() => import('./CompositionReport')),
+  across: lazy(() => import('./AcrossReport')),
   quality: lazy(() => import('./QualityReport')),
   distance: lazy(() => import('./DistanceReport')),
 };

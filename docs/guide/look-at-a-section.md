@@ -26,7 +26,8 @@ way back does.
 Tabs over the top of the view switch what is shown:
 
 - **Tissue**: every cell over the image.
-- **Cell map**: the store's UMAP or other embedding.
+- **Cell map**: the store's UMAP or other embedding, or one that
+  [Find clusters](analyze.md#cell-types) made here.
 - **Composition**: cells per group of the current color, or, with a column chosen under
   **Across**, how each of that column's groups is made up
   ([Compare composition](analyze.md#compare-composition)). A color of values rather than

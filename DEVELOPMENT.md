@@ -178,9 +178,10 @@ cirro-studio/  the web app: a front-end-only OAuth app over the same viewer libr
             (an npm workspace too). See cirro-studio/README.md for its layout
   src/stack/      the version format — the Zarr v3 writer, the layered store, the AnnData
                   editor, layer.json (docs/LAYER_FORMAT.md)
-  src/analysis/   the in-browser analyses (Wilcoxon, PCA/kNN/Leiden, Moran's I,
-                  neighborhood enrichment, niches, gene scores), run in a Web Worker,
-                  and the Composition view's counts and chi-square tests, run on the page
+  src/analysis/   the in-browser analyses (Wilcoxon, PCA/kNN/Leiden, UMAP,
+                  spatial domains, Moran's I, neighborhood enrichment, pairs across
+                  distances, niches, distance to a region, local quality, gene scores),
+                  run in a Web Worker, and the Composition view's counts and chi-square tests, run on the page
 nextflow/   The workflow (one entrypoint), wrapping backend/cli.py; uv installs deps at
             runtime, so there is no image build
   main.nf           discover datasets under an input -> per-type recipes -> mirrored

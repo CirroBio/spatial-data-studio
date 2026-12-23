@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 import type { CheckpointHandle, SpatialDisplaySpec } from '@cirrobio/spatial-viewer';
-import { currentDisplay, setDisplay, settleEmbedding, showDisplay, showEmbedding, takeFit, useDisplays, type Displays } from './displayState';
+import { carryDisplays, currentDisplay, setDisplay, settleEmbedding, showDisplay, showEmbedding, takeFit, useDisplays, type Displays } from './displayState';
 
 const TISSUE = {
   type: 'spatial_canvas', title: 'Tissue', viewport: null, encoding: { color_by: null },
@@ -92,5 +92,26 @@ describe('the cell map', () => {
     showEmbedding(key, 'X_umap_leiden');
     settleEmbedding(key, withMaps('spatial', 'X_umap'));
     await vi.waitFor(() => expect(seen.at(-1)?.embedding?.encoding.obsm_key).toBe('X_umap'));
+  });
+
+  it('goes back to the store\'s own axes and dimensions', async () => {
+    const key = 'returns-to-its-axes';
+    await open(key);
+    const seen = shown(key);
+    const own = { id: 'own', type: 'embedding_canvas', viewport: null, encoding: { obsm_key: 'X_umap', is_3d: true, x_component: 1, y_component: 2, z_component: 0 } };
+    showEmbedding(key, 'X_umap_leiden');
+    settleEmbedding(key, { ...withMaps('spatial', 'X_umap'), appState: { displays: [TISSUE, own] } } as unknown as CheckpointHandle);
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding?.encoding).toMatchObject(own.encoding));
+  });
+
+  it('is what a version saved with it opens on, though the save resets its parent', async () => {
+    const key = 'saved-with-a-map';
+    await open(key);
+    showEmbedding(key, 'X_umap_leiden');
+    const giveLook = carryDisplays(key);
+    settleEmbedding(key, withMaps('spatial'));
+    giveLook('the-version');
+    const seen = shown('the-version');
+    await vi.waitFor(() => expect(seen.at(-1)?.embedding?.encoding.obsm_key).toBe('X_umap_leiden'));
   });
 });

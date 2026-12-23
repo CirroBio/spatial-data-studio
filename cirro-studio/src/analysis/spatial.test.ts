@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mulberry32 } from './random';
-import { kmeans, moransI, neighborhoodEnrichment, nicheComposition, sampleKnn, spatialKnn } from './spatial';
+import { kmeans, moransI, neighborhoodEnrichment, neighborPreference, nicheComposition, sampleKnn, spatialKnn } from './spatial';
 import { adjustedRandIndex, cscFromDense, gaussianBlobs } from './testData';
 
 function bruteKnnDistances(xy: Float32Array, n: number, k: number): number[][] {
@@ -337,5 +337,45 @@ describe('niches', () => {
     const sizes = [0, 1, 2].map((c) => found.filter((l) => l === c).length);
     expect(sizes[0]).toBeGreaterThanOrEqual(sizes[1]);
     expect(sizes[1]).toBeGreaterThanOrEqual(sizes[2]);
+  });
+});
+
+describe('neighborPreference', () => {
+  it('finds the direction of a preference', () => {
+    // Each of a few cells of 0 sits among cells of 1; most cells of 1 are far from any 0.
+    const side = 30;
+    const codes = Int32Array.from({ length: side * side }, (_, i) => (i % side < 10 ? Number(!(i % 5 === 2 && Math.floor(i / side) % 5 === 2)) : 1 + (i % 2)));
+    const neighbors = spatialKnn(grid(side, side), codes.length, 6);
+    const { touching, z } = neighborPreference(codes, 3, neighbors, 6, undefined, { nShuffles: 200 });
+    expect(touching[0 * 3 + 1]).toBe(1);
+    expect(touching[1 * 3 + 0]).toBeLessThan(0.4);
+    expect(z[0 * 3 + 1]).toBeGreaterThan(z[1 * 3 + 0] + 2);
+  });
+
+  it('nears the mean and spread of every shuffle within each sample', () => {
+    const random = mulberry32(8);
+    const xy = Float32Array.from({ length: 20 }, () => random());
+    const samples = Int32Array.from([0, 0, 0, 0, 0, 1, 1, 1, 1, -1]);
+    const codes = Int32Array.from([0, 0, 1, 1, 1, 0, 1, 1, -1, 0]);
+    const neighbors = sampleKnn(xy, 10, 2, samples);
+    // Every arrangement of the labels: 2 zeros in 5 places, 1 zero in 3.
+    const ratios: number[][] = [];
+    const conditional = (labels: number[]) => [0, 1, 2, 3].map((c) => {
+      const [a, b] = [c >> 1, c & 1];
+      const having = labels.map((l, i) => (l === a && neighbors[2 * i] >= 0 ? [0, 1].filter((e) => labels[neighbors[2 * i + e]] === b).length : 0)).filter((v) => v > 0);
+      return having.length ? having.reduce((x, y) => x + y, 0) / having.length : 0;
+    });
+    for (let p = 0; p < 5; p++) for (let q = p + 1; q < 5; q++) for (let r = 5; r < 8; r++) {
+      ratios.push(conditional(Array.from(codes, (code, i) => (code < 0 || i === 9 ? code : Number(i !== p && i !== q && i !== r)))));
+    }
+    const observed = conditional(Array.from(codes));
+    const { z } = neighborPreference(codes, 2, neighbors, 2, samples, { nShuffles: 60_000 });
+    observed.forEach((v, c) => {
+      const all = ratios.map((r) => r[c]);
+      const mean = all.reduce((x, y) => x + y, 0) / all.length;
+      const sd = Math.sqrt(all.reduce((x, y) => x + (y - mean) ** 2, 0) / all.length);
+      if (sd < 1e-12) expect(z[c]).toBeNaN();
+      else expect(z[c]).toBeCloseTo((v - mean) / sd, 1);
+    });
   });
 });

@@ -3,7 +3,7 @@
 // every shuffle rather than a thousand). The run is kept with the data and opens as its
 // report.
 import { useState } from 'react';
-import { SPATIAL_NEIGHBOURS } from '../analysis/defaults';
+import { PREFERENCE_SHUFFLES, SPATIAL_NEIGHBOURS } from '../analysis/defaults';
 import { describeError } from '../cirro/session';
 import type { NeighborhoodsSummary } from '../reports/NeighborhoodsReport';
 import { openReport } from '../reports/parts';
@@ -21,6 +21,7 @@ export default function NeighborhoodsTask({ wb, unit, startOn }: TaskProps) {
   const samples = useSamples(wb, coords);
   const neighbors = useNeighbors(wb, SPATIAL_NEIGHBOURS);
   const [column, setColumn] = useState(startOn);
+  const [direction, setDirection] = useState(true);
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
 
@@ -32,8 +33,11 @@ export default function NeighborhoodsTask({ wb, unit, startOn }: TaskProps) {
       );
       const n = obs.categories.length;
       if (n > MAX_GROUPS) throw new Error(`“${column}” has ${n} groups; this compares at most ${MAX_GROUPS}.`);
-      const r = await job.run('neighborhoodEnrichment', { codes: obs.codes, nCategories: n, xy, samples: within?.codes, k: neighbors.count });
+      const args = { codes: obs.codes, nCategories: n, xy, samples: within?.codes, k: neighbors.count };
+      const r = await job.run('neighborhoodEnrichment', args);
       if (!r) return;
+      const preference = direction ? await job.run('neighborPreference', args) : null;
+      if (direction && !preference) return;
       const sizes = obs.categories.map(() => 0);
       for (const c of obs.codes) if (c >= 0) sizes[c] += 1;
       // Square, the groups on both axes and named alike, so Python reads a labelled matrix
@@ -45,8 +49,12 @@ export default function NeighborhoodsTask({ wb, unit, startOn }: TaskProps) {
       });
       const summary: NeighborhoodsSummary = {
         column, groups: obs.categories, sizes, neighbors: neighbors.count, coords, samples: within?.summary,
+        ...(preference && { shuffles: PREFERENCE_SHUFFLES }),
       };
-      const kept = await keepResult(wb.key, handle.tableKey, { table: square(r.z), count: square(r.counts) }, {
+      const kept = await keepResult(wb.key, handle.tableKey, {
+        table: square(r.z), count: square(r.counts),
+        ...(preference && { direction: square(preference.z), touching: square(preference.touching) }),
+      }, {
         kind: 'neighborhoods',
         title: `Neighborhood enrichment of ${column}`,
         method: `Neighbor-pair counts against every permutation of the labels${within ? ` within each ${within.summary.column}` : ''}, in closed form, as squidpy's nhood_enrichment`,
@@ -66,6 +74,7 @@ export default function NeighborhoodsTask({ wb, unit, startOn }: TaskProps) {
       <ColumnSelect handle={handle} wbKey={wb.key} value={column} onChange={setColumn} label="Groups" />
       <NeighborCount neighbors={neighbors} unit={unit} />
       <SampleSelect handle={handle} samples={samples} unit={unit} />
+      <label className="check"><input type="checkbox" checked={direction} onChange={(e) => setDirection(e.target.checked)} /> Also find who is surrounded by whom (slower)</label>
       <JobStatus job={job} label="Counting neighbors" />
       {problem && <p className="notice notice-danger">{problem}</p>}
       <button type="button" className="button button-primary" disabled={!column || samples.column === null || job.running} onClick={() => void run()}>Measure enrichment</button>
