@@ -54,6 +54,16 @@ describe('analysis ops', () => {
     expect(Array.from(labels)).toEqual([0, 0, 0, -1, -1]);
   });
 
+  it('finds niches within each sample and leaves out one too small', () => {
+    // Two samples on one origin, each of one type, and a third of a single cell.
+    const xy = Float32Array.from({ length: 82 }, (_, v) => (v % 2 ? 0 : (v >> 2) * 1));
+    const samples = Int32Array.from({ length: 41 }, (_, i) => (i === 40 ? 2 : i % 2));
+    const { labels, profiles } = ops.niches({ codes: samples.map((s) => s % 2), nCategories: 2, xy, samples, k: 3, nNiches: 2, seed: 0 }, silent);
+    expect(Array.from(labels.subarray(0, 40), (l) => l === labels[0])).toEqual(Array.from(samples.subarray(0, 40), (s) => s === 0));
+    expect(Array.from(profiles).sort()).toEqual([0, 0, 1, 1]);
+    expect(labels[40]).toBe(-1);
+  });
+
   it('posts throttled progress, then the result with its buffers listed for transfer', () => {
     const { matrix } = simulatedTypes(3, 300, 60, 10, 2);
     const messages = collect({ op: 'markersForAll', args: { matrix, codes: Int32Array.from({ length: 300 }, (_, c) => c % 3), nGroups: 3 } });

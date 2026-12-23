@@ -10,7 +10,7 @@ import { formatCount, formatDate, plural, RemoveButton } from '../app/ui';
 import { TissueThumb, tissueOf, type Paint, type Tissue } from '../charts/TissueThumb';
 import { describeError } from '../cirro/session';
 import { updateEncoding } from '../item/displayState';
-import { freeName, readCoords, readGenes, readMatrix } from '../tasks/data';
+import { freeName, readCoords, readGenes, readMatrix, type SamplesSummary } from '../tasks/data';
 import { JobStatus, writeObsColumn, type Column } from '../tasks/parts';
 import { useJob } from '../tasks/useJob';
 import type { Workbench } from '../workbench/workbench';
@@ -68,6 +68,12 @@ export function Stats({ stats }: { stats: Stat[] }) {
     </dl>
   );
 }
+
+/** The tile that says which samples the neighbors were kept to, for a run given them. */
+export const sampleStats = (samples: SamplesSummary | undefined, unit: string): Stat[] => (samples ? [{
+  label: 'Samples', value: samples.count,
+  note: `in ${samples.column}; neighbors within each${samples.left_out ? `. ${plural(samples.left_out, [unit, `${unit}s`])} left out: in no sample, or one too small` : ''}`,
+}] : []);
 
 export function Section({ title, note, children, actions }: { title: string; note?: ReactNode; children: ReactNode; actions?: ReactNode }) {
   return (
@@ -242,8 +248,10 @@ export function usePickedGene(wb: Workbench, gene: string | null): Float32Array 
 }
 
 /** Score a set of genes into a new column and show it on the tissue. */
-export function ScoreGenes({ wb, handle, genes, name, note, label }: {
+export function ScoreGenes({ wb, handle, genes, name, note, label, primary = false }: {
   wb: Workbench; handle: CheckpointHandle; genes: string[]; name: string; note: string; label: string;
+  // The main action of its panel, rather than one of a report's.
+  primary?: boolean;
 }) {
   const job = useJob();
   const [problem, setProblem] = useState<string | null>(null);
@@ -264,8 +272,8 @@ export function ScoreGenes({ wb, handle, genes, name, note, label }: {
   };
   return (
     <div className="score-genes">
-      <button type="button" className="button button-small" disabled={!genes.length || job.running} onClick={() => void run()}
-        title={genes.length ? `Each cell's mean expression of ${genes.join(', ')}, less that of genes expressed at similar levels (scanpy's score_genes)` : undefined}>
+      <button type="button" className={primary ? 'button button-primary' : 'button button-small'} disabled={!genes.length || job.running} onClick={() => void run()}
+        title={genes.length && !primary ? `Each cell's mean expression of ${genes.join(', ')}, less that of genes expressed at similar levels (scanpy's score_genes)` : undefined}>
         {label}
       </button>
       <JobStatus job={job} label="Scoring" />

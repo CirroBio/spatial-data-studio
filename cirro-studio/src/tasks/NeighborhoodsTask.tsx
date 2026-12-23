@@ -1,22 +1,24 @@
 // Neighborhood enrichment: how often cells of each group sit next to cells of each other
-// group, against shuffled labels (squidpy's nhood_enrichment). The run is kept with the
-// data and opens as its report.
+// group, against shuffled labels (squidpy's nhood_enrichment, its mean and spread over
+// every shuffle rather than a thousand). The run is kept with the data and opens as its
+// report.
 import { useState } from 'react';
-import { ENRICHMENT_PERMUTATIONS, SPATIAL_NEIGHBOURS } from '../analysis/defaults';
+import { SPATIAL_NEIGHBOURS } from '../analysis/defaults';
 import { describeError } from '../cirro/session';
 import type { NeighborhoodsSummary } from '../reports/NeighborhoodsReport';
 import { openReport } from '../reports/parts';
 import { keepResult, storableNames, type KeptTable } from '../reports/store';
-import { readCoords, readGroups } from './data';
-import { ColumnSelect, JobStatus } from './parts';
+import { readNeighborhoods } from './data';
+import { ColumnSelect, JobStatus, SampleSelect } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
-import { useSpatialTask } from './useSpatialTask';
+import { useSamples, useSpatialTask } from './useSpatialTask';
 
 const MAX_GROUPS = 60;
 
 export default function NeighborhoodsTask({ wb, unit }: TaskProps) {
   const { handle, session, coords } = useSpatialTask(wb);
+  const samples = useSamples(wb, coords);
   const [column, setColumn] = useState('');
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
@@ -24,10 +26,12 @@ export default function NeighborhoodsTask({ wb, unit }: TaskProps) {
   const run = async () => {
     setProblem(null);
     try {
-      const [obs, xy] = await job.prepare('Reading the groups and positions', Promise.all([readGroups(handle, column), readCoords(handle, coords)]));
+      const { groups: obs, xy, samples: within } = await job.prepare(
+        'Reading the groups and positions', readNeighborhoods(handle, column, coords, samples.column ?? '', SPATIAL_NEIGHBOURS),
+      );
       const n = obs.categories.length;
       if (n > MAX_GROUPS) throw new Error(`“${column}” has ${n} groups; this compares at most ${MAX_GROUPS}.`);
-      const r = await job.run('neighborhoodEnrichment', { codes: obs.codes, nCategories: n, xy });
+      const r = await job.run('neighborhoodEnrichment', { codes: obs.codes, nCategories: n, xy, samples: within?.codes });
       if (!r) return;
       const sizes = obs.categories.map(() => 0);
       for (const c of obs.codes) if (c >= 0) sizes[c] += 1;
@@ -39,14 +43,14 @@ export default function NeighborhoodsTask({ wb, unit }: TaskProps) {
         columns: Object.fromEntries(names.map((name, j) => [name, Float64Array.from(names, (_, i) => m[i * n + j])])),
       });
       const summary: NeighborhoodsSummary = {
-        column, groups: obs.categories, sizes, neighbors: SPATIAL_NEIGHBOURS, permutations: ENRICHMENT_PERMUTATIONS, coords,
+        column, groups: obs.categories, sizes, neighbors: SPATIAL_NEIGHBOURS, coords, samples: within?.summary,
       };
       const kept = await keepResult(wb.key, handle.tableKey, { table: square(r.z), count: square(r.counts) }, {
         kind: 'neighborhoods',
         title: `Neighborhood enrichment of ${column}`,
-        method: "Neighbor-pair counts against label permutations, as squidpy's nhood_enrichment",
+        method: `Neighbor-pair counts against every permutation of the labels${within ? ` within each ${within.summary.column}` : ''}, in closed form, as squidpy's nhood_enrichment`,
         about: `How often ${unit}s of each ${column} group have ${unit}s of each other group among their ${SPATIAL_NEIGHBOURS} nearest, against chance.`,
-        parameters: { cluster_key: column, neighbors: SPATIAL_NEIGHBOURS, permutations: ENRICHMENT_PERMUTATIONS },
+        parameters: { cluster_key: column, neighbors: SPATIAL_NEIGHBOURS, ...(within && { library_key: within.summary.column }) },
         summary,
       }, session?.displayName ?? '');
       openReport(kept.id);
@@ -59,9 +63,10 @@ export default function NeighborhoodsTask({ wb, unit }: TaskProps) {
     <div className="task-body">
       <p className="muted">Which groups sit next to each other on the tissue, and which keep apart.</p>
       <ColumnSelect handle={handle} wbKey={wb.key} value={column} onChange={setColumn} label="Groups" />
+      <SampleSelect handle={handle} samples={samples} unit={unit} />
       <JobStatus job={job} label="Counting neighbors" />
       {problem && <p className="notice notice-danger">{problem}</p>}
-      <button type="button" className="button button-primary" disabled={!column || job.running} onClick={() => void run()}>Measure enrichment</button>
+      <button type="button" className="button button-primary" disabled={!column || samples.column === null || job.running} onClick={() => void run()}>Measure enrichment</button>
     </div>
   );
 }

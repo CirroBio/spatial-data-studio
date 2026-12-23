@@ -1,6 +1,6 @@
 // One analysis at a time in a task panel: read its inputs, run it in the worker, show its
 // progress from the first click, let the user cancel it, and keep the error if it fails.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { runInBlocks, type BlockArgs, type GeneBlocks, type GeneTestOp } from '../analysis/blocks';
 import { runInWorker, type RunOptions } from '../analysis/client';
@@ -35,6 +35,19 @@ function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   });
 }
 
+// The jobs under way on the page, for a control that would close their task and so stop them.
+let runningJobs = 0;
+const runningListeners = new Set<() => void>();
+function countJob(change: 1 | -1) {
+  runningJobs += change;
+  runningListeners.forEach((l) => l());
+}
+const subscribeRunning = (l: () => void) => {
+  runningListeners.add(l);
+  return () => runningListeners.delete(l);
+};
+export const useAnalysisRunning = () => useSyncExternalStore(subscribeRunning, () => runningJobs > 0);
+
 const IDLE = { running: false, progress: 0, message: '', error: null as string | null };
 
 export function useJob(): Job {
@@ -45,6 +58,11 @@ export function useJob(): Job {
   const cancelled = useRef(false);
   // Leaving the task stops what it started.
   useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => {
+    if (!state.running) return;
+    countJob(1);
+    return () => countJob(-1);
+  }, [state.running]);
   const prepare = useCallback(async <T,>(message: string, work: Promise<T>): Promise<T> => {
     preparing.current = true;
     cancelled.current = false;

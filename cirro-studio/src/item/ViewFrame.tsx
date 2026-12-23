@@ -60,6 +60,7 @@ const typing = (t: EventTarget | null) => t instanceof HTMLElement && (t.isConte
 export interface Drawers {
   open: Open;
   toggle: (side: Side) => void;
+  show: (side: Side) => void;
   widths: { left: number; right: number };
   /** How much of the view's left and right edges the open drawers cover. */
   inset: { left: number; right: number };
@@ -73,14 +74,16 @@ export function useDrawers(working: boolean): Drawers {
   narrowRef.current = narrow;
   // On a narrow window the one pulled out last stays; the tasks drawer, when both are.
   const open = narrow && chosen.left && chosen.right ? { left: true, right: false } : chosen;
-  const toggle = useCallback((side: Side) => setOpen((o) => {
+  const move = useCallback((side: Side, out?: boolean) => setOpen((o) => {
     // From what is shown, so pushing one away on a narrow window doesn't bring the other out.
     const shown = narrowRef.current && o.left && o.right ? { left: true, right: false } : o;
-    const next = { ...shown, [side]: !shown[side] };
+    const next = { ...shown, [side]: out ?? !shown[side] };
     if (narrowRef.current && next[side]) next[side === 'left' ? 'right' : 'left'] = false;
     remember(next);
     return next;
   }), []);
+  const toggle = useCallback((side: Side) => move(side), [move]);
+  const show = useCallback((side: Side) => move(side, true), [move]);
   // Both away, or both back: the view alone for presenting, then the controls again.
   const toggleBoth = useCallback(() => setOpen((o) => {
     const shown = !(o.left || o.right);
@@ -106,7 +109,7 @@ export function useDrawers(working: boolean): Drawers {
     () => ({ left: open.left ? LEFT_WIDTH + GAP : 0, right: open.right ? RIGHT_WIDTH + GAP : 0 }),
     [open.left, open.right],
   );
-  return { open, toggle, widths: { left: LEFT_WIDTH, right: RIGHT_WIDTH }, inset };
+  return { open, toggle, show, widths: { left: LEFT_WIDTH, right: RIGHT_WIDTH }, inset };
 }
 
 const Chevron = ({ to }: { to: Side }) => (

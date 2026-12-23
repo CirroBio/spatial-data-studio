@@ -45,7 +45,7 @@ export function logNormalize(
 
 /** Index of each name in `m.genes`, matched exactly and then case-insensitively (so a
  * human-style symbol finds its mouse-style gene); -1 where neither matches. */
-export function geneIndex(m: ExpressionMatrix, names: string[]): number[] {
+export function geneIndex(m: Pick<ExpressionMatrix, 'genes'>, names: string[]): number[] {
   const exact = new Map<string, number>();
   const folded = new Map<string, number>();
   m.genes.forEach((gene, i) => {
@@ -86,17 +86,4 @@ export function geneMoments(m: ExpressionMatrix, transform?: (v: number) => numb
     variance[g] = n > 1 ? squares / (n - 1) : 0;
   }
   return { mean, variance };
-}
-
-/** Number of cells with a nonzero value, per gene. */
-export function cellsDetected(m: ExpressionMatrix): Int32Array {
-  const nGenes = m.genes.length;
-  const detected = new Int32Array(nGenes);
-  const { indptr, data } = m;
-  for (let g = 0; g < nGenes; g++) {
-    let count = 0;
-    for (let p = indptr[g]; p < indptr[g + 1]; p++) if (data[p] !== 0) count++;
-    detected[g] = count;
-  }
-  return detected;
 }

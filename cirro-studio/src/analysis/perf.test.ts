@@ -57,7 +57,7 @@ describe.skipIf(!process.env.ANALYSIS_PERF)('performance', () => {
     const m = randomCounts(n, 400, 0.1, 6);
     timed("moransI 200k × 400", () => moransI(m, neighbors, 6, { minCells: 10 }));
     const codes = Int32Array.from({ length: n }, () => Math.floor(random() * 15));
-    timed('neighborhoodEnrichment 200k, 15 types, 1000 permutations', () => neighborhoodEnrichment(codes, 15, neighbors, 6, 1000, 0));
+    timed('neighborhoodEnrichment 200k, 15 types', () => neighborhoodEnrichment(codes, 15, neighbors, 6));
     timed('niches 200k, 15 types, k=10, 10 niches', () => ops.niches({ codes, nCategories: 15, xy }, silent));
   }, LONG);
 });

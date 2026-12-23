@@ -13,10 +13,10 @@ import { SIZE_PRESETS } from '../figures/layout';
 import { keepFigure } from '../figures/spec';
 import { useDisplays } from '../item/displayState';
 import { useColorKey } from '../item/useColorField';
-import { readGroups } from '../tasks/data';
+import { readGroups, type SamplesSummary } from '../tasks/data';
 import { ResultTable, type Column } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
-import { DownloadCsv, FullTable, GroupCard, NO_COLOR, pct, Section, showOnTissue, Stats, useSaveFigure, useTissue } from './parts';
+import { DownloadCsv, FullTable, GroupCard, NO_COLOR, pct, sampleStats, Section, showOnTissue, Stats, useSaveFigure, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
 import { matrixOf, readResultTable } from './store';
 
@@ -27,9 +27,11 @@ export type NeighborhoodsSummary = {
   groups: string[];
   sizes: number[];
   neighbors: number;
-  permutations: number;
   // The positions the neighbors were found from.
   coords: string;
+  samples?: SamplesSummary;
+  // How many shuffles a run by an earlier version drew; now chance is over all of them.
+  permutations?: number;
 };
 
 type Pair = { a: number; b: number; z: number };
@@ -88,7 +90,7 @@ function NeighborsCard({ label, groups, index, size, total, colors, z, shares, t
         </table>
       )}>
       <p className="group-card-text">
-        {!Number.isFinite(own) ? <>Too few {unit}s to tell whether they keep together. </>
+        {!Number.isFinite(own) ? <>No shuffle of the labels changes how often its {unit}s are neighbors, so it has no z-score with itself. </>
           : own >= Z_NOTABLE ? <><strong>Keeps together</strong> (z {fmtZ(own)}). </>
           : own <= -Z_NOTABLE ? <><strong>Spreads out</strong> among other groups (z {fmtZ(own)}). </>
           : <><strong>Mixes with others</strong> (z {fmtZ(own)}). </>}
@@ -100,7 +102,7 @@ function NeighborsCard({ label, groups, index, size, total, colors, z, shares, t
 }
 
 export default function NeighborhoodsReport({ result, table, wb, handle, unit, width }: ReportProps) {
-  const { column, groups, sizes, neighbors, permutations, coords } = result.meta.summary as NeighborhoodsSummary;
+  const { column, groups, sizes, neighbors, permutations, coords, samples } = result.meta.summary as NeighborhoodsSummary;
   const { session } = useStudio();
   const field = `obs:${column}`;
   const version = wb.dataVersions[field] ?? 0;
@@ -181,7 +183,7 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
   const { state: figure, problem, run: saveFigure } = useSaveFigure(async () => {
     await keepFigure(wb.key, handle.tableKey, {
       title: result.meta.title,
-      caption: `z-scores of how often each pair of ${column} groups are neighbors (each ${unit}'s ${neighbors} nearest on the tissue) against ${formatCount(permutations)} shuffles of the labels: red, more often than chance; blue, less.`,
+      caption: `z-scores of how often each pair of ${column} groups are neighbors (each ${unit}'s ${neighbors} nearest on the tissue) against ${permutations === undefined ? 'every shuffle' : `${formatCount(permutations)} shuffles`} of the labels${samples ? ` within each ${samples.column}` : ''}: red, more often than chance; blue, less.`,
       created_by: session?.displayName ?? '',
       view: { kind: 'chart', chart: { type: 'heatmap', result: [...result.path, 'table'].join('/') } },
       width_mm: SIZE_PRESETS.single.widthMm,
@@ -213,12 +215,13 @@ export default function NeighborhoodsReport({ result, table, wb, handle, unit, w
         { label: 'Groups', value: n, note: `in ${column}` },
         { label: `${unit[0].toUpperCase()}${unit.slice(1)}s`, value: total, note: ungrouped > 0 ? `${formatCount(ungrouped)} more have no group` : undefined },
         { label: 'Neighbors', value: neighbors, note: `each ${unit}'s nearest on the tissue` },
-        { label: 'Permutations', value: permutations, note: 'shuffles of the labels' },
+        ...sampleStats(samples, unit),
+        ...(permutations === undefined ? [] : [{ label: 'Permutations', value: permutations, note: 'shuffles of the labels' }]),
         { label: 'Most together', value: together[0] ? pairLabel(together[0]) : 'none', note: together[0] && `z ${fmtZ(together[0].z)}` },
         { label: 'Most apart', value: apart[0] ? pairLabel(apart[0]) : 'none', note: apart[0] && `z ${fmtZ(apart[0].z)}` },
       ]} />
       <Section title="Who sits next to whom"
-        note={`Each square compares how often the row group's ${unit}s have the column group's among their ${neighbors} nearest neighbors with how often they would if the labels were shuffled: red, more often; blue, less; a z-score beyond ±${Z_NOTABLE} is unlikely to be chance. Red along the diagonal means a group's ${unit}s keep together. Hover a square for its z-score.`}
+        note={`Each square compares how often the row group's ${unit}s have the column group's among their ${neighbors} nearest neighbors with how often they would if the labels were shuffled${samples ? ` within each ${samples.column}` : ''}: red, more often; blue, less; a z-score beyond ±${Z_NOTABLE} is unlikely to be chance. Red along the diagonal means a group's ${unit}s keep together. Hover a square for its z-score.`}
         actions={(
           <span className="button-row">
             <button type="button" className="button button-small" onClick={() => showOnTissue(wb.key, field)}>Color the tissue by {column}</button>

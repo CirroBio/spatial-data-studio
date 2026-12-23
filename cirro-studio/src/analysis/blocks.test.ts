@@ -67,6 +67,10 @@ describe.each([['counts', counts], ['log-normalized values', lognormal], ['0/1 v
     const whole = ops.moransI({ matrix: copy(m), xy }, silent);
     expect(whole.length).toBeGreaterThan(BLOCK);
     expect(await runInBlocks('moransI', inBlocks(m), { xy })).toEqual(whole);
+    const samples = Int32Array.from({ length: N }, (_, i) => i % 2);
+    const within = ops.moransI({ matrix: copy(m), xy, samples }, silent);
+    expect(within).not.toEqual(whole);
+    expect(await runInBlocks('moransI', inBlocks(m), { xy, samples })).toEqual(within);
   });
 });
 

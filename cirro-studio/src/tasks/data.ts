@@ -1,7 +1,11 @@
 // What tasks read from an opened dataset, through the same reader the canvases use.
 import { arrowToColorSource, type CheckpointHandle, type ExpressionMatrix } from '@cirrobio/spatial-viewer';
+import type { AsyncReadable } from '@zarrita/storage';
+import * as zarr from 'zarrita';
 import type { GeneBlocks } from '../analysis/blocks';
+import { geneIndex } from '../analysis/matrix';
 import { formatCount } from '../app/ui';
+import { childNames, readString } from '../figures/spec';
 import { sharedLimit } from '../lib/async';
 import { baseOf } from '../workbench/workbench';
 
@@ -37,6 +41,62 @@ export async function readCoords(handle: CheckpointHandle, field: string): Promi
     xy[2 * i + 1] = Number(y.get(i));
   }
   return xy;
+}
+
+/** The column naming each cell's region when the positions in `coords` are each region's
+ * own, with nothing placing one region beside another: a table over several regions, read
+ * at `obsm['spatial']` (the stitched positions of one whose regions share a space have a
+ * key of their own). Those regions lie on top of one another, so an analysis of neighbors
+ * has to keep to each. Null when the cells share one space. The Analysis Workspace's
+ * `separate_regions_key` (backend/app/sessions/transform.py) is the same rule. */
+export async function separateRegions(store: Required<AsyncReadable>, handle: CheckpointHandle, coords: string): Promise<string | null> {
+  if (coords !== 'obsm:spatial') return null;
+  const attrs = `tables/${handle.tableKey}/uns/spatialdata_attrs`;
+  const names = await childNames(store, attrs);
+  if (!names.includes('region') || !names.includes('region_key')) return null;
+  // One region is a scalar; several are a list.
+  const region = await zarr.open.v3(zarr.root(store).resolve(`${attrs}/region`), { kind: 'array' });
+  if ((region.shape[0] ?? 1) < 2) return null;
+  const key = await readString(store, `${attrs}/region_key`);
+  return handle.fields.obs.some((f) => f.name === key && f.kind === 'categorical') ? key : null;
+}
+
+/** The samples an analysis of neighbors kept to, as its report says it. */
+export type SamplesSummary = {
+  column: string;
+  // How many were large enough to use, and the cells in none of them.
+  count: number;
+  left_out: number;
+};
+
+/** Each cell's sample in `column`, and what an analysis of each cell's `k` nearest
+ * neighbors makes of them: a sample of k cells or fewer is left out (`sampleKnn`). */
+export async function readSamples(handle: CheckpointHandle, column: string, k: number): Promise<{ codes: Int32Array; summary: SamplesSummary }> {
+  const { codes, categories } = await readGroups(handle, column);
+  const sizes = categories.map(() => 0);
+  for (const c of codes) if (c >= 0) sizes[c] += 1;
+  const used = sizes.filter((size) => size > k);
+  return { codes, summary: { column, count: used.length, left_out: codes.length - used.reduce((sum, size) => sum + size, 0) } };
+}
+
+/** What an analysis of the groups around each cell reads: the groups of `column`, the
+ * positions, and the samples in `sampleColumn` ('' for one sample). */
+export async function readNeighborhoods(handle: CheckpointHandle, column: string, coords: string, sampleColumn: string, k: number) {
+  if (column === sampleColumn) throw new Error(`“${column}” names the samples, so each sample holds only one of its groups. Choose another column of groups.`);
+  const [groups, xy, samples] = await Promise.all([
+    readGroups(handle, column), readCoords(handle, coords), sampleColumn ? readSamples(handle, sampleColumn, k) : undefined,
+  ]);
+  if (samples) {
+    const groupOf = new Map<number, number>();
+    const mixed = groups.codes.some((group, i) => {
+      const sample = samples.codes[i];
+      if (group < 0 || sample < 0) return false;
+      if (!groupOf.has(sample)) groupOf.set(sample, group);
+      return groupOf.get(sample) !== group;
+    });
+    if (!mixed) throw new Error(`Each sample in “${sampleColumn}” holds only one group of “${column}”, so no two groups can be neighbors. Choose another column of groups.`);
+  }
+  return { groups, xy, samples };
 }
 
 // The most nonzeros a matrix is held whole with. Each takes 8 bytes on the page and 8
@@ -185,6 +245,20 @@ export function readMatrix(key: string, handle: CheckpointHandle, onProgress?: (
     read.matrix.then(stop, stop);
   }
   return read.matrix;
+}
+
+/** The genes a typed or pasted list names, as the store spells them, and the entries it has
+ * no gene for. Entries are split at commas, semicolons, tabs and line breaks, and at spaces
+ * too unless the whole entry is a gene (a protein panel's markers can hold one). */
+export function matchGenes(list: string, names: string[]): { found: string[]; missing: string[] } {
+  const entries = list.split(/[,;\t\r\n]+/).map((entry) => entry.trim()).filter(Boolean);
+  const whole = geneIndex({ genes: names }, entries);
+  const asked = entries.flatMap((entry, i) => (whole[i] >= 0 ? [entry] : entry.split(/\s+/)));
+  const at = geneIndex({ genes: names }, asked);
+  return {
+    found: [...new Set(at.filter((g) => g >= 0))].map((g) => names[g]),
+    missing: [...new Set(asked.filter((_, i) => at[i] < 0))],
+  };
 }
 
 /** A column name not taken yet: `base`, else `base_2`, `base_3`… */

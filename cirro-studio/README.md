@@ -131,7 +131,8 @@ src/item/           an opened item: the store page (its views as tabs in ViewTab
                     the tasks and Display drawers over it, the bar over its top);
                     landing.ts is where a link naming a dataset but no item goes;
                     displayState.ts is how each opened store is being looked at
-src/tasks/          the task panels, each writing into the draft; an analysis keeps its run
+src/tasks/          the drawer's tasks, grouped by question in TaskList.tsx, and their
+                    panels, each writing into the draft; an analysis keeps its run
                     and opens its report
 src/reports/        each analysis's report, drawn from the result kept in uns (store.ts
                     writes and lists results; ReportView.tsx opens one by its kind); the

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cellsDetected, geneIndex, geneMoments, logNormalize, looksLikeCounts } from './matrix';
+import { geneIndex, geneMoments, logNormalize, looksLikeCounts } from './matrix';
 import { cscFromDense } from './testData';
 
 describe('matrix helpers', () => {
@@ -29,13 +29,12 @@ describe('matrix helpers', () => {
     expect(geneIndex(m, ['CD3E', 'cd3e', 'ACTB', 'Nope'])).toEqual([1, 0, 2, -1]);
   });
 
-  it('computes per-gene mean, sample variance and detection over all cells', () => {
+  it('computes per-gene mean and sample variance over all cells', () => {
     const m = cscFromDense([[1, 0], [3, 0], [0, 0], [0, 4]]);
     const { mean, variance } = geneMoments(m);
     expect(Array.from(mean)).toEqual([1, 1]);
     expect(variance[0]).toBeCloseTo(((0 ** 2 + 2 ** 2 + 1 + 1) / 3), 12);
     expect(variance[1]).toBeCloseTo((1 + 1 + 1 + 9) / 3, 12);
     expect(geneMoments(m, (v) => 2 * v).mean[1]).toBe(2);
-    expect(Array.from(cellsDetected(m))).toEqual([2, 1]);
   });
 });

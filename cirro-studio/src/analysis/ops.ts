@@ -1,7 +1,7 @@
 // The analyses the worker runs, by name. Expression ops log-normalize first when the
 // stored values look like raw counts; spatial ops build the kNN graph from positions.
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
-import { ENRICHMENT_PERMUTATIONS, MORAN_MIN_CELLS, NICHE_COUNT, NICHE_NEIGHBOURS, SPATIAL_NEIGHBOURS } from './defaults';
+import { MORAN_MIN_CELLS, NICHE_COUNT, NICHE_NEIGHBOURS, SPATIAL_NEIGHBOURS } from './defaults';
 import { highlyVariableGenes, pca } from './embedding';
 import { labelCount } from './labels';
 import { leiden } from './leiden';
@@ -10,7 +10,7 @@ import { knnGraph, umapConnectivities } from './neighbors';
 import { stage, type Progress } from './progress';
 import { compareGroups, markersForAll } from './rankGenes';
 import { scoreGenes } from './score';
-import { kmeans, moransI, neighborhoodEnrichment, nicheComposition, spatialKnn } from './spatial';
+import { kmeans, moransI, neighborhoodEnrichment, nicheComposition, sampleKnn, spatialKnn } from './spatial';
 import { transferables } from './transfer';
 
 export interface ClusterResult {
@@ -42,6 +42,14 @@ interface GeneTestArgs {
   cellTotals?: Float64Array | null;
 }
 
+/** Where the cells are, for an analysis of each cell's nearest neighbours. */
+interface NeighborArgs {
+  xy: Float32Array;
+  k?: number;
+  // Each cell's sample, when there are several: neighbours are found within it (sampleKnn).
+  samples?: Int32Array;
+}
+
 /** The values an expression analysis runs on: log-normalized when they look like counts.
  * The worker owns the matrix it was sent (client.ts), so it is normalized in place. */
 function analysisMatrix(m: ExpressionMatrix, cellTotals?: Float64Array | null): ExpressionMatrix {
@@ -58,28 +66,24 @@ export const ops = {
 
   spatialKnn: (args: { xy: Float32Array; k: number }, progress: Progress) => spatialKnn(args.xy, args.xy.length / 2, args.k, progress),
 
-  moransI: (args: GeneTestArgs & { xy: Float32Array; k?: number; minCells?: number }, progress: Progress) => {
-    const { matrix, xy, k = SPATIAL_NEIGHBOURS, minCells = MORAN_MIN_CELLS } = args;
-    const neighbors = spatialKnn(xy, matrix.nCells, k, stage(progress, 0, 0.1));
-    return moransI(analysisMatrix(matrix, args.cellTotals), neighbors, k, { minCells }, stage(progress, 0.1, 1));
+  moransI: (args: GeneTestArgs & NeighborArgs & { minCells?: number }, progress: Progress) => {
+    const { matrix, xy, samples, k = SPATIAL_NEIGHBOURS, minCells = MORAN_MIN_CELLS } = args;
+    const neighbors = sampleKnn(xy, matrix.nCells, k, samples, stage(progress, 0, 0.1));
+    return moransI(analysisMatrix(matrix, args.cellTotals), neighbors, k, { minCells, samples }, stage(progress, 0.1, 1));
   },
 
-  neighborhoodEnrichment: (
-    args: { codes: Int32Array; nCategories: number; xy: Float32Array; k?: number; permutations?: number; seed?: number },
-    progress: Progress,
-  ) => {
-    const { codes, nCategories, xy, k = SPATIAL_NEIGHBOURS, permutations = ENRICHMENT_PERMUTATIONS, seed = 0 } = args;
-    const neighbors = spatialKnn(xy, codes.length, k, stage(progress, 0, 0.1));
-    return neighborhoodEnrichment(codes, nCategories, neighbors, k, permutations, seed, stage(progress, 0.1, 1));
+  neighborhoodEnrichment: (args: NeighborArgs & { codes: Int32Array; nCategories: number }, progress: Progress) => {
+    const { codes, nCategories, xy, samples, k = SPATIAL_NEIGHBOURS } = args;
+    return neighborhoodEnrichment(codes, nCategories, sampleKnn(xy, codes.length, k, samples, progress), k, samples);
   },
 
   niches: (
-    args: { codes: Int32Array; nCategories: number; xy: Float32Array; k?: number; nNiches?: number; seed?: number },
+    args: NeighborArgs & { codes: Int32Array; nCategories: number; nNiches?: number; seed?: number },
     progress: Progress,
   ): NicheResult => {
-    const { codes, nCategories, xy, k = NICHE_NEIGHBOURS, nNiches = NICHE_COUNT, seed = 0 } = args;
+    const { codes, nCategories, xy, samples, k = NICHE_NEIGHBOURS, nNiches = NICHE_COUNT, seed = 0 } = args;
     const n = codes.length;
-    const neighbors = spatialKnn(xy, n, k, stage(progress, 0, 0.2));
+    const neighbors = sampleKnn(xy, n, k, samples, stage(progress, 0, 0.2));
     const composition = nicheComposition(codes, nCategories, neighbors, k);
     const kept: number[] = [];
     for (let i = 0; i < n; i++) if (composition.subarray(i * nCategories, (i + 1) * nCategories).some((f) => f > 0)) kept.push(i);

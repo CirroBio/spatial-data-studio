@@ -94,6 +94,13 @@ What an analysis opens as when it finishes: what was run and with which settings
 numbers that sum it up, its charts, a card for each group and the full table. It is kept
 with the data. [Reports](analyze.md#reports).
 
+## Sample
+
+One piece of tissue among several in the same dataset, such as one image of a set or one
+core of an array, named by an [annotation](#annotation). Analyses of each cell's neighbors
+keep to one sample at a time when you choose that annotation.
+[Analyze in the browser](analyze.md#the-analyses).
+
 ## Section
 
 A tissue section: the thin slice of tissue an instrument measured, and what you look at

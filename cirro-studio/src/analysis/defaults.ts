@@ -6,8 +6,6 @@
 export const SPATIAL_NEIGHBOURS = 6;
 // Genes detected in fewer cells than this are not tested for Moran's I.
 export const MORAN_MIN_CELLS = 10;
-// squidpy's `nhood_enrichment` default.
-export const ENRICHMENT_PERMUTATIONS = 1000;
 // Cellular neighbourhoods as Schürch et al. (2020, Cell): windows of the 10 nearest
 // cells, clustered into 10 neighbourhood types.
 export const NICHE_NEIGHBOURS = 10;

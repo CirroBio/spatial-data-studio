@@ -8,6 +8,12 @@ compute it. What it makes is kept with the data: in the
 
 ## The analyses
 
+The drawer groups them by the question they answer. Click a group's name to fold it away;
+the app remembers which you fold. An analysis of the tissue around each cell says how many
+neighbors it looks at.
+
+### Annotate
+
 - **Label cells**: draw around cells and name them, into a new column (*labels* unless you
   name another) or one you have. With the lasso, drag around the cells (each loop adds to
   the selection when you let go) or click point by point; or drag a circle, ellipse, square
@@ -30,30 +36,79 @@ compute it. What it makes is kept with the data: in the
   **Download the cell table** (the spot table, for spots) in the same panel: a row per
   cell with its name, position and every annotation it has, from the version you're
   looking at, unsaved changes included. Add columns to it and load it back.
+- **Cell annotations**: every grouping and value the cells carry. Color the tissue by one,
+  or remove one from the next version.
+- **Score a gene set**: one value per cell for a list of genes you type or paste in. See
+  [Score a gene set](#score-a-gene-set).
+
+### Cell types
+
 - **Find clusters**: Leiden clustering the way scanpy does it by default. Counts are
   normalized and log-transformed, the most variable genes go into a PCA, and Leiden
   works on the cells' nearest-neighbor graph. Resolution is yours to set. The report
   shows each cluster's size and where it is, and how much of the variation the PCA's
   components hold.
+- **Marker genes**: each group of a column against all the others. The report shows
+  every group's strongest markers in one dot plot, then a card per group: its size,
+  where its cells are, and what marks it.
 - **Compare groups**: a Wilcoxon test of every gene between two groups. A group can be a
   category of any column or the cells you selected on the tissue. A column with more
   than 100 groups, such as one of cell IDs, can't be compared. The report shows the
   volcano beside maps of where the two groups are, and each side's strongest genes.
-- **Marker genes**: each group of a column against all the others. The report shows
-  every group's strongest markers in one dot plot, then a card per group: its size,
-  where its cells are, and what marks it.
-- **Spatially variable genes**: Moran's I of every gene over each cell's six nearest
-  neighbors on the tissue. The report maps the strongest genes, and sorts the strongest
-  60 into spatial patterns: genes whose maps look alike.
-- **Neighborhood enrichment**: how often each pair of groups are neighbors, against
-  shuffled labels. The report shows the heatmap, the pairs that sit together and apart
-  most, and a card per group saying which groups it neighbors.
+
+### Tissue organization
+
 - **Cellular niches**: each cell's mix of groups among its nearest neighbors, clustered
   into niches and written as a new column. The report shows what each niche is made of
   and where it is.
+- **Composition**: opens the **Composition** tab, which counts the cells of each group. See
+  [Compare composition](#compare-composition).
+
+### Who is near whom
+
+- **Neighborhood enrichment**: how often each pair of groups are neighbors, against
+  what shuffling the labels would give. The report shows the heatmap, the pairs that sit
+  together and apart most, and a card per group saying which groups it neighbors.
+
+### Spatial genes
+
+- **Spatially variable genes**: Moran's I of every gene over each cell's six nearest
+  neighbors on the tissue. The report maps the strongest genes, and sorts the strongest
+  60 into spatial patterns: genes whose maps look alike.
+
+### Groups and samples
 
 An analysis that works on groups starts on the column the tissue is colored by, when
 that column has groups (at least two, and no more than 100); choose another as you like.
+
+**Cellular niches**, **Neighborhood enrichment** and **Spatially variable genes** look at
+each cell's neighbors, so a dataset that holds several
+[samples](glossary.md#sample) needs one more choice: under **Samples**, the column that
+names them. Neighbors are then found within each sample, never across two, and each is
+compared with chance or with the average in its own sample. A dataset whose samples were
+acquired separately and share no coordinates, so that they lie on top of one another,
+starts with that column chosen; the × beside it treats everything as one sample. Without a
+column, cells of samples that overlap or touch count as neighbors. The report says how many
+samples were used, and how many cells were left out because they are in no sample or in one
+with too few cells to have that many neighbors.
+
+<details>
+<summary>How the samples are found and used</summary>
+
+**Samples** starts on the table's `region_key` column when the table annotates more than
+one region and the tissue is drawn from `obsm['spatial']`, as a steinbock dataset is. A
+table whose regions share a space, such as a CosMx slide's fields of view, is drawn from
+its stitched coordinates and starts with none. An Analysis Workspace's cellular
+neighborhoods and proximity test follow the same rule.
+
+A sample is used when it has more cells than the number of neighbors asked for. Neighborhood
+enrichment shuffles the labels within each sample. Moran's I measures each cell against its
+own sample's mean, so a gene that is only higher in one sample than another does not count
+as a pattern. Niches are clustered over all samples together, so one niche can appear in
+several. The gene patterns still compare maps drawn over all the samples at once, which
+overlap when the samples do. The column is kept with the result as `library_key`.
+
+</details>
 
 <details>
 <summary>What Import annotations reads and writes</summary>
@@ -96,7 +151,7 @@ groups**, **Marker genes** and **Spatially variable genes** still run on them, r
 few hundred genes at a time, and give the same results. Each run reads the matrix again
 (twice, if it holds counts), so expect a minute or more: 3.4 GB for the public AtlasXomics
 stomach sections.
-**Find clusters** and **Score** need every gene at once, and say that they can't run.
+**Find clusters** and scoring a gene set need every gene at once, and say that they can't run.
 
 <details>
 <summary>Which matrices are read in parts</summary>
@@ -161,19 +216,25 @@ chart can be saved as a figure.
 
 ## Score a gene set
 
+**Score a gene set**, under **Annotate** in the task drawer, takes a list of genes
+separated by commas, spaces or lines, in any case. It says how many the dataset has and
+names the ones it doesn't. Name the column, and **Score the genes** gives each cell one
+value, as scanpy's `score_genes` does: its mean expression of the genes, less that of
+genes expressed at similar levels. The score is a new column, and the tissue is colored by
+it. When the name is taken, the new column gets a number after it.
+
 Where a report shows genes that go together (a group's markers, the genes higher on one
 side of a comparison, a spatial pattern), **Score** turns its top 25, or as many as pass
-the cutoffs, into one value per cell, as scanpy's `score_genes` does: each cell's mean
-expression of the genes, less that of genes expressed at similar levels. The score is a
-new column, and the tissue is colored by it.
+the cutoffs, into the same kind of score.
 
 ## Keep a figure
 
-**Save as a figure**, in the task drawer, takes the view open now, the tissue or the cell
-map, with its colors and framing. **Download** saves it as a 300 dpi PNG, a PDF or an SVG
-of what is between the drawers, one column (89 mm), two columns (183 mm) or a 16:9 slide
-wide, and the task names the file it downloaded; a download of the tissue has a scale bar
-when the data is in microns. **Keep with the data** saves the figure with the version
+**Save as a figure**, the camera over the tissue and the cell map beside **Fit to data**,
+opens in the task drawer; it waits while an analysis runs, since opening it would stop the
+run. It takes the view open now, the tissue or the cell map, with its colors and framing.
+**Download** saves it as a 300 dpi PNG, a PDF or an SVG of what is between the drawers, one
+column (89 mm), two columns (183 mm) or a 16:9 slide wide, and the task names the file it
+downloaded; a download of the tissue has a scale bar when the data is in microns. **Keep with the data** saves the figure with the version
 instead. A long legend takes more columns before the page grows, and a page stops at
 240 mm: groups that still don't fit are left out of the legend, and the task says how many.
 A color of more than 100 groups has no legend. A color by a number has a colorbar over the
@@ -206,9 +267,14 @@ with what Python gives on the same data, with these differences:
   different seeds differ from each other; the number of clusters is much the same.
 - The most variable genes are exactly the number asked for; scanpy also keeps genes
   tied at the cutoff. The PCA takes at most 5,000 of them.
-- Permutation z-scores (neighborhood enrichment) and gene-set scores draw their random
-  samples differently from numpy, so they differ from squidpy's and scanpy's by
-  sampling noise.
+- Neighborhood enrichment's z-scores are exact: they use the mean and spread over every
+  possible shuffle of the labels, worked out by formula, where squidpy draws 1,000
+  shuffles. The two differ by the noise in squidpy's draw.
+- With **Samples** chosen, enrichment is squidpy's with that column as its `library_key`.
+  Moran's I compares each cell with its own sample's mean, where squidpy compares it with
+  the mean of all cells.
+- Gene-set scores draw their random genes differently from numpy, so they differ from
+  scanpy's by sampling noise.
 - A composition's tests agree with `scipy.stats.chi2_contingency(..., correction=False)`
   on each pair's 2 × 2 table. An Analysis Workspace's *Region composition* runs one
   chi-square test of the whole table instead, which says whether the mix differs
