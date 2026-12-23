@@ -9,6 +9,7 @@ export {
 // ---- Canvases ---------------------------------------------------------------
 export { default as SpatialCanvas, type SpatialCanvasControls } from './canvas/SpatialCanvas';
 export { default as EmbeddingCanvas, type EmbeddingCanvasControls } from './canvas/EmbeddingCanvas';
+export { default as DeckCanvas } from './canvas/DeckCanvas';
 
 // ---- The host contract ------------------------------------------------------
 export {
@@ -85,6 +86,7 @@ export {
 // ---- Fetch plumbing the DataSource implementations share --------------------
 export { ApiError } from './lib/apiError';
 export { fetchWhenIdle } from './lib/fetchWhenIdle';
+export { networkRetry } from './lib/retryNetworkError';
 export { formatError } from './lib/format';
 export { reportError, setErrorSink } from './lib/errors';
 export { countPointsInRings, indicesInRings, pointInRing } from './lib/pointInPolygon';

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { Project } from '@cirrobio/api-client';
+import { registry } from 'zarrita';
 import { describeError, type CirroSession } from '../cirro/session';
 import type { ProjectAccess } from '../data/collection';
 import { openedStoreProject, usePublicProjects } from '../data/publicProjects';
@@ -12,7 +13,12 @@ import { collectionFor, refId, StudioProvider, type ProjectRef } from './studio'
 
 // The map and the item pages carry the WebGL and Zarr code; the shell paints first.
 const MapView = lazy(() => import('../map/MapView'));
-const ItemPage = lazy(() => import('../item/ItemPage'));
+// The decoder of a store's chunks loads with the page, rather than once the store has opened
+// and asks for it. Failing here, it is asked for again by the read that needs it.
+const ItemPage = lazy(() => {
+  registry.get('zstd')?.().catch(() => undefined);
+  return import('../item/ItemPage');
+});
 const AddData = lazy(() => import('../add/AddData'));
 
 const lastProjectKey = (tenantId: string) => appKey(`last-project.${tenantId}`);

@@ -1,5 +1,6 @@
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
+import { makeTable, Table } from 'apache-arrow';
 import { describe, expect, it, vi } from 'vitest';
 import type { CheckpointHandle, SpatialDisplaySpec } from '@cirrobio/spatial-viewer';
 import { carryDisplays, currentDisplay, setDisplay, settleEmbedding, showDisplay, showEmbedding, takeFit, useDisplays, type Displays } from './displayState';
@@ -12,10 +13,10 @@ const TISSUE = {
 const HANDLE = { appState: { displays: [TISSUE] }, fields: { obs: [], obsm: [] }, source: {} } as unknown as CheckpointHandle;
 
 // Opened through its hook, as the page opens it.
-async function open(key: string): Promise<SpatialDisplaySpec> {
+async function open(key: string, handle = HANDLE): Promise<SpatialDisplaySpec> {
   const seen: { displays: Displays | null } = { displays: null };
   function Probe() {
-    seen.displays = useDisplays(key, HANDLE);
+    seen.displays = useDisplays(key, handle);
     return null;
   }
   createRoot(document.createElement('div')).render(createElement(Probe));
@@ -56,6 +57,45 @@ describe('showing a figure on the canvas', () => {
     showDisplay(key, { ...tissue, viewport });
     expect(currentDisplay(key, tissue).viewport).toEqual(viewport);
     expect(takeFit(key, 'spatial')).toBe(false);
+  });
+});
+
+describe('the color a store opens with', () => {
+  // `counts` are the groups of each column; those in `text` are only known by reading them.
+  const colorOf = async (key: string, counts: Record<string, number>, saved: string | null, text: string[] = []) => {
+    const read: string[] = [];
+    const getFieldData = async (path: string) => {
+      const column = path.slice('obs:'.length);
+      read.push(column);
+      const categories = Array.from({ length: counts[column] }, (_, i) => `group ${i}`);
+      const codes = makeTable({ code: Int32Array.from(categories.keys()) });
+      codes.schema.metadata.set('kind', 'categorical').set('categories', JSON.stringify(categories));
+      return codes as Table;
+    };
+    const handle = {
+      appState: { displays: [{ ...TISSUE, encoding: { color_by: saved } }] },
+      fields: { obs: Object.keys(counts).map((name) => ({ name, kind: 'categorical' })), obsm: [] },
+      source: { getFieldData },
+      countGroups: async (column: string) => (text.includes(column) ? null : counts[column]),
+    } as unknown as CheckpointHandle;
+    const tissue = await open(key, handle);
+    await new Promise((resolve) => setTimeout(resolve));
+    return { color: currentDisplay(key, tissue).encoding.color_by, read };
+  };
+
+  it('is the first column with a useful number of groups, over one with a single group', async () => {
+    expect(await colorOf('one-group', { region: 1, cell_id: 5000, tile: 900, leiden: 12, sample: 3 }, 'obs:region', ['cell_id']))
+      .toEqual({ color: 'obs:leiden', read: [] });
+  });
+
+  it('is a grouping written as plain text, when no other column has a useful number of groups', async () => {
+    expect((await colorOf('text', { region: 1, cell_type: 5 }, 'obs:region', ['cell_type'])).color).toBe('obs:cell_type');
+    expect((await colorOf('one-text', { region: 1, leiden: 12 }, 'obs:region', ['region'])).color).toBe('obs:leiden');
+  });
+
+  it('is the one saved, when it sorts the cells into groups or holds something else', async () => {
+    expect((await colorOf('grouped', { leiden: 12, sample: 3 }, 'obs:sample')).color).toBe('obs:sample');
+    expect((await colorOf('identified', { cell_id: 5000, leiden: 12 }, 'obs:cell_id', ['cell_id'])).color).toBe('obs:cell_id');
   });
 });
 

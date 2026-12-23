@@ -507,7 +507,7 @@ def run_plot(session, fn, injected: list | None = None, bound: dict | None = Non
     from . import kernel
     adata = session.active_table()
     env = kernel.run_custom_plot(fn, injected if injected is not None else [adata], bound or {},
-                                  adata, session.sdata)
+                                  adata)
     if env["status"] == "failed":
         return CallResult(status="failed", error=env.get("error"), log=env.get("log", ""))
     return CallResult(status=env["status"], log=env.get("log", ""),

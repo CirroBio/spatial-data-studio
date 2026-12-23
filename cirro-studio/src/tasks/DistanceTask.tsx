@@ -44,19 +44,22 @@ export default function DistanceTask({ wb, unit }: TaskProps) {
     if (!from || !follow) return;
     setProblem(null);
     try {
-      const [members, xy, within, groups, reader] = await job.prepare('Reading the positions', Promise.all([
-        membership(handle, from, follow, selection.cells), readCoords(handle, coords),
-        samples.column ? readSamples(handle, samples.column, 0) : undefined,
-        column ? readGroups(handle, column) : undefined,
-        storeReader(storeOf(wb.key)),
-      ]));
-      if (groups && groups.categories.length > MAX_GROUPS) {
-        throw new Error(`“${column}” has ${groups.categories.length} groups; this counts at most ${MAX_GROUPS}.`);
-      }
-      const target = members.map((m) => Number(m === 1));
-      const followed = members.map((m) => Number(m === 2));
-      const nTarget = target.reduce((sum, v) => sum + v, 0);
-      if (!nTarget) throw new Error(`No ${unit}s are in ${groupLabel(from)}, so there is nothing to measure from.`);
+      const readInputs = async () => {
+        const [members, xy, within, groups, reader] = await Promise.all([
+          membership(handle, from, follow, selection.cells), readCoords(handle, coords),
+          samples.column ? readSamples(handle, samples.column, 0) : undefined,
+          column ? readGroups(handle, column) : undefined,
+          storeReader(storeOf(wb.key)),
+        ]);
+        if (groups && groups.categories.length > MAX_GROUPS) {
+          throw new Error(`“${column}” has ${groups.categories.length} groups; this counts at most ${MAX_GROUPS}.`);
+        }
+        const target = members.map((m) => Number(m === 1));
+        const nTarget = target.reduce((sum, v) => sum + v, 0);
+        if (!nTarget) throw new Error(`No ${unit}s are in ${groupLabel(from)}, so there is nothing to measure from.`);
+        return { target, nTarget, followed: members.map((m) => Number(m === 2)), xy, within, groups, reader };
+      };
+      const { target, nTarget, followed, xy, within, groups, reader } = await job.prepare('Reading the positions', readInputs());
       const distance = await job.run('distanceToNearest', { xy, target, samples: within?.codes });
       if (!distance) return;
       const { edges, band, sizes } = distanceBands(distance, followed, DISTANCE_BANDS);

@@ -11,7 +11,7 @@ from .registry.introspect import REGISTRY
 from .registry.reader_paths import reader_namespace
 from .sessions.manager import SessionManager
 from .sessions.presence import PRESENCE, clean_name
-from .sessions import save_request
+from .sessions import compute_pool, save_request
 from .sessions.session import (SessionBusyError, SessionLoadingError, SessionLockedError,
                                SessionNotFoundError, SessionReadOnlyError)
 from .transport.sse import BUS
@@ -60,9 +60,10 @@ async def lifespan(app: FastAPI):
 
 def _submit_prewarm_tasks():
     """Warm the menu lists that are otherwise paid on first open (readers are
-    already built by REGISTRY.build above). Best-effort and off the event loop —
-    see prewarm.py."""
+    already built by REGISTRY.build above), and the compute worker the first job
+    otherwise waits for. Best-effort and off the event loop — see prewarm.py."""
     PREWARM.submit("datasets", lambda: datasets.list_datasets(data_roots()))
+    PREWARM.submit("compute pool", compute_pool.prewarm)
 
 
 async def _resource_loop():
@@ -177,7 +178,8 @@ async def create_session(body: dict):
         if source.get("kind") == "load":
             sess = await in_executor(get_manager().create_from_load, source["path"], name, load_id)
         elif source.get("kind") == "read":
-            sess = get_manager().create_from_read(
+            sess = await in_executor(
+                get_manager().create_from_read,
                 {"namespace": reader_namespace(source), "function": source["function"],
                  "params": source.get("params", {})}, name)
         else:
@@ -417,19 +419,16 @@ async def figure(sid: str, plot_id: str, fmt: str = "svg"):
 
 
 # ---- displays --------------------------------------------------------------
-# Both take the session's write lock, which a save holds the read side of for a whole
-# multi-GB zip and a raster re-tile holds for minutes: off the event loop, or one
-# display edit stalls every route and the SSE stream until it is granted.
 @app.post("/api/sessions/{sid}/displays")
 async def add_display(sid: str, spec: dict):
-    spec = await in_executor(get_writable_session(sid).add_display, spec)
+    spec = get_writable_session(sid).add_display(spec)
     BUS.publish("display.updated", {"session_id": sid, "display_id": spec["id"], "spec": spec})
     return spec
 
 
 @app.put("/api/sessions/{sid}/displays/{display_id}")
 async def update_display(sid: str, display_id: str, spec: dict):
-    if not await in_executor(get_writable_session(sid).update_display, display_id, spec):
+    if not get_writable_session(sid).update_display(display_id, spec):
         raise HTTPException(404, "display not found")
     BUS.publish("display.updated", {"session_id": sid, "display_id": display_id, "spec": spec})
     return {"ok": True}

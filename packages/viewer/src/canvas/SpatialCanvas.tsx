@@ -1,5 +1,4 @@
 import { useState, useEffect, useMemo, useCallback, useRef, type ReactNode } from 'react';
-import DeckGL from '@deck.gl/react';
 import { ScatterplotLayer, PathLayer } from '@deck.gl/layers';
 import { LinearInterpolator } from '@deck.gl/core';
 import type { Layer, OrthographicViewState, PickingInfo } from '@deck.gl/core';
@@ -8,6 +7,7 @@ import { useArrowField } from '../data/useArrowField';
 import { fetchWhenIdle } from '../lib/fetchWhenIdle';
 import { countPointsInRings, indicesInRings } from '../lib/pointInPolygon';
 import { reportError } from '../lib/errors';
+import { formatError } from '../lib/format';
 import { isSpatialDisplay, type SpatialDisplaySpec, type ImageInfo, type ObsField } from '../types';
 import { useCanvasHost, useDisplayEditor } from './canvas-host';
 import type { ShapeAnnotation, ShapeGeometry, ShapeKind } from '../schemas/annotations';
@@ -15,6 +15,7 @@ import { textGeometryAt } from '../schemas/annotations';
 import { boundarySets, geometryFromDrag, applyHandleDrag, translateGeometry, shapeCentroid, shapeHandles } from '../lib/shapeAnnotations';
 import { selectionShapeRing } from '../lib/selectionShapes';
 import { useSelectionShape } from './useSelectionShape';
+import DeckCanvas from './DeckCanvas';
 import { useArrowPositions } from './useArrowPositions';
 import { useVivImageLayer } from './useVivImageLayer';
 import { useCanvasViewState, shapesFetchZoomThreshold } from './useCanvasViewState';
@@ -26,7 +27,9 @@ import { worldToPixelAffine, affineScale, wx, wy } from './imageAffine';
 import { buildSpotLayer, estimateMeanSpacing } from './buildSpotLayer';
 import { useCellReadout } from './useCellReadout';
 import { PLOT_BACKGROUNDS, SELECTION_COLORS, rgbToHex } from './colorUtils';
-import { buildShapeAnnotationLayers, buildShapeHandleLayer, buildDragPreviewLayers } from './buildShapeAnnotationLayers';
+import {
+  buildArrowheadLayers, buildDragPreviewLayers, buildShapeHandleLayer, buildShapeOutlineLayers, buildShapeTextLayers,
+} from './buildShapeAnnotationLayers';
 import { buildLassoLayers } from './buildLassoLayers';
 import { useColorField } from './useColorField';
 import { useSnapshotHandler } from './useSnapshotHandler';
@@ -35,7 +38,7 @@ import { useImageChannels, type Channel, type ChannelPatch } from './useImageCha
 import Minimap from './Minimap';
 import { FlipOrthographicView } from './FlipOrthographicView';
 import { colorByLabel } from './colorBy';
-import { LoadingCue, ChannelLegend, CellColorLegend, CellReadout, DrawHint, ImageTileStatus, OverlayFrame } from './CanvasOverlays';
+import { LoadingCue, ChannelLegend, CellColorLegend, CellReadout, DrawHint, ImageTileStatus, OverlayFrame, ReadFailure, readFailureMessage } from './CanvasOverlays';
 import { CANVAS_PLACEHOLDER, CANVAS_ROOT } from './overlayStyles';
 import { SPATIAL_ENCODING_DEFAULTS, showImageDefault } from '../defaults';
 
@@ -141,11 +144,11 @@ export default function SpatialCanvas({
   const coordsPath = display.encoding.coords;
   const coordsVersion = dataVersions[coordsPath] ?? 0;
 
-  const { table: coordsTable, loading: coordsLoading } = useArrowField(coordsPath, coordsVersion);
-  const { colorByPath, colorTable, colorLoading } = useColorField(display.encoding.color_by, dataVersions);
+  const { table: coordsTable, loading: coordsLoading, error: coordsError } = useArrowField(coordsPath, coordsVersion);
+  const { colorByPath, colorTable, colorLoading, colorError } = useColorField(display.encoding.color_by, dataVersions);
 
   const [imageInfo, setImageInfo] = useState<ImageInfo | null>(null);
-  const [imageInfoFailed, setImageInfoFailed] = useState(false);
+  const [imageError, setImageError] = useState<string | null>(null);
 
   // When the display has an image, the canvas works in that image's pixel coordinate
   // space so Viv's MultiscaleImageLayer renders natively (the image sits at its own
@@ -157,12 +160,16 @@ export default function SpatialCanvas({
   // reframes the scene. Note: point radii are in world units, so `radiusScale`
   // (= px per world unit) rescales them into the pixel frame.
   const pixelAffine = (display.encoding.image_layer && imageInfo?.pixel_to_world) || null;
-  const worldToPixelMat = useMemo(() => {
-    if (!pixelAffine) return undefined;
-    const [A, B, C, D, E, F] = worldToPixelAffine(pixelAffine);
-    return new Matrix4([A, D, 0, 0, B, E, 0, 0, 0, 0, 1, 0, C, F, 0, 1]);
+  const worldToPixel = useMemo(
+    () => (pixelAffine ? worldToPixelAffine(pixelAffine) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pixelAffine?.join(',')]);
+    [pixelAffine?.join(',')],
+  );
+  const worldToPixelMat = useMemo(() => {
+    if (!worldToPixel) return undefined;
+    const [A, B, C, D, E, F] = worldToPixel;
+    return new Matrix4([A, D, 0, 0, B, E, 0, 0, 0, 0, 1, 0, C, F, 0, 1]);
+  }, [worldToPixel]);
   const radiusScale = pixelAffine ? 1 / affineScale(pixelAffine) : 1;
   const toWorld = useCallback(
     (c: number[]): [number, number] =>
@@ -225,7 +232,7 @@ export default function SpatialCanvas({
 
   // The lasso (a ring dragged out, or clicked out a vertex at a time) is shared by
   // region-labeling and subsetting; the shape-annotation editor (canvasMode === 'shapes')
-  // uses a separate drag/handle interaction — see buildShapeAnnotationLayers and the
+  // uses a separate drag/handle interaction — see buildShapeAnnotationLayers.ts and the
   // shape drag handlers below.
   const lassoMode = !!regions && (canvasMode === 'regions' || canvasMode === 'subset');
   const selectionTool = regions?.selectionTool ?? 'lasso';
@@ -244,9 +251,12 @@ export default function SpatialCanvas({
   // Count cells inside the drawn region (union of committed rings + the closeable
   // in-progress ring) so the Regions/Subset action buttons can show n=…. Points and
   // rings are both in world coords (draw captures apply toWorld), so the test is direct.
+  // Keyed on the setters, not on `regions`: a host that keeps the result makes a new
+  // `regions` for it, which would test every cell a second time.
+  const setRegionCellCount = regions?.setRegionCellCount;
+  const setRegionCellIndices = regions?.setRegionCellIndices;
   useEffect(() => {
-    if (!regions) return;
-    const { setRegionCellCount, setRegionCellIndices } = regions;
+    if (!setRegionCellCount || !setRegionCellIndices) return;
     const rings = [
       ...polygons,
       ...(placedSelectionRing ? [placedSelectionRing] : []),
@@ -268,14 +278,14 @@ export default function SpatialCanvas({
     }
     setRegionCellCount(countPointsInRings(positions.positions, positions.numRows, rings));
     setRegionCellIndices(null);
-  }, [source, positions, polygons, currentRing, placedSelectionRing, regions]);
+  }, [source, positions, polygons, currentRing, placedSelectionRing, setRegionCellCount, setRegionCellIndices]);
 
   const overlayInset = host.overlayInset;
   const fitInset = useMemo(() => overlayInset && { ...overlayInset, flipX: invertX }, [overlayInset, invertX]);
   const { containerRef, canvasSize, viewState, setViewState, fitToData } = useCanvasViewState({
     positions,
     imageInfo,
-    imageInfoFailed,
+    imageInfoFailed: imageError !== null,
     showImage,
     display,
     inset: fitInset,
@@ -482,7 +492,7 @@ export default function SpatialCanvas({
   // frees; without this a single 503 here leaves imageInfo null and the image blank,
   // since nothing else re-runs this effect after the session becomes ready.
   // On terminal failure (503 beyond fetchWhenIdle's retries, any other error) the
-  // error is surfaced and `imageInfoFailed` lets useCanvasViewState fall through to
+  // error is surfaced and `imageError` lets useCanvasViewState fall through to
   // the world-space spot-bounds fit instead of "Initializing canvas..." forever. No
   // retry after that: the view is by then framed in world space, and a late-arriving
   // affine would shift every layer out from under the camera. A fresh attempt happens
@@ -491,7 +501,7 @@ export default function SpatialCanvas({
   // affine applied.
   useEffect(() => {
     setImageInfo(null);
-    setImageInfoFailed(false);
+    setImageError(null);
     const element = display.encoding.image_layer;
     if (!element || !source) return;
     const controller = new AbortController();
@@ -499,7 +509,7 @@ export default function SpatialCanvas({
       .then((info) => { if (!controller.signal.aborted) setImageInfo(info); })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        setImageInfoFailed(true);
+        setImageError(formatError(err));
         reportError('Tissue image failed to load', err);
       });
     return () => controller.abort();
@@ -731,10 +741,23 @@ export default function SpatialCanvas({
   // Shape annotations render whenever they exist, independent of the active tab;
   // the drag-in-progress override keeps the persisted-shape layer showing the
   // live position instead of stale data while a handle is being dragged.
-  const shapeOverrides = (shapeDragTarget?.kind === 'handle' || shapeDragTarget?.kind === 'translate') && shapeDragPreview
-    ? { [shapeDragTarget.shapeId]: shapeDragPreview }
-    : {};
-  const shapeLayers = buildShapeAnnotationLayers(shapeAnnotations, shapeOverrides, worldPerScreenPixel, worldToPixelMat, radiusScale);
+  const drawnShapes = useMemo(() => {
+    if (!shapeDragPreview || !shapeDragTarget || shapeDragTarget.kind === 'create') return shapeAnnotations;
+    return shapeAnnotations.map((s) => (s.id === shapeDragTarget.shapeId ? { ...s, geometry: shapeDragPreview } : s));
+  }, [shapeAnnotations, shapeDragTarget, shapeDragPreview]);
+  const shapeOutlineLayers = useMemo(
+    () => buildShapeOutlineLayers(drawnShapes, { modelMatrix: worldToPixelMat, pickable: shapesMode }),
+    [drawnShapes, worldToPixelMat, shapesMode],
+  );
+  const arrowheadLayers = useMemo(
+    () => buildArrowheadLayers(drawnShapes, worldPerScreenPixel, worldToPixelMat),
+    [drawnShapes, worldPerScreenPixel, worldToPixelMat],
+  );
+  const shapeTextLayers = useMemo(
+    () => buildShapeTextLayers(drawnShapes, radiusScale, { modelMatrix: worldToPixelMat, pickable: shapesMode }),
+    [drawnShapes, radiusScale, worldToPixelMat, shapesMode],
+  );
+  const shapeLayers = [...shapeOutlineLayers, ...arrowheadLayers, ...shapeTextLayers];
 
   if (shapesMode) {
     const selectedShape = shapeAnnotations.find((s) => s.id === selectedShapeId);
@@ -785,17 +808,22 @@ export default function SpatialCanvas({
     [invertX, invertY, controller],
   );
 
+  const readFailure = readFailureMessage(coordsError, colorError, colorByName)
+    ?? (showImage && imageError ? `The tissue image couldn't be read: ${imageError}` : null);
+
   if (!viewState) {
     return (
       <div ref={containerRef} style={CANVAS_PLACEHOLDER}>
-        {coordsLoading ? 'Loading spatial coordinates...' : 'Initializing canvas...'}
+        {coordsLoading ? 'Loading spatial coordinates...'
+          : coordsError ? <span role="alert">{readFailure}</span>
+          : 'Initializing canvas...'}
       </div>
     );
   }
 
   return (
     <div ref={containerRef} style={{ ...CANVAS_ROOT, backgroundColor: PLOT_BACKGROUNDS[bg] }}>
-      <DeckGL
+      <DeckCanvas
         views={views}
         viewState={viewState as unknown as Record<string, OrthographicViewState>}
         onViewStateChange={({ viewState: vs }) => {
@@ -818,7 +846,7 @@ export default function SpatialCanvas({
         }
       />
 
-      <CellReadout at={readout.at} title={legendTitle} source={colorSource} colors={colors} />
+      {readout.onHover && <CellReadout show={readout.show} view={viewState} title={legendTitle} source={colorSource} colors={colors} />}
 
       <OverlayFrame inset={host.overlayInset}>
       {/* The inset draws a server-composited thumbnail or the cell scatter; a serverless
@@ -828,7 +856,7 @@ export default function SpatialCanvas({
           imageUrl={minimapImageUrl}
           positions={positions}
           colors={colors}
-          worldToCanvas={pixelAffine ? worldToPixelAffine(pixelAffine) : null}
+          worldToCanvas={worldToPixel}
           extent={minimapExtent}
           viewport={{ target: [(viewState.target as number[])[0], (viewState.target as number[])[1]], zoom }}
           canvasSize={canvasSize}
@@ -843,6 +871,8 @@ export default function SpatialCanvas({
       )}
 
       <LoadingCue coordsLoading={coordsLoading} colorLoading={colorLoading} boundariesLoading={polygonsLoading} />
+
+      <ReadFailure message={readFailure} />
 
       <ImageTileStatus progress={tileProgress} />
 

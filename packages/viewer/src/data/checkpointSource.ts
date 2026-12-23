@@ -23,7 +23,7 @@ import {
 } from '../types';
 import { applyAffineXy } from '../canvas/imageAffine';
 import { afterThisTask } from '../lib/afterThisTask';
-import { retryNetworkError } from '../lib/retryNetworkError';
+import { networkRetry } from '../lib/retryNetworkError';
 import { sanitizeSvg } from '../lib/sanitizeSvg';
 import { SHAPE_ANNOTATIONS_ELEMENT } from '../lib/shapeAnnotations';
 import type { ShapeAnnotation } from '../schemas/annotations';
@@ -32,8 +32,8 @@ import type { ShapeIndexEntry, ShapeReader } from './parquetShapes';
 import type { DataSource, ElementInventory, ImageLoader, LocalCategorical } from './types';
 import { estimateNonzerosThrough, readDenseMatrixLayout, readMatrixThrough, type Port } from './expressionMatrix';
 import { type FolderAccess, HostSignedFolderStore } from './folderStore';
-import { readGroupAttrs, readTyped, type Root } from './zarrRead';
-import { ZipRangeStore, type RangeReadOptions } from './zipStore';
+import { readGroupAttrs, readTyped, readValues, type Root } from './zarrRead';
+import { TailReader, ZipRangeStore, type RangeReadOptions } from './zipStore';
 import {
   autoDisplays, cellIndexOf, childrenOf, type Contents, deriveSidecar, UnrenderableStoreError,
 } from './plainSpatialData';
@@ -80,6 +80,7 @@ export class RangeGetReader {
   private refreshing: Promise<string> | null = null;
   private pending: PendingRead[] = [];
   private flushScheduled = false;
+  private readonly retry = networkRetry();
 
   constructor(url: string, private readonly refreshUrl?: CheckpointUrlRefresher) {
     this.url = url;
@@ -112,7 +113,7 @@ export class RangeGetReader {
 
   async getLength(): Promise<number> {
     if (this.length === undefined) {
-      const res = await retryNetworkError(() => this.fetchRange('bytes=0-0'), () => false);
+      const res = await this.retry(() => this.fetchRange('bytes=0-0'));
       if (!res.ok) throw new Error(`length probe failed for ${this.url}: ${res.status} ${res.statusText}`);
       const contentRange = res.headers.get('content-range'); // "bytes 0-0/<total>"
       const total = contentRange?.split('/')[1];
@@ -185,7 +186,7 @@ export class RangeGetReader {
         }
       }
     };
-    await retryNetworkError(readRest, () => waiting.every((m) => m.signal?.aborted));
+    await this.retry(readRest, () => waiting.every((m) => m.signal?.aborted), () => received);
     // A span reaching past the end of the file comes back short, and so do the reads at
     // its end.
     for (const m of waiting) m.resolve(span.slice(m.offset - offset, Math.min(received, m.offset - offset + m.size)));
@@ -298,9 +299,7 @@ async function readStringColumn(root: Root, path: string): Promise<string[]> {
 }
 
 async function readStrings(root: Root, path: string): Promise<string[]> {
-  const arr = await zarr.open.v3(root.resolve(path), { kind: 'array' });
-  const chunk = await zarr.get(arr);
-  return globalThis.Array.from(chunk.data as ArrayLike<unknown>, String);
+  return globalThis.Array.from(await readValues(root, path) as ArrayLike<unknown>, String);
 }
 
 // A single slice of a 1-D array — the CSC mirror's per-gene span. zarrita fetches
@@ -332,6 +331,9 @@ export interface CheckpointHandle {
   // Each cell's name (the obs index), or with `column`, that obs column's values as text:
   // what a table of cells from elsewhere is matched against.
   readCellLabels(column?: string): Promise<string[]>;
+  // How many groups a categorical obs column sorts the cells into, from metadata alone;
+  // null for any other column, plain text among them, whose groups only its values tell.
+  countGroups(column: string): Promise<number | null>;
   // The `tables/<key>` the source reads, so a host can point another AnnData reader
   // at the same table.
   tableKey: string;
@@ -348,17 +350,17 @@ export async function openZarrStore(
   target: string | File, refreshUrl?: CheckpointUrlRefresher, folder?: FolderAccess,
 ): Promise<Required<AsyncReadable>> {
   if (typeof target !== 'string') return new ZipRangeStore(new BlobReader(target));
-  if (!isFolderUrl(target)) return new ZipRangeStore(new RangeGetReader(target, refreshUrl));
+  if (!isFolderUrl(target)) return new ZipRangeStore(new TailReader(new RangeGetReader(target, refreshUrl)));
   return limitRequests(retryReads(folder ? await HostSignedFolderStore.open(folder) : new FetchStore(target)));
 }
 
 // A folder store reads each response whole, so a retry covers a body that breaks partway.
 function retryReads(store: Required<AsyncReadable>): Required<AsyncReadable> {
+  const retry = networkRetry();
   return {
-    get: (key, options) =>
-      retryNetworkError(() => store.get(key, options), () => options?.signal?.aborted ?? false),
+    get: (key, options) => retry(() => store.get(key, options), () => options?.signal?.aborted ?? false),
     getRange: (key, range, options) =>
-      retryNetworkError(() => store.getRange(key, range, options), () => options?.signal?.aborted ?? false),
+      retry(() => store.getRange(key, range, options), () => options?.signal?.aborted ?? false),
   };
 }
 
@@ -461,9 +463,12 @@ export async function openCheckpointStore(
 
   // var_names back a gene's column index and the gene picker; a few thousand short
   // strings, read once.
-  let varNames: string[] | null = null;
-  const varNamesOnce = async (): Promise<string[]> => {
-    if (varNames === null) varNames = await readStringColumn(root, `tables/${table}/var/_index`);
+  let varNames: Promise<string[]> | null = null;
+  const varNamesOnce = (): Promise<string[]> => {
+    if (!varNames) {
+      varNames = readStringColumn(root, `tables/${table}/var/_index`);
+      varNames.catch(() => { varNames = null; });
+    }
     return varNames;
   };
 
@@ -568,7 +573,11 @@ export async function openCheckpointStore(
       const key = fieldPath.slice(separator + 1);
 
       if (element === 'obsm') {
-        return readObsm(root, table, key, worldKey, sidecar.coords_transform[table]);
+        const coords = await readObsm(root, table, key, worldKey, sidecar.coords_transform[table]);
+        // Once the cells can be drawn: picking a gene then waits for its values alone. A
+        // failure is met again, and reported, by the pick.
+        varNamesOnce().catch(() => undefined);
+        return coords;
       }
       if (element === 'obs') return readObs(root, table, key);
       if (element === 'X') {
@@ -706,7 +715,12 @@ export async function openCheckpointStore(
     return (await readObsValues(root, table, column)).map(String);
   }
 
-  return { source, appState, figures: sidecar.figures ?? {}, fields, readShapeAnnotations, readCellLabels, tableKey: table };
+  async function countGroups(column: string): Promise<number | null> {
+    const path = `tables/${table}/obs/${column}`;
+    return childrenOf(contents, path).includes('categories') ? arrayLength(root, `${path}/categories`) : null;
+  }
+
+  return { source, appState, figures: sidecar.figures ?? {}, fields, readShapeAnnotations, readCellLabels, countGroups, tableKey: table };
 }
 
 // The inventory the Color By / obsm pickers read, in the shape `GET /api/sessions/{id}`
@@ -836,8 +850,9 @@ async function readObs(root: Root, table: string, key: string): Promise<Table> {
     return withMetadata(makeTable({ value: numbers }), new Map([['kind', 'numeric']]));
   }
   if (node.kind === 'group') {
-    const categories = await readStrings(root, `${path}/categories`);
-    const codes = await readTyped(root, `${path}/codes`, Int32Array);
+    const [categories, codes] = await Promise.all([
+      readStrings(root, `${path}/categories`), readTyped(root, `${path}/codes`, Int32Array),
+    ]);
     return withMetadata(makeTable({ code: codes }), new Map([
       ['kind', 'categorical'],
       ['categories', JSON.stringify(categories)],

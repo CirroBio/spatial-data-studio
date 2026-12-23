@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
 import * as arrow from 'apache-arrow';
-import type { ScatterPositions } from './useArrowPositions';
+import { columnValues, type ScatterPositions } from './useArrowPositions';
 import { buildCategoricalPalette, buildNumericColormap, defaultColorLimits, hexToRgb } from './colorUtils';
 
 // Above this many distinct levels a categorical coloring is meaningless (the
@@ -27,24 +27,16 @@ export type ColorLegend =
 export function arrowToColorSource(table: arrow.Table | null): ColorSource | null {
   if (!table) return null;
   const meta = table.schema.metadata;
-  const n = table.numRows;
   if (meta?.get('kind') === 'categorical') {
     const codeCol = table.getChild('code');
     const catJson = meta.get('categories');
     if (!codeCol || !catJson) return null;
     const categories = JSON.parse(catJson) as string[];
-    const codes = new Int32Array(n);
-    for (let i = 0; i < n; i++) codes[i] = codeCol.get(i) as number;
-    return { kind: 'categorical', codes, categories };
+    return { kind: 'categorical', codes: new Int32Array(columnValues(codeCol)), categories };
   }
   const valueCol = table.getChild('value');
   if (!valueCol) return null;
-  const values = new Float32Array(n);
-  for (let i = 0; i < n; i++) {
-    const v = valueCol.get(i);
-    values[i] = v == null ? NaN : Number(v);
-  }
-  return { kind: 'numeric', values };
+  return { kind: 'numeric', values: new Float32Array(columnValues(valueCol)) };
 }
 
 interface Params {

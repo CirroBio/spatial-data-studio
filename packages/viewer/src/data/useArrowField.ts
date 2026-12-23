@@ -81,6 +81,8 @@ export function useArrowField(
       })
       .catch((err: unknown) => {
         if (controller.signal.aborted) return;
+        // What is loaded is another field, or an older version of this one.
+        setTable(null);
         setError(formatError(err));
         setLoading(false);
       });

@@ -29,11 +29,10 @@ export default function AcrossTask({ wb, unit, startOn }: TaskProps) {
     setProblem(null);
     try {
       const [{ groups, xy, samples: within }, reader] = await job.prepare('Reading the groups and positions', Promise.all([
-        readNeighborhoods(handle, column, coords, samples.column ?? '', 1), storeReader(storeOf(wb.key)),
+        readNeighborhoods(handle, column, coords, samples.column ?? '', 1, MAX_GROUPS), storeReader(storeOf(wb.key)),
       ]));
       const names = groups.categories;
       const n = names.length;
-      if (n > MAX_GROUPS) throw new Error(`“${column}” has ${n} groups; this compares at most ${MAX_GROUPS}.`);
       const r = await job.run('acrossDistances', { codes: groups.codes, nCategories: n, xy, samples: within?.codes, reach, rings: ACROSS_RINGS });
       if (!r) return;
       const sizes = names.map(() => 0);

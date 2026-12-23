@@ -26,10 +26,14 @@ export default function MarkersTask({ wb, unit, startOn }: TaskProps) {
   const run = async () => {
     setProblem(null);
     try {
-      const obs = await readGroups(handle, column);
-      if (obs.categories.length > MAX_GROUPS) throw new Error(`“${column}” has ${obs.categories.length} groups; that looks like an identifier column.`);
-      if (obs.categories.length < 2) throw new Error(`“${column}” has only one group, so there is nothing to set it apart from. Choose a column that divides the ${unit}s.`);
-      const expression = await job.prepare('Reading the expression matrix', readExpression(wb.key, handle, job.prepareProgress));
+      const readInputs = async () => {
+        const groups = await readGroups(handle, column);
+        const n = groups.categories.length;
+        if (n > MAX_GROUPS) throw new Error(`“${column}” has ${n} groups; that looks like an identifier column.`);
+        if (n < 2) throw new Error(`“${column}” has only one group, so there is nothing to set it apart from. Choose a column that divides the ${unit}s.`);
+        return { obs: groups, expression: await readExpression(wb.key, handle, job.prepareProgress) };
+      };
+      const { obs, expression } = await job.prepare('Reading the expression matrix', readInputs());
       const tests = await job.testGenes('markersForAll', expression, { codes: obs.codes, nGroups: obs.categories.length });
       if (!tests) return;
       const sizes = obs.categories.map(() => 0);

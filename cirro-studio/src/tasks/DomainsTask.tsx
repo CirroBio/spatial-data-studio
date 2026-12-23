@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { DOMAIN_WEIGHT, SPATIAL_NEIGHBOURS } from '../analysis/defaults';
 import { describeError } from '../cirro/session';
 import { keepClusters } from './clusters';
-import { freeName, readCoords, readMatrix, readSamples } from './data';
+import { freeName, keepGraph, readCoords, readForGraph, readSamples } from './data';
 import { JobStatus, NeighborCount, ResolutionField, SampleSelect } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -27,18 +27,19 @@ export default function DomainsTask({ wb, unit }: TaskProps) {
   const run = async () => {
     setProblem(null);
     try {
-      const [xy, within, matrix] = await job.prepare('Reading the expression matrix', Promise.all([
+      const [xy, within, from] = await job.prepare('Reading the expression matrix', Promise.all([
         readCoords(handle, coords), samples.column ? readSamples(handle, samples.column, neighbors) : undefined,
-        readMatrix(wb.key, handle, job.prepareProgress),
+        readForGraph(wb.key, handle, job.prepareProgress),
       ]));
-      const result = await job.run('domains', { matrix, xy, samples: within?.codes, k: neighbors, resolution, spatialWeight: weight });
+      const result = await job.run('domains', { ...from, xy, samples: within?.codes, neighbors, resolution, spatialWeight: weight });
       if (!result) return;
+      keepGraph(wb.key, result);
       const column = name.trim();
       await keepClusters(
         wb.key, handle, result, Array.from({ length: result.nClusters }, (_, i) => `D${i + 1}`),
         `spatial domains, resolution ${resolution}, location weight ${weight}`,
         {
-          column, resolution, genes_total: matrix.genes.length, pca_key: null, umap_key: null,
+          column, resolution, genes_total: handle.fields.var_names_count, pca_key: null, umap_key: null,
           domains: { neighbors, weight, coords, samples: within?.summary },
         },
         {

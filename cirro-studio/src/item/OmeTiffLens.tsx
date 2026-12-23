@@ -2,11 +2,10 @@
 // pyramid in the lens: the first channels tinted and composited, contrast taken from
 // the coarsest level.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import DeckGL from '@deck.gl/react';
 import { OrthographicView, type Layer } from '@deck.gl/core';
 import { getChannelStats, loadOmeTiff } from '@vivjs/loaders';
 import { MultiscaleImageLayer } from '@vivjs/layers';
-import { CHANNEL_COLORS, hexToRgb } from '@cirrobio/spatial-viewer';
+import { CHANNEL_COLORS, DeckCanvas, hexToRgb } from '@cirrobio/spatial-viewer';
 import { useSize } from '../lib/useSize';
 
 export const MAX_CHANNELS = 6;
@@ -87,7 +86,7 @@ export function OmeTiffLens({ image, channels }: { image: OpenedImage; channels:
     <div className="lens-canvas" ref={ref} role="figure"
       aria-label={shownNames.length ? `Image, showing ${shownNames.join(', ')}` : 'Image, no channels shown'}>
       {viewState && (
-        <DeckGL views={new OrthographicView({ id: 'image', controller: true })} viewState={viewState as never}
+        <DeckCanvas views={new OrthographicView({ id: 'image', controller: true })} viewState={viewState as never}
           onViewStateChange={({ viewState: v }) => setViewState(v as Record<string, unknown>)} layers={layers} />
       )}
     </div>

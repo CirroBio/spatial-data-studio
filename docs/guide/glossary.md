@@ -149,7 +149,7 @@ images and cell boundaries. Opening a store is what shows a section. A
 
 What tasks have made since you last saved, shown in a bar at the bottom of the page.
 They are kept in this browser, so a reload loses nothing, until you save them as a
-version or discard them. [Save a version](cirro.md#save-a-version).
+version or discard them, and are shared by every tab open on the dataset. [Save a version](cirro.md#save-a-version).
 
 ## Version
 

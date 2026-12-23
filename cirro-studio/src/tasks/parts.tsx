@@ -1,6 +1,6 @@
 // Pieces the task panels share: a job's progress, choosing a column or a group of cells,
 // writing a column into the draft, and a sortable result table.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildColorLegend, type CheckpointHandle } from '@cirrobio/spatial-viewer';
 import { ObsFieldSelect } from '@cirrobio/studio-ui';
 import { formatCount } from '../app/ui';
@@ -131,6 +131,8 @@ export async function membership(handle: CheckpointHandle, a: GroupSpec, b: Grou
     }
     const obs = await readGroups(handle, g.column);
     const code = obs.categories.indexOf(g.category);
+    // -1 is also the code of the cells in no group.
+    if (code < 0) throw new Error(`“${g.column}” no longer has a group “${g.category}”. Choose the group again.`);
     for (let i = 0; i < n; i++) if (obs.codes[i] === code) mask[i] = 1;
     return mask;
   };
@@ -155,7 +157,10 @@ export function GroupPicker({ handle, wbKey, value, onChange, label, allowRest }
   const [tooMany, setTooMany] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const columns = handle.fields.obs.filter((f) => f.kind === 'categorical');
+  // The column chosen last: a slower read of one chosen before it is not its groups.
+  const wanted = useRef(column);
   const chooseColumn = async (c: string) => {
+    wanted.current = c;
     setColumn(c);
     setCategories([]);
     setTooMany(null);
@@ -165,12 +170,13 @@ export function GroupPicker({ handle, wbKey, value, onChange, label, allowRest }
     if (!c) return;
     try {
       const groups = await readGroups(handle, c);
+      if (wanted.current !== c) return;
       // Past the tissue's cap on colors, a column names cells (IDs, barcodes) rather than
       // grouping them.
       if (buildColorLegend(groups, undefined)?.kind === 'too-many-categories') setTooMany(groups.categories.length);
       else setCategories(groups.categories);
     } catch (e) {
-      setProblem(describeError(e));
+      if (wanted.current === c) setProblem(describeError(e));
     }
   };
   // Start on the grouping the tissue is colored by, until something is chosen.

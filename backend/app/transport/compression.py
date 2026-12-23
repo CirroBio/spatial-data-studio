@@ -19,8 +19,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # Only these content types are buffered and gzipped. WebP/PNG tiles, the raster
 # octet-stream chunks, SVG/PDF figures, zip snapshots, and text/event-stream are
-# deliberately absent so they stream through byte-for-byte.
-_COMPRESSIBLE_PREFIXES = ("application/vnd.apache.arrow.stream", "application/json")
+# deliberately absent so they stream through byte-for-byte. The value is the gzip level:
+# over a 140,000-cell table's columns and outlines, level 1 takes a fifth of level 6's
+# time and sends a sixth more bytes.
+_GZIP_LEVELS = {"application/vnd.apache.arrow.stream": 1, "application/json": 6}
 
 
 def _accepts_gzip(accept_encoding: str) -> bool:
@@ -57,10 +59,9 @@ def _accepts_gzip(accept_encoding: str) -> bool:
 
 
 class SelectiveGZipMiddleware:
-    def __init__(self, app: ASGIApp, minimum_size: int = 500, level: int = 6) -> None:
+    def __init__(self, app: ASGIApp, minimum_size: int = 500) -> None:
         self.app = app
         self.minimum_size = minimum_size
-        self.level = level
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or not _accepts_gzip(Headers(scope=scope).get("accept-encoding", "")):
@@ -69,15 +70,16 @@ class SelectiveGZipMiddleware:
 
         start_message: Message = {}
         chunks: list[bytes] = []
+        level: int | None = None
         compress = False
 
         async def send_wrapper(message: Message) -> None:
-            nonlocal compress
+            nonlocal compress, level
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(raw=message["headers"])
-                ctype = headers.get("content-type", "")
-                compressible = ctype.startswith(_COMPRESSIBLE_PREFIXES)
-                if compressible:
+                ctype = headers.get("content-type", "").partition(";")[0]
+                level = _GZIP_LEVELS.get(ctype)
+                if level is not None:
                     # These types have two representations on the wire, so a shared
                     # cache must key them apart whichever way *this* response goes: an
                     # identity body sent without the header (too small to compress, a
@@ -88,7 +90,7 @@ class SelectiveGZipMiddleware:
                     headers.add_vary_header("Accept-Encoding")
                 compress = (message["status"] == 200
                             and "content-encoding" not in headers
-                            and compressible)
+                            and level is not None)
                 if not compress:
                     await send(message)
                     return
@@ -116,7 +118,7 @@ class SelectiveGZipMiddleware:
             # event loop, stalling every concurrent request for the whole compress
             # (multi-MB Arrow cell streams take seconds). zlib releases the GIL, so
             # a worker thread frees the loop for the duration.
-            compressed = await anyio.to_thread.run_sync(gzip.compress, body, self.level)
+            compressed = await anyio.to_thread.run_sync(gzip.compress, body, level)
             headers = MutableHeaders(raw=start_message["headers"])
             headers["content-encoding"] = "gzip"
             headers["content-length"] = str(len(compressed))

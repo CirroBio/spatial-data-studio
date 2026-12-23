@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { geneIndex, geneMoments, logNormalize, looksLikeCounts } from './matrix';
+import { geneIndex, geneMoments, logNormalize, looksLikeCounts, requireFinite } from './matrix';
 import { cscFromDense } from './testData';
 
 describe('matrix helpers', () => {
@@ -22,6 +22,23 @@ describe('matrix helpers', () => {
       [6.813544750213623, 6.813544750213623, 8.422102928161621, 7.911424160003662, 6.813544750213623],
     ];
     scanpy.forEach((row, c) => row.forEach((v, g) => expect(dense[c][g]).toBeCloseTo(v, 5)));
+  });
+
+  it('leaves a cell whose stored values are all 0 at 0', () => {
+    const m = cscFromDense([[2, 1], [3, 4]]);
+    m.data.fill(0, 1, 2);
+    m.data.fill(0, 3, 4);
+    expect([...logNormalize(m).data].map((v) => v > 0)).toEqual([true, false, true, false]);
+  });
+
+  it.each([NaN, Infinity, -Infinity])('names the gene that holds %s', (bad) => {
+    // g1 stores nothing, so the bad value's place is where both g1 and g2 start.
+    const m = cscFromDense([[1, 0, 1], [2, 0, 3]], ['CD3E', 'CD4', 'MS4A1']);
+    expect(() => requireFinite(m)).not.toThrow();
+    m.data[2] = bad;
+    expect(() => requireFinite(m)).toThrow(`such as ${bad} in gene MS4A1`);
+    m.data[1] = bad;
+    expect(() => requireFinite(m)).toThrow('in gene CD3E');
   });
 
   it('finds genes exactly first, then ignoring case', () => {

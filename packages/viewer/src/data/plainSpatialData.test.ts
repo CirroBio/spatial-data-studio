@@ -12,7 +12,7 @@ import {
   IDENTITY, autoDisplays, cellIndexOf, deriveSidecar, elementTransforms, invert,
   multiply, reconcileImage, transformToAffine, UnrenderableStoreError, type Affine3, type Contents,
 } from './plainSpatialData';
-import { openCheckpoint } from './checkpointSource';
+import { openCheckpoint, openCheckpointStore } from './checkpointSource';
 
 const PX_PER_UM = 4.7;
 const xy = (name: string) => ({ name, axes: [{ name: 'x' }, { name: 'y' }] });
@@ -62,6 +62,12 @@ async function plainStore({ withTable = true } = {}) {
     setStrings(store, 'tables/table/obs/_index', ['cell-a', 'cell-b']);
     const ids = await zarr.create(root.resolve('tables/table/obs/cell_id'), { shape: [2], chunkShape: [2], dtype: 'int64' });
     await zarr.set(ids, null, { data: new BigInt64Array([0n, 1n]), shape: [2], stride: [1] });
+    await zarr.create(root.resolve('tables/table/obs/cluster'), { attributes: { 'encoding-type': 'categorical' } });
+    setStrings(store, 'tables/table/obs/cluster/categories', ['tumor', 'stroma', 'immune']);
+    const codes = await zarr.create(root.resolve('tables/table/obs/cluster/codes'), { shape: [2], chunkShape: [2], dtype: 'int8' });
+    await zarr.set(codes, null, { data: new Int8Array([1, 0]), shape: [2], stride: [1] });
+    setStrings(store, 'tables/table/obs/barcode', ['AAAC', 'AAAG']);
+    setStrings(store, 'tables/table/var/_index', ['ACTA2', 'EPCAM']);
     const spots = await zarr.create(root.resolve('tables/table/obsm/spatial'), { shape: [2, 2], chunkShape: [2, 2], dtype: 'float64' });
     await zarr.set(spots, null, { data: new Float64Array([0, 0, 100, 100]), shape: [2, 2], stride: [2, 1] });
   }
@@ -232,6 +238,31 @@ describe('deriveSidecar on a plain store', () => {
     warn.mockRestore();
   });
 
+  it('reads the spots, the images and the boundary footers together', async () => {
+    const { root, raw, contents, rootAttrs } = await plainStore();
+    // Nothing answers until everything has been asked for.
+    const asked: string[] = [];
+    let answer!: () => void;
+    const answered = new Promise<void>((resolve) => { answer = resolve; });
+    const { get, getRange } = raw;
+    raw.get = async (key) => {
+      asked.push(key);
+      await answered;
+      return get(key);
+    };
+    raw.getRange = async (key, range) => {
+      asked.push(key);
+      await answered;
+      return getRange(key, range);
+    };
+    const sidecar = deriveSidecar(root, raw, contents, rootAttrs);
+    await vi.waitFor(() => expect(asked).toEqual(expect.arrayContaining([
+      '/tables/table/obsm/spatial/c/0/0', '/images/dapi/s0/c/0/0/0', '/shapes/cells/shapes.parquet', '/shapes/nuclei/shapes.parquet',
+    ])));
+    answer();
+    expect(Object.keys((await sidecar).images)).toEqual(['dapi']);
+  });
+
   it('reads element transforms keyed by coordinate system', async () => {
     const { root } = await plainStore();
     const attrs = (await (await zarr.open.v3(root.resolve('shapes/cells'), { kind: 'group' })).attrs) as Record<string, unknown>;
@@ -271,6 +302,41 @@ describe('autoDisplays', () => {
     const [spatial, ...rest] = autoDisplays({ obsm: [{ name: 'spatial' }], images: [] }, []);
     expect(rest).toHaveLength(0);
     expect(spatial.encoding).toMatchObject({ color_by: null, image_layer: null });
+  });
+});
+
+describe('openCheckpointStore', () => {
+  /** An open store, and the keys read from it since. */
+  async function openLogged() {
+    const { raw } = await plainStore();
+    const get = vi.spyOn(raw, 'get');
+    const handle = await openCheckpointStore(raw, 'plain');
+    get.mockClear();
+    return { handle, get, keys: () => get.mock.calls.map(([key]) => key as string) };
+  }
+
+  it("counts a categorical's groups, and none in any other column, without reading either", async () => {
+    const { handle, keys } = await openLogged();
+    expect(await handle.countGroups('cluster')).toBe(3);
+    expect(await handle.countGroups('cell_id')).toBeNull();
+    expect(await handle.countGroups('barcode')).toBeNull();
+    expect(keys()).toEqual([]);
+  });
+
+  it('reads gene names once the coordinates have landed, and once for everyone who asks', async () => {
+    const NAMES = '/tables/table/var/_index/c/0';
+    const { handle, keys } = await openLogged();
+    await handle.source.getFieldData('obsm:spatial');
+    await vi.waitFor(() => expect(keys()).toContain(NAMES));
+    expect(await Promise.all([handle.source.searchVarNames(''), handle.source.searchVarNames('EP')])).toEqual([['ACTA2', 'EPCAM'], ['EPCAM']]);
+    expect(keys().filter((k) => k === NAMES)).toHaveLength(1);
+  });
+
+  it('asks for the gene names again after reading them failed', async () => {
+    const { handle, get } = await openLogged();
+    get.mockRejectedValueOnce(new Error('HTTP 503'));
+    await expect(handle.source.searchVarNames('')).rejects.toThrow('HTTP 503');
+    expect(await handle.source.searchVarNames('')).toEqual(['ACTA2', 'EPCAM']);
   });
 });
 

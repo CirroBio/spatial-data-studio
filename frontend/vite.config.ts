@@ -14,6 +14,10 @@ const DEDUPE = [
   '@math.gl/core',
 ];
 
+// This package doesn't say that its modules only define layers, so a build would keep every
+// layer for the one the canvases draw, and with them h3-js.
+const UNMARKED_LAYERS = '/node_modules/@geoarrow/deck.gl-layers/';
+
 export default defineConfig({
   // Relative asset URLs so the built SPA works when hosted under any path
   // prefix (e.g. a Cirro bundle behind a signed-URL subpath), not just "/".
@@ -37,6 +41,7 @@ export default defineConfig({
   // The viewer reads an expression matrix in a module worker, which loads zarrita's
   // codecs on demand: an iife worker can't split them out.
   worker: { format: 'es' },
+  build: { rollupOptions: { treeshake: { moduleSideEffects: (id) => !id.includes(UNMARKED_LAYERS) } } },
   test: {
     // The canvas library has no runner of its own; `npm test` here covers both
     // workspaces so its unit tests run in CI with everything else.

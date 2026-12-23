@@ -6,7 +6,7 @@ import { useArrowField } from '../data/useArrowField';
 export function useColorField(
   colorBy: string | null | undefined,
   dataVersions: Record<string, number>,
-): { colorByPath: string; colorTable: arrow.Table | null; colorLoading: boolean } {
+): { colorByPath: string; colorTable: arrow.Table | null; colorLoading: boolean; colorError: string | null } {
   // '' when the display has no colouring, which reads as falsy everywhere downstream
   // (no field fetch, no colour source, no legend) instead of crashing on null.
   const colorByPath = colorBy ?? '';
@@ -15,6 +15,6 @@ export function useColorField(
   // that in, else a normalize/log1p/scale/filter compute leaves the canvas on stale colors.
   const colorVersion = (dataVersions[colorByPath] ?? 0)
     + (colorByPath.startsWith('X:') ? (dataVersions['X:'] ?? 0) : 0);
-  const { table: colorTable, loading: colorLoading } = useArrowField(colorByPath, colorVersion);
-  return { colorByPath, colorTable, colorLoading };
+  const { table: colorTable, loading: colorLoading, error: colorError } = useArrowField(colorByPath, colorVersion);
+  return { colorByPath, colorTable, colorLoading, colorError };
 }

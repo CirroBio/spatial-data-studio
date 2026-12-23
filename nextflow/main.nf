@@ -116,10 +116,22 @@ process ANALYSE {
     // confusing ImportError several minutes later instead of stopping here.
     // `os_packages` is the one value deliberately left unquoted: it is a list of package
     // names for apt-get and needs the shell's word splitting.
+    // Error-Mode: apt-get update otherwise reports an index it could not fetch as success.
     def os_setup = params.os_packages
-        ? "apt-get update\n    apt-get install -y --no-install-recommends ${params.os_packages}"
+        ? "retry apt-get -o APT::Update::Error-Mode=any update\n" +
+          "    retry apt-get install -y --no-install-recommends ${params.os_packages}"
         : 'true'
     """
+    # Every task installs over the network, and a failed install stops the run. apt-get
+    # and uv give up within seconds of a mirror or index going down.
+    retry() {
+        for wait_s in 30 60 120; do
+            "\$@" && return
+            echo "WARN: '\$*' failed; trying again in \$wait_s s" >&2
+            sleep "\$wait_s"
+        done
+        "\$@"
+    }
     ${os_setup}
 
     mkdir -p '${shellQuote(spec.out_dir)}'
@@ -131,12 +143,16 @@ process ANALYSE {
     mkdir -p .sds-work
     export SDS_WORK_DIR="\$PWD/.sds-work"
     export SDS_CONTAINER_MEM_MB=${task.memory.toMega()}
+    # Docker and AWS Batch pass a task's cpus as a scheduling weight, not a limit, so the
+    # app and the libraries would otherwise start a thread for every core of the host.
+    export SDS_CONTAINER_CPUS=${task.cpus}
+    export OMP_NUM_THREADS=${task.cpus} NUMBA_NUM_THREADS=${task.cpus} DASK_NUM_WORKERS=${task.cpus}
     export MPLBACKEND=Agg
 
     # Isolated venv with pinned deps (squidpy requires Python 3.11; not 3.13+).
     # uv discovers ./.venv automatically for the subsequent pip install.
     uv venv --python 3.11
-    uv pip install -r '${shellQuote(backend)}/requirements.txt'
+    retry uv pip install -r '${shellQuote(backend)}/requirements.txt'
 
     # Reading is the part allowed to fail: a folder can look like a data type and still be
     # truncated, mis-exported or unreadable. Its log is published and the run carries on

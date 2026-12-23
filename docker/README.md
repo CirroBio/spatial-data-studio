@@ -18,6 +18,10 @@ with [uv](https://docs.astral.sh/uv/) (pinned in the Dockerfile) — much faster
 than pip, but still a few minutes on the first build; subsequent builds are
 cached unless `requirements.txt` changes.
 
+The Python packages and the backend are compiled to bytecode in the image, which adds
+about 0.3 GB to it. A container starts from the image each time, so without that every
+start would compile whatever it imports, roughly doubling the time until the app is ready.
+
 ## The published image
 
 Releases are pushed to Cirro's public ECR by `publish-image.sh` at the repo root
@@ -148,7 +152,7 @@ read. The example above passes it just to illustrate the override.
 | `SDS_RASTER_REBUILD_WORKERS` | auto (CPU alloc) | dask worker count for the one-time ingest re-tiling. Scales with the CPU allocation (`SDS_CONTAINER_CPUS`) by default — set lower on a memory-constrained container. |
 | `SDS_STATIC_DIR`         | `/app/spa`| Path to the compiled SPA (baked into the image). |
 | `SDS_N_THREADS`      | auto (CPU alloc) | Default for thread-count form params (`n_jobs`, etc.). Defaults to the CPU allocation (`SDS_CONTAINER_CPUS`) so one operation can use every allocated core. |
-| `SDS_COMPUTE_POOL_WORKERS` | auto (CPU alloc) | Worker processes that run the squidpy/scanpy/custom call off the API process's GIL. Defaults to the CPU allocation (`SDS_CONTAINER_CPUS`) so concurrent jobs/sessions spread across the allocated cores; set lower to cap concurrency. |
+| `SDS_COMPUTE_POOL_WORKERS` | auto (CPU alloc) | The most worker processes that run the squidpy/scanpy/custom call off the API process's GIL: how many jobs can run at once across all sessions. Defaults to the CPU allocation (`SDS_CONTAINER_CPUS`). One starts with the server and others only when jobs overlap. Each stays loaded for 15 minutes after its last job, at roughly 0.4 GB when new and 1 GB or more after heavy jobs, and is stopped sooner if its memory is needed. Set it lower to cap how many jobs run at once. |
 | `SDS_RESOURCE_HZ`        | `2`       | Resource-sample broadcast cadence (Hz) for the RAM/CPU strip. |
 | `SDS_PRESENCE_TIMEOUT_S` | `20`      | How long a viewer may go without a heartbeat (the browser sends one every 5 s) before it drops out of the viewer list and its session **edit lock** is released — so a closed tab never leaves a session locked. Raise it on a high-latency deployment; keep it several heartbeats wide. |
 | `SDS_LONG_RUNNING_S`     | `120`     | Long-running-job watchdog threshold (seconds). |
@@ -175,6 +179,13 @@ PID 1: tini
 nginx stays up while uvicorn restarts, so the SPA shell stays reachable during
 a backend crash/restart cycle. supervisord applies exponential back-off before
 each uvicorn restart attempt.
+
+## Browser caching
+
+Files under `/assets/` are named by a hash of their content, so nginx tells browsers to
+keep them for a year without asking again. A name that is not in the current build is a
+404 there, not the app's page as it is elsewhere. The page itself is checked for a newer
+one on every visit, so an upgrade shows on the next load.
 
 ## SSE
 

@@ -36,6 +36,9 @@ export function inferKind(values: readonly string[]): ImportKind {
   return levels.size <= MAX_GROUPS && levels.size <= Math.max(1, present * MAX_GROUP_SHARE) ? 'categorical' : 'text';
 }
 
+/** Whether the column holds no value at all. */
+export const isBlank = (values: readonly string[]) => values.every(isMissing);
+
 /** Whether every present value is a number, so the column can be imported as numbers. */
 export const allNumeric = (values: readonly string[]) => values.every((v) => isMissing(v) || !Number.isNaN(Number(v.trim())));
 

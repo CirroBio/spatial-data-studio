@@ -39,6 +39,7 @@ export default function NewSessionDialog({ onClose, onCreated }: Props) {
   const pushNotification = useAppStore((s) => s.pushNotification);
   const loadProgress = useAppStore((s) => s.loadProgress);
   const setLoadProgress = useAppStore((s) => s.setLoadProgress);
+  const setAwaitedLoad = useAppStore((s) => s.setAwaitedLoad);
   const loadLog = useAppStore((s) => s.loadLog);
   const resetLoadLog = useAppStore((s) => s.resetLoadLog);
   const readers = functions.filter((f) => f.effect_class === 'read');
@@ -142,6 +143,7 @@ export default function NewSessionDialog({ onClose, onCreated }: Props) {
         // progress overlay open and finalize when the terminal `session.loading` event
         // arrives (the effect below). The POST only returned a `loading` shell.
         setPendingSession(session);
+        setAwaitedLoad({ load_id: id, session_id: session.id });
       }
     } catch (err) {
       // An immediate rejection (bad path / over-capacity / over-budget → 400).
@@ -155,6 +157,7 @@ export default function NewSessionDialog({ onClose, onCreated }: Props) {
     setLoadId(null);
     setPendingSession(null);
     setLoadProgress(null);
+    setAwaitedLoad(null);
     resetLoadLog();
   }
 

@@ -1,11 +1,12 @@
-// The tests that take each gene on its own, a block of genes to a worker: a held matrix is
-// shared out among a few, and of one with too many nonzeros to hold a few blocks at a time
-// are read, tested and dropped. Only the correction for multiple tests and the order need
-// every gene, and both are made here once all are in.
+// The tests that take each gene on its own, a block of genes to a worker and a few blocks
+// at a time. A held matrix is shared out among the workers, and copied to them a part at a
+// time; one with too many nonzeros to hold is read, tested and dropped this way. Only the
+// correction for multiple tests and the order need every gene, and both are made here once
+// all are in.
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { mapLimit } from '../lib/async';
 import { runInWorker, type RunOptions } from './client';
-import { addCellTotals, largestCount } from './matrix';
+import { addCellTotals, largestCount, looksLikeCounts } from './matrix';
 import type { OpArgs, OpResult } from './ops';
 import type { GeneTest } from './rankGenes';
 import { benjaminiHochberg } from './stats';
@@ -17,38 +18,47 @@ export interface GeneBlocks {
   // How many blocks are read and tested side by side.
   atOnce: number;
   read: (block: number) => Promise<ExpressionMatrix>;
+  // Each cell's total over every gene, or null when the values are not counts. The first
+  // run over the blocks fills it in, so later ones over the same object skip that pass.
+  cellTotals?: Float64Array | null;
 }
 
-// The most workers a held matrix is shared among, and the fewest nonzeros worth one.
-const MAX_SHARES = 4;
-const MIN_SHARE = 500_000;
+// The nonzeros of a block of a held matrix: enough to be worth starting a worker for, and
+// at most 32 MB to copy to it.
+const MIN_HELD_BLOCK = 500_000;
+const MAX_HELD_BLOCK = 2 ** 22;
+const HELD_AT_ONCE = 8;
 
 /** A held matrix as blocks for workers to test side by side, of about as many nonzeros
- * each. One processor is left to the page. */
-export function inShares(m: ExpressionMatrix, processors = navigator.hardwareConcurrency): GeneBlocks {
+ * each: views of it, copied only as each is sent to its worker. One processor is left to
+ * the page. */
+export function heldBlocks(m: ExpressionMatrix, processors = navigator.hardwareConcurrency || 1, minBlock = MIN_HELD_BLOCK): GeneBlocks {
   const nonzeros = m.data.length;
-  const shares = Math.max(1, Math.min(MAX_SHARES, processors - 1, Math.floor(nonzeros / MIN_SHARE), m.genes.length));
+  const atOnce = Math.max(1, Math.min(HELD_AT_ONCE, processors - 1));
+  const count = Math.max(1, Math.ceil(nonzeros / MAX_HELD_BLOCK), Math.min(atOnce, Math.floor(nonzeros / minBlock)));
   const starts = [0];
-  for (let g = 1; g < m.genes.length && starts.length < shares; g++) {
-    if (m.indptr[g] >= (nonzeros * starts.length) / shares) starts.push(g);
+  for (let g = 1; g < m.genes.length && starts.length < count; g++) {
+    if (m.indptr[g] >= (nonzeros * starts.length) / count) starts.push(g);
   }
   return {
     nCells: m.nCells,
     genes: m.genes,
     count: starts.length,
-    atOnce: starts.length,
-    // Views of the matrix: `runInWorker` sends a copy of what it is given.
-    read: async (b) => {
-      const [start, end] = [starts[b], starts[b + 1] ?? m.genes.length];
-      const [from, to] = [m.indptr[start], m.indptr[end]];
+    atOnce,
+    read: async (block) => {
+      const start = starts[block];
+      const stop = starts[block + 1] ?? m.genes.length;
+      const [from, to] = [m.indptr[start], m.indptr[stop]];
       return {
         nCells: m.nCells,
-        genes: m.genes.slice(start, end),
-        indptr: m.indptr.slice(start, end + 1).map((p) => p - from),
+        genes: m.genes.slice(start, stop),
+        indptr: m.indptr.slice(start, stop + 1).map((p) => p - from),
         indices: m.indices.subarray(from, to),
         data: m.data.subarray(from, to),
       };
     },
+    // Settled over the whole matrix, as clustering it does: a block's own sample could differ.
+    cellTotals: looksLikeCounts(m) ? addCellTotals(m, new Float64Array(m.nCells)) : null,
   };
 }
 
@@ -78,30 +88,37 @@ const TESTING = 'Testing the genes';
 /** Each cell's total over every gene when the matrix holds counts, null when it doesn't.
  * Values that are not whole numbers settle it from the first block; otherwise every
  * block is read. */
-async function countTotals(blocks: GeneBlocks, first: ExpressionMatrix, { signal, onProgress }: RunOptions): Promise<Float64Array | null> {
-  const totals = new Float64Array(blocks.nCells);
+async function countTotals(blocks: GeneBlocks, first: ExpressionMatrix, { onProgress }: RunOptions, stop: AbortSignal): Promise<Float64Array | null> {
+  let whole = true;
   let largest = 0;
-  for (let b = 0; b < blocks.count; b++) {
+  let summed = 0;
+  const totals = new Float64Array(blocks.nCells);
+  await mapLimit(blockNumbers(blocks), blocks.atOnce, async (b) => {
+    if (!whole) return;
     const matrix = b === 0 ? first : await blocks.read(b);
-    signal?.throwIfAborted();
     const count = largestCount(matrix);
-    if (count === null) return null;
+    if (count === null) {
+      whole = false;
+      return;
+    }
     largest = Math.max(largest, count);
-    addCellTotals(matrix, totals);
-    onProgress?.((b + 1) / blocks.count, 'Adding up each cell\'s counts');
-  }
-  return largest > 1 ? totals : null;
+    const sum = await runInWorker('cellTotals', { matrix }, { signal: stop });
+    for (let c = 0; c < totals.length; c++) totals[c] += sum[c];
+    onProgress?.(++summed / blocks.count, 'Adding up each cell\'s counts');
+  }, stop);
+  stop.throwIfAborted();
+  return whole && largest > 1 ? totals : null;
 }
+
+const blockNumbers = (blocks: GeneBlocks) => Array.from({ length: blocks.count }, (_, b) => b);
 
 /** `op` over every gene of `blocks`, with the result it gives for the whole matrix. */
 export async function runInBlocks<O extends GeneTestOp>(op: O, blocks: GeneBlocks, args: BlockArgs<O>, options: RunOptions = {}): Promise<OpResult<O>> {
   const { signal, onProgress } = options;
-  onProgress?.(0, TESTING);
-  let first: ExpressionMatrix | null = await blocks.read(0);
-  const cellTotals = await countTotals(blocks, first, options);
   // Stops the blocks under way when the run is cancelled, or when one of them fails.
   const stop = new AbortController();
   const cancel = () => stop.abort();
+  let first: ExpressionMatrix | null = null;
   const tested = new Float64Array(blocks.count);
   const testBlock = async (b: number) => {
     const matrix = first ?? await blocks.read(b);
@@ -110,15 +127,21 @@ export async function runInBlocks<O extends GeneTestOp>(op: O, blocks: GeneBlock
       tested[b] = fraction;
       onProgress?.(tested.reduce((sum, f) => sum + f, 0) / blocks.count, TESTING);
     };
-    const result = await runInWorker(op, { ...args, matrix, cellTotals } as OpArgs<O>, { signal: stop.signal, onProgress: reached });
+    const result = await runInWorker(op, { ...args, matrix, cellTotals: blocks.cellTotals } as OpArgs<O>, { signal: stop.signal, onProgress: reached });
     reached(1);
     return result;
   };
   signal?.addEventListener('abort', cancel);
   try {
     signal?.throwIfAborted();
-    const results = await mapLimit(Array.from({ length: blocks.count }, (_, b) => b), blocks.atOnce, testBlock, stop.signal);
-    signal?.throwIfAborted();
+    onProgress?.(0, TESTING);
+    if (blocks.cellTotals === undefined) {
+      first = await blocks.read(0);
+      stop.signal.throwIfAborted();
+      blocks.cellTotals = await countTotals(blocks, first, options, stop.signal);
+    }
+    const results = await mapLimit(blockNumbers(blocks), blocks.atOnce, testBlock, stop.signal);
+    stop.signal.throwIfAborted();
     return POOL[op](results);
   } finally {
     stop.abort();

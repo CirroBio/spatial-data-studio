@@ -21,7 +21,7 @@ from it. Three write-time steps exist only to serve that reader. They are what m
 it readable at all, not an optimization — a Zarr v3 store carries no child index, so
 a checkpoint written before them is rejected by the viewer with a re-save message:
 
-- `_shard_rasters` rewrites image/label arrays with the Zarr v3 sharding codec, so a
+- `shard_rasters` rewrites image/label arrays with the Zarr v3 sharding codec, so a
   multi-gigabyte level contributes tens of entries to the zip central directory
   instead of tens of thousands (the browser downloads that directory in full before
   the first tile).
@@ -39,6 +39,7 @@ a checkpoint written before them is rejected by the viewer with a re-save messag
   reports the sharded codec and includes `viewer/`.
 """
 import contextlib
+import errno
 import gzip
 import hashlib
 import json
@@ -49,14 +50,17 @@ import shutil
 import tarfile
 import tempfile
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import google_crc32c
 import numpy as np
 import spatialdata as sd
 import xarray
 import zarr
+from zarr.core.indexing import morton_order_iter
 
-from ..config import config, within_data_dir, within_dir
+from ..config import config, within_data_dir
 from ..schemas import checkpoint as checkpoint_schemas
 from ..sessions import appstate
 from . import sds_layers
@@ -91,6 +95,8 @@ READ_EXTS = (".sdata.zarr.zip", ".zarr.zip", ".zarr.tar.gz", ".zarr.tgz", ".zarr
 # which keeps the per-shard index tiny ((SHARD/INNER)^2 * 16 bytes).
 _SHARD_INNER = 512
 _SHARD_SIZE = 4096
+# What a shard's index holds, as both offset and length, for a chunk that isn't stored.
+_NO_CHUNK = 2**64 - 1
 
 # Top-level group holding the browser-only sidecar. Not a SpatialData element —
 # `sd.read_zarr` ignores unknown root groups, which the save/reload round trip in
@@ -357,7 +363,7 @@ def _extract_zip_verifying(path: str, extract_dir: str, expected: str,
     `read_spatialdata_archive` instead). `progress(message, pct)` (optional) reports the
     extracted byte fraction, throttled to whole percent."""
     report = progress or (lambda *a, **k: None)
-    extract_root = Path(extract_dir).resolve()
+    root = os.path.realpath(extract_dir)
     h = hashlib.sha256()
     with zipfile.ZipFile(path) as zf:
         total = sum(zi.file_size for zi in zf.infolist()) or 1
@@ -366,13 +372,14 @@ def _extract_zip_verifying(path: str, extract_dir: str, expected: str,
         report("Extracting checkpoint…", 0.0)
         for arcname in sorted(zf.namelist()):
             h.update(arcname.encode())
-            target = os.path.join(extract_dir, arcname)
-            # Zip-slip guard (shared config.within_dir containment check): reject any
-            # entry that resolves outside extract_dir. Even though these are archives we
-            # wrote, a hash-named drop-in could carry a `../` arcname, and the
-            # content-hash check runs only AFTER the full extract.
-            resolved = Path(target).resolve()
-            if not within_dir(resolved, extract_root):
+            target = os.path.normpath(os.path.join(root, arcname))
+            # Zip-slip guard: reject any entry that lands outside extract_dir. Even though
+            # these are archives we wrote, a hash-named drop-in could carry a `../` or
+            # absolute arcname, and the content-hash check runs only AFTER the full
+            # extract. Comparing names is enough once `root` is resolved: this loop writes
+            # only directories and regular files (a symlink entry comes out as a file
+            # holding its target), so nothing below `root` can redirect a later entry.
+            if target != root and not target.startswith(root + os.sep):
                 raise ValueError(f"unsafe archive entry escapes extract dir: {arcname!r}")
             if arcname.endswith("/"):
                 os.makedirs(target, exist_ok=True)
@@ -694,6 +701,9 @@ def save_spatialdata(sdata, path: str, app_state: dict, hash_name: bool = False,
         # selection can change it — by leaving it out, or merely by listing another table
         # ahead of it, since the view's table order follows `include`.
         displays_table = next(iter(sdata.tables), None)
+        # Both prunes below go back to the display list by position, and a display edit
+        # may swap the live one between their reads (`Session.edit_displays`).
+        app_state = dict(app_state)
         sdata = select_elements(sdata, include, levels, slots)
         app_state = appstate.prune_to_elements(
             app_state, {f: set(getattr(sdata, f)) for f in sdata_facets()})
@@ -752,7 +762,7 @@ def _save_dir(sdata, path: str, logs: dict[str, str],
             shutil.rmtree(tmp)
         # Don't adopt `tmp` as the backing path — it's renamed to `p` below, which would
         # leave sdata.path dangling; point the object at the final `p` after the swap.
-        sdata.write(str(tmp), overwrite=True, update_sdata_path=False)
+        _write_store(sdata, str(tmp), _link_or_copy)
         _write_browser_reader_support(str(tmp), sdata, figures)
         _write_logs(str(tmp), logs)
         # Keep the original until the new store is fully written, then swap via two
@@ -765,7 +775,8 @@ def _save_dir(sdata, path: str, logs: dict[str, str],
         shutil.rmtree(bak, ignore_errors=True)
         sdata.path = p
     else:
-        sdata.write(path, overwrite=True)
+        _write_store(sdata, path, _link_or_copy)
+        sdata.path = p
         _write_browser_reader_support(path, sdata, figures)
         _write_logs(path, logs)
     return path
@@ -777,16 +788,95 @@ def _save_zip(sdata, path: str, hash_name: bool, logs: dict[str, str],
     tmpdir = tempfile.mkdtemp(dir=str(Path(path).parent), prefix=".save-")
     zarr_dir = os.path.join(tmpdir, "store.zarr")
     try:
-        # This temp store is zipped then deleted; don't let the live object adopt it
-        # as its backing path (spatialdata's write() does so by default), or every
-        # later str(sdata) — e.g. the SpatialData manifest contributor — fails once
-        # the temp dir is gone.
-        sdata.write(zarr_dir, overwrite=True, update_sdata_path=False)
+        # This temp store is zipped then deleted, so the live object must not adopt it as
+        # its backing path, or every later str(sdata) — e.g. the SpatialData manifest
+        # contributor — fails once the temp dir is gone. For the same reason the rasters
+        # it takes from disk can be symlinks: `_zip_dir` reads through them.
+        _write_store(sdata, zarr_dir, os.symlink)
         _write_browser_reader_support(zarr_dir, sdata, figures)
         _write_logs(zarr_dir, logs)
         return _zip_from_dir(zarr_dir, path, hash_name)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _write_store(sdata, zarr_dir: str, place) -> None:
+    """`sdata.write(zarr_dir)`, without decoding and re-encoding the rasters that are
+    already on disk the way a checkpoint stores them (`_checkpoint_levels`): their files
+    are put in the new store with `place(src, dst)` instead. `sdata.path` is left alone.
+
+    Such a raster is written as a one-pixel corner, so that spatialdata still produces the
+    element's metadata from the live object (channel names, a transform changed since the
+    files were written), and then the corner's array is swapped for the real levels."""
+    on_disk = {}
+    view = select_elements(sdata)
+    for kind in ("images", "labels"):
+        for name, el in getattr(sdata, kind).items():
+            if levels := _checkpoint_levels(el):
+                on_disk[os.path.join(zarr_dir, kind, name)] = levels
+                getattr(view, kind)[name] = _corner(el)
+    view.write(zarr_dir, overwrite=True, update_sdata_path=False)
+    for element_dir, levels in on_disk.items():
+        shutil.rmtree(os.path.join(element_dir, "s0"))
+        for level in levels:
+            # Not `shutil.copytree`, which gives the new folders the source's permissions:
+            # those of a read-only store would stop a later save from replacing this one.
+            for folder, _, names in os.walk(level):
+                dst = os.path.join(element_dir, os.path.relpath(folder, os.path.dirname(level)))
+                os.makedirs(dst)
+                for name in names:
+                    place(os.path.join(folder, name), os.path.join(dst, name))
+        group = zarr.open_group(element_dir, mode="r+", use_consolidated=False)
+        ome = group.attrs["ome"]
+        ome["multiscales"][0]["datasets"] = _level_datasets(os.path.dirname(levels[0]))
+        group.attrs["ome"] = ome
+
+
+def _link_or_copy(src: str, dst: str) -> None:
+    """Hard link, or a copy where the two are on different filesystems. Sharing the file
+    is safe because zarr replaces a chunk file rather than writing into it."""
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copyfile(src, dst)
+
+
+def _corner(el):
+    """The first pixel of raster `el`, single-scale, with its channels and transforms."""
+    from .. import imaging
+    return imaging.level_array(el, 0).isel(y=slice(1), x=slice(1))
+
+
+def _checkpoint_levels(el) -> list[str] | None:
+    """The on-disk array directories raster `el` reads, finest first, when they are the
+    whole pyramid of one stored element and laid out as `_reshard_array` would write it;
+    None when a level has to be encoded (cropped or computed, trimmed, another layout)."""
+    from .. import imaging
+    n_levels = len(imaging.scale_names(el)) if imaging.is_multiscale(el) else 1
+    dirs = []
+    for level in range(n_levels):
+        arr = imaging.level_array(el, level).data
+        # dask keeps the array a `from_zarr` reads under this key, and renames the result
+        # of any operation on it, so the key is there only for an untouched array.
+        source = getattr(arr, "dask", {}).get(f"original-{getattr(arr, 'name', None)}")
+        root = getattr(getattr(source, "store", None), "root", None)
+        if root is None:
+            return None
+        # Absolute, since a symlink to a relative path resolves from the link's own folder.
+        dirs.append(os.path.abspath(os.path.join(root, source.path)))
+    if not all(map(_has_checkpoint_layout, dirs)):
+        return None
+    element_dir = os.path.dirname(dirs[0])
+    names = [f"s{i}" for i in range(n_levels)]
+    if (dirs != [os.path.join(element_dir, s) for s in names]
+            or [d["path"] for d in _level_datasets(element_dir)] != names):
+        return None
+    return dirs
+
+
+def _level_datasets(element_dir: str) -> list[dict]:
+    """The pyramid levels a raster element's metadata lists, finest first."""
+    return _read_meta(element_dir)["attributes"]["ome"]["multiscales"][0]["datasets"]
 
 
 def can_update_incrementally(sdata, extract_dir: str | None) -> bool:
@@ -914,7 +1004,7 @@ def _write_browser_reader_support(zarr_dir: str, sdata,
     Order matters: the shape index runs before the sidecar, which publishes its report,
     and consolidation runs last so the tree the browser fetches reports the sharded
     codec and lists the `viewer/` sidecar."""
-    _shard_rasters(zarr_dir)
+    shard_rasters(zarr_dir)
     _write_viewer_sidecar(zarr_dir, sdata, figures=figures,
                           shapes=_index_shapes(zarr_dir, sdata))
     _consolidate(zarr_dir)
@@ -1417,12 +1507,13 @@ def _box_area(b) -> float:
 
 
 # ---- raster sharding --------------------------------------------------------
-def _shard_rasters(zarr_dir: str) -> None:
+def shard_rasters(zarr_dir: str) -> None:
     """Rewrite every image/label array in a freshly-written store with the Zarr v3
     sharding codec. spatialdata 0.7.3 has no write-time sharding option, so each
-    raster level is recreated (inner chunks `_SHARD_INNER`, shards `_SHARD_SIZE`),
-    copying region-by-region so peak memory is ~one shard rather than a whole
-    (possibly multi-GB) level."""
+    raster level is recreated (inner chunks `_SHARD_INNER`, shards `_SHARD_SIZE`). A level
+    already chunked as the inner chunks has its encoded chunks moved into the shards
+    (`_join_chunks`); any other is re-encoded region-by-region, so peak memory is ~one
+    shard rather than a whole (possibly multi-GB) level."""
     for arr_dir in _raster_array_dirs(zarr_dir):
         _reshard_array(arr_dir)
 
@@ -1441,6 +1532,36 @@ def _raster_array_dirs(zarr_dir: str):
                 yield root
 
 
+def _shard_layout(shape: tuple[int, ...]) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """(inner chunk, shard) of a checkpoint's raster array of `shape`."""
+    ih, iw = min(_SHARD_INNER, shape[-2]), min(_SHARD_INNER, shape[-1])
+    shard = (_shard_dim(shape[-2], ih), _shard_dim(shape[-1], iw))
+    if len(shape) == 3:
+        # One channel per inner chunk, matching what `rasters.normalize_rasters`
+        # writes: Viv requests tiles per channel, so a multi-channel inner chunk would
+        # decode every channel to serve one. The shard spans all channels, which only
+        # groups them into one file — the sharding index still addresses each inner
+        # chunk's byte range individually.
+        return (1, ih, iw), (shape[0], *shard)
+    return (ih, iw), shard
+
+
+def _has_checkpoint_layout(array_dir: str) -> bool:
+    """Whether the array at `array_dir` is stored as `_reshard_array` would write it."""
+    try:
+        meta = _read_meta(array_dir)
+    except FileNotFoundError:  # Zarr v2
+        return False
+    inner, shard = _shard_layout(tuple(meta["shape"]))
+    codecs = meta["codecs"]
+    if [c["name"] for c in codecs] != ["sharding_indexed"]:
+        return False
+    sharding = codecs[0]["configuration"]
+    return (tuple(meta["chunk_grid"]["configuration"]["chunk_shape"]) == shard
+            and tuple(sharding["chunk_shape"]) == inner
+            and [c["name"] for c in sharding["codecs"]] == ["bytes", "zstd"])
+
+
 def _reshard_array(store_path: str) -> None:
     meta = _read_meta(store_path)
     if "sharding_indexed" in [c.get("name") for c in meta.get("codecs", [])]:
@@ -1448,19 +1569,7 @@ def _reshard_array(store_path: str) -> None:
     src = zarr.open_array(store_path, mode="r")
     shape, dtype = tuple(src.shape), src.dtype
     zstd_level = _zstd_level(meta)
-    if len(shape) == 3:
-        # One channel per inner chunk, matching what `rasters.normalize_rasters`
-        # writes: Viv requests tiles per channel, so a multi-channel inner chunk would
-        # decode every channel to serve one. The shard spans all channels, which only
-        # groups them into one file — the sharding index still addresses each inner
-        # chunk's byte range individually.
-        ih, iw = min(_SHARD_INNER, shape[1]), min(_SHARD_INNER, shape[2])
-        inner = (1, ih, iw)
-        shard = (shape[0], _shard_dim(shape[1], ih), _shard_dim(shape[2], iw))
-    else:
-        ih, iw = min(_SHARD_INNER, shape[0]), min(_SHARD_INNER, shape[1])
-        inner = (ih, iw)
-        shard = (_shard_dim(shape[0], ih), _shard_dim(shape[1], iw))
+    inner, shard = _shard_layout(shape)
 
     tmp = store_path + ".resharded"
     if os.path.exists(tmp):
@@ -1470,16 +1579,59 @@ def _reshard_array(store_path: str) -> None:
                             compressors=zarr.codecs.ZstdCodec(level=zstd_level))
     for k, v in dict(src.attrs).items():
         dst.attrs[k] = v
-    for y in range(0, shape[-2], shard[-2]):
-        ys = slice(y, min(y + shard[-2], shape[-2]))
-        for x in range(0, shape[-1], shard[-1]):
-            xs = slice(x, min(x + shard[-1], shape[-1]))
-            if len(shape) == 3:
-                dst[:, ys, xs] = src[:, ys, xs]
-            else:
-                dst[ys, xs] = src[ys, xs]
+    sharded = _read_meta(tmp)
+    if (src.chunks == inner
+            and meta["codecs"] == sharded["codecs"][0]["configuration"]["codecs"]
+            and all(meta[k] == sharded[k] for k in ("data_type", "fill_value", "chunk_key_encoding"))):
+        _join_chunks(store_path, tmp, src.cdata_shape, tuple(s // i for s, i in zip(shard, inner)))
+    else:
+        for y in range(0, shape[-2], shard[-2]):
+            ys = slice(y, min(y + shard[-2], shape[-2]))
+            for x in range(0, shape[-1], shard[-1]):
+                xs = slice(x, min(x + shard[-1], shape[-1]))
+                dst[..., ys, xs] = src[..., ys, xs]
     shutil.rmtree(store_path)
     shutil.move(tmp, store_path)
+
+
+def _join_chunks(array_dir: str, sharded_dir: str, grid: tuple[int, ...],
+                 per_shard: tuple[int, ...]) -> None:
+    """Move the chunk files of the array at `array_dir` (`grid` of them along each axis)
+    into the shards of the one at `sharded_dir`, whose inner chunks are encoded the same
+    way. A shard is its inner chunks' bytes, then an index of their offsets and lengths,
+    then the index's CRC-32C. Chunks go file to file and are deleted as they are copied, so
+    this holds neither a shard in memory nor a second copy of a level in WORK_DIR, which
+    can itself be RAM."""
+    for shard in np.ndindex(*(-(-n // k) for n, k in zip(grid, per_shard))):
+        index = np.full((*per_shard, 2), _NO_CHUNK, dtype="<u8")
+        size = 0
+        chunks = []
+        for inner in morton_order_iter(per_shard):  # the order zarr writes them in
+            chunk = Path(array_dir, "c",
+                         *(str(s * k + i) for s, k, i in zip(shard, per_shard, inner)))
+            if chunk.is_file():  # else nothing but the fill value, or past the edge
+                length = chunk.stat().st_size
+                index[inner] = size, length
+                chunks.append((chunk, size))
+                size += length
+        if not chunks:
+            continue
+        path = Path(sharded_dir, "c", *map(str, shard))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # The pool ends before the file closes: after a failed move, one still running would
+        # write to whichever file was given the closed one's descriptor.
+        with open(path, "wb") as f, ThreadPoolExecutor() as pool:
+            def move(chunk: Path, offset: int) -> None:
+                encoded = chunk.read_bytes()
+                # A disk with room for only part of the chunk takes that part, without an error.
+                if os.pwrite(f.fileno(), encoded, offset) != len(encoded):
+                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC), str(path))
+                chunk.unlink()
+
+            list(pool.map(move, *zip(*chunks)))
+            f.seek(size)
+            f.write(index.tobytes())
+            f.write(google_crc32c.value(index.tobytes()).to_bytes(4, "little"))
 
 
 def _shard_dim(dim: int, inner: int) -> int:

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as Tabs from '@radix-ui/react-tabs';
 import { PanelTabs, type PanelTab } from '@cirrobio/studio-ui';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store/sessionStore';
 import { checkpointUrlFromLocation } from '../data/checkpointIndex';
 import { deleteHistoryEntry, getRecipe, importRecipe, runAllPending } from '../api';
@@ -13,6 +14,9 @@ import RegionsPanel from './RegionsPanel';
 import AnnotationsPanel from './AnnotationsPanel';
 import SubsettingPanel from './SubsettingPanel';
 import { TourAnchors } from '../tours';
+
+// Stable stand-in while no session is loaded.
+const NO_ITEMS: never[] = [];
 
 type SidebarTab = 'compute' | 'plots' | 'regions' | 'annotations' | 'subsetting';
 
@@ -138,18 +142,25 @@ function HistoryList({
 
 export default function Sidebar() {
   const {
-    sessionState,
-    sidebarTab,
-    setSidebarTab,
-    selectedComputeId,
-    setSelectedComputeId,
-    selectedPlotId,
-    setSelectedPlotId,
-    activeSessionId,
-    refreshSessionState,
-    pushNotification,
-    leftMenuOpen,
-  } = useAppStore();
+    computeItems, plotItems,
+    sidebarTab, setSidebarTab,
+    selectedComputeId, setSelectedComputeId,
+    selectedPlotId, setSelectedPlotId,
+    activeSessionId, refreshSessionState, pushNotification, leftMenuOpen,
+  } = useAppStore(useShallow((s) => ({
+    computeItems: s.sessionState?.app_state.compute_history ?? NO_ITEMS,
+    plotItems: s.sessionState?.app_state.plots ?? NO_ITEMS,
+    sidebarTab: s.sidebarTab,
+    setSidebarTab: s.setSidebarTab,
+    selectedComputeId: s.selectedComputeId,
+    setSelectedComputeId: s.setSelectedComputeId,
+    selectedPlotId: s.selectedPlotId,
+    setSelectedPlotId: s.setSelectedPlotId,
+    activeSessionId: s.activeSessionId,
+    refreshSessionState: s.refreshSessionState,
+    pushNotification: s.pushNotification,
+    leftMenuOpen: s.leftMenuOpen,
+  })));
   const { canEdit, reason } = useEditGate();
   const editReason = (reason ?? '').toLowerCase();
   // Read from the URL, not the data source: the source opens asynchronously, and the
@@ -211,8 +222,6 @@ export default function Sidebar() {
     }
   }
 
-  const computeItems = sessionState?.app_state.compute_history ?? [];
-  const plotItems = sessionState?.app_state.plots ?? [];
   const pendingCount =
     computeItems.filter((i) => i.status === 'pending').length +
     plotItems.filter((i) => i.status === 'pending').length;

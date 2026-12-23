@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { useAppStore } from '../store/sessionStore';
-import { getSessions, pollEvents } from '../api';
+import { getJobStatus, getSessions, pollEvents } from '../api';
 import type {
   JobQueuedEvent,
   JobStartedEvent,
@@ -51,7 +51,8 @@ export function useSSE(enabled = true): void {
     appendJobLog,
     clearJobLog,
     setPresence,
-  } = useAppStore();
+    setBlockingJob,
+  } = useAppStore.getState();
 
   // Last event id processed, kept across effect re-runs so the polling fallback
   // resumes where it left off — the JSON mirror of SSE's Last-Event-ID resume —
@@ -173,7 +174,7 @@ export function useSSE(enabled = true): void {
         // the blocking overlay; clear it once the matching job lands (this is always the
         // viewer's own job, keyed by job_id, so it's not session-gated).
         if (useAppStore.getState().blockingJob?.id === d.job_id) {
-          useAppStore.getState().setBlockingJob(null);
+          setBlockingJob(null);
         }
         // Everything below reflects a change to a specific session; only apply it to a
         // viewer who is actually looking at that session so another user's work never
@@ -214,7 +215,7 @@ export function useSSE(enabled = true): void {
         removeActiveJob(d.job_id);
         clearJobLog(d.job_id);
         if (useAppStore.getState().blockingJob?.id === d.job_id) {
-          useAppStore.getState().setBlockingJob(null);
+          setBlockingJob(null);
         }
         // Surface the error so the user isn't left with a silently-closed form and no
         // feedback — but only to the viewer of that session, so another user's failure
@@ -293,7 +294,73 @@ export function useSSE(enabled = true): void {
       },
     };
 
+    // Set while the server is out of reach. What it published meanwhile may be gone when it
+    // answers again: its ring of recent events is finite, and a restart empties it (and
+    // closes the sessions it held).
+    let outOfTouch = false;
+    let stopped = false;
+
+    async function resync() {
+      const { activeSessionId: id, blockingJob, activeJobIds, awaitedLoad } = useAppStore.getState();
+      const { sessions } = await getSessions();
+      setSessions(sessions);
+      if (awaitedLoad) {
+        const loaded = sessions.find((s) => s.id === awaitedLoad.session_id);
+        if (loaded?.status !== 'loading') {
+          setLoadProgress({
+            load_id: awaitedLoad.load_id, message: null, pct: null, done: true,
+            status: loaded?.status === 'ready' ? 'ready' : 'errored',
+            error: loaded ? loaded.error ?? undefined : 'The server restarted before the checkpoint had loaded.',
+          });
+        }
+      }
+      if (!id || activeSession() !== id) return;
+      if (!sessions.some((s) => s.id === id)) {
+        setBlockingJob(null);
+        // A lasso subset replaces the session it was made from.
+        const child = sessions.find((s) => s.parent_id === id);
+        setActiveSessionId(child?.id ?? null);
+        if (child) return;
+        setSessionState(null);
+        pushNotification({ kind: 'error', message: 'The connection to the server was lost, and this session is no longer open there.' });
+        return;
+      }
+      void refreshSessionState(id);
+      const jobIds = new Set(activeJobIds);
+      if (blockingJob) jobIds.add(blockingJob.id);
+      await Promise.all([...jobIds].map(async (jobId) => {
+        const status = await getJobStatus(id, jobId);
+        if (status === 'queued' || status === 'running') return;
+        removeActiveJob(jobId);
+        clearJobLog(jobId);
+        resolveShapeJob(jobId);
+        if (useAppStore.getState().blockingJob?.id !== jobId) return;
+        setBlockingJob(null);
+        if (status === 'failed') {
+          pushNotification({ kind: 'error', message: `“${blockingJob!.label}” failed while the connection to the server was lost.` });
+        }
+      }));
+      void refreshShapeAnnotations(id);
+    }
+
+    // After a pause, since a reconnected stream first replays what the server still holds,
+    // and those events say more than this can find out.
+    let resyncTimer: ReturnType<typeof setTimeout> | undefined;
+    function scheduleResync() {
+      clearTimeout(resyncTimer);
+      resyncTimer = setTimeout(() => {
+        resync().catch(() => { if (!stopped) scheduleResync(); });
+      }, POLL_INTERVAL_MS);
+    }
+
+    function backInTouch() {
+      if (!outOfTouch) return;
+      outOfTouch = false;
+      scheduleResync();
+    }
+
     const es = new EventSource('/api/events');
+    es.onopen = backInTouch;
     for (const type of Object.keys(handlers)) {
       es.addEventListener(type, (e) => {
         const me = e as MessageEvent;
@@ -310,7 +377,6 @@ export function useSSE(enabled = true): void {
     // proxy passes through) and run them through the handlers above. Lock-free on the
     // backend: reads the event ring, never a session lock.
     let pollTimer: ReturnType<typeof setTimeout> | undefined;
-    let stopped = false;
     let polling = false;
 
     async function pollOnce() {
@@ -319,14 +385,17 @@ export function useSSE(enabled = true): void {
         if (stopped) return;
         for (const ev of events) handlers[ev.event]?.(ev.data);
         cursor.current = last_id;
+        backInTouch();
       } catch {
         // Transient failure (busy proxy, network blip): keep polling.
+        outOfTouch = true;
       } finally {
         if (!stopped) pollTimer = setTimeout(pollOnce, POLL_INTERVAL_MS);
       }
     }
 
     es.onerror = () => {
+      outOfTouch = true;
       // `polling` is set synchronously here, whereas pollTimer is only assigned in
       // pollOnce's `finally` — so two onerror events arriving while the first poll is
       // still in flight both saw pollTimer === undefined and started independent loops
@@ -341,7 +410,8 @@ export function useSSE(enabled = true): void {
       stopped = true;
       es.close();
       if (pollTimer !== undefined) clearTimeout(pollTimer);
+      clearTimeout(resyncTimer);
       if (refreshTimer.current) clearTimeout(refreshTimer.current);
     };
-  }, [enabled, upsertSession, setResourceSample, updateDataVersions, updateDisplay, addActiveJob, removeActiveJob, addQueuedEntry, setEntryStatus, setSessionState, refreshSessionState, refreshShapeAnnotations, resolveShapeJob, pushNotification, setActiveSessionId, setSessions, removeSession, refreshCirroUploads, setLoadProgress, appendLoadLog, appendJobLog, clearJobLog, setPresence]);
+  }, [enabled, upsertSession, setResourceSample, updateDataVersions, updateDisplay, addActiveJob, removeActiveJob, addQueuedEntry, setEntryStatus, setSessionState, refreshSessionState, refreshShapeAnnotations, resolveShapeJob, pushNotification, setActiveSessionId, setSessions, removeSession, refreshCirroUploads, setLoadProgress, appendLoadLog, appendJobLog, clearJobLog, setPresence, setBlockingJob]);
 }

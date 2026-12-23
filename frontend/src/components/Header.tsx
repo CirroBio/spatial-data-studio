@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from '../store/sessionStore';
 import CirroMark from './CirroMark';
 import SessionPicker from './SessionPicker';
@@ -9,21 +10,31 @@ import { TourAnchors } from '../tours';
 const ICON_BTN ='p-1.5 rounded border border-border bg-bg text-text hover:border-accent hover:text-accent transition-colors disabled:opacity-40 disabled:hover:border-border disabled:hover:text-text';
 
 export default function Header() {
+  // Only what the header shows: the store also changes on every camera move, resource
+  // sample and log line.
   const {
-    activeSessionId, activeJobIds, sessionState, cirroUploads, checkpointIndex,
+    activeSessionId, runningCount, summary, fields, uploadsActive, checkpointIndex,
     menuOpen, setMenuOpen, leftMenuOpen, setLeftMenuOpen,
-  } = useAppStore();
+  } = useAppStore(useShallow((s) => ({
+    activeSessionId: s.activeSessionId,
+    runningCount: s.activeJobIds.size,
+    summary: s.sessionState?.summary,
+    // An empty object while a session is still loading (the backend has no table yet), so
+    // guard every access — image_dims/n_obs are absent until ready.
+    fields: s.sessionState?.fields,
+    uploadsActive: s.cirroUploads.filter((u) => u.state === 'pending' || u.state === 'uploading').length,
+    checkpointIndex: s.checkpointIndex,
+    menuOpen: s.menuOpen,
+    setMenuOpen: s.setMenuOpen,
+    leftMenuOpen: s.leftMenuOpen,
+    setLeftMenuOpen: s.setLeftMenuOpen,
+  })));
   // A checkpoint's "sessions" are the files listed by index.json, switched by
   // navigation — a different thing from the live session list, so a different picker.
   // The synthetic session's id is the checkpoint's own URL (useCheckpointSession).
   const isCheckpoint = useDataSource()?.kind === 'checkpoint';
-  const runningCount = activeJobIds.size;
-  const readOnly = sessionState?.summary.read_only ?? false;
-  const unsaved = !!activeSessionId && sessionState?.summary.saved === false;
-  const uploadsActive = cirroUploads.filter((u) => u.state === 'pending' || u.state === 'uploading').length;
-  const fields = sessionState?.fields;
-  // `fields` is an empty object while a session is still loading (the backend has
-  // no table yet), so guard every access — image_dims/n_obs are absent until ready.
+  const readOnly = summary?.read_only ?? false;
+  const unsaved = !!activeSessionId && summary?.saved === false;
   const img = fields?.image_dims?.[0];
 
   return (
@@ -57,9 +68,9 @@ export default function Header() {
         <span data-tour={TourAnchors.SessionPicker}>
           {isCheckpoint
             ? (checkpointIndex?.entries.length
-              ? <CheckpointPicker index={checkpointIndex} currentUrl={sessionState?.summary.id ?? null} />
+              ? <CheckpointPicker index={checkpointIndex} currentUrl={summary?.id ?? null} />
               : <span className="px-2 py-1 text-xs text-text/80 truncate max-w-[240px] inline-block align-middle">
-                  {sessionState?.summary.name}
+                  {summary?.name}
                 </span>)
             : <SessionPicker />}
         </span>

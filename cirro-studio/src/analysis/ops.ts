@@ -7,7 +7,7 @@ import { distanceToNearest, distanceTrends } from './distance';
 import { highlyVariableGenes, pca } from './embedding';
 import { labelCount, relabelBySize } from './labels';
 import { leiden, type WeightedGraph } from './leiden';
-import { logNormalize, looksLikeCounts } from './matrix';
+import { addCellTotals, logNormalize, looksLikeCounts, requireFinite } from './matrix';
 import { knnGraph, umapConnectivities } from './neighbors';
 import { stage, type Progress } from './progress';
 import { cellQuality } from './quality';
@@ -17,7 +17,9 @@ import { kmeans, moransI, neighborhoodEnrichment, neighborPreference, nicheCompo
 import { transferables } from './transfer';
 import { umapLayout } from './umap';
 
-export interface ExpressionEmbedding {
+/** The cells joined to those most like them in expression, and the PCA that says which.
+ * None of it depends on how the clusters are then found: kept, it finds others sooner. */
+export interface CellGraph {
   // Row-major nCells × nComps, as obsm['X_pca'].
   pca: Float32Array;
   nComps: number;
@@ -26,9 +28,11 @@ export interface ExpressionEmbedding {
   genes: Int32Array;
   // True when the stored values were taken as counts and log-normalized first.
   normalized: boolean;
+  // UMAP connectivities of each cell's nearest neighbours in the PCA.
+  graph: WeightedGraph;
 }
 
-export interface ClusterResult extends ExpressionEmbedding {
+export interface ClusterResult extends CellGraph {
   labels: Int32Array;
   nClusters: number;
   // The UMAP laid out from the same graph, row-major nCells × 2, when asked for.
@@ -62,37 +66,52 @@ interface NeighborArgs {
 /** The values an expression analysis runs on: log-normalized when they look like counts.
  * The worker owns the matrix it was sent (client.ts), so it is normalized in place. */
 function analysisMatrix(m: ExpressionMatrix, cellTotals?: Float64Array | null): ExpressionMatrix {
+  requireFinite(m);
   if (cellTotals) return logNormalize(m, undefined, true, cellTotals);
   return cellTotals === undefined && looksLikeCounts(m) ? logNormalize(m, undefined, true) : m;
 }
 
-interface ExpressionGraphArgs {
+/** Gives a buffer's memory back now rather than whenever it is next collected, in a
+ * browser that can. */
+function release({ buffer }: Int32Array | Float32Array): void {
+  (buffer as ArrayBuffer & { transfer?: (length: number) => ArrayBuffer }).transfer?.(0);
+}
+
+interface ExpressionArgs {
   matrix: ExpressionMatrix;
   nTopGenes?: number;
   nComps?: number;
   k?: number;
-  seed?: number;
 }
 
-/** The cells joined to those most like them in expression, as scanpy's defaults do it. */
-function expressionGraph(args: ExpressionGraphArgs, progress: Progress): { graph: WeightedGraph; embedding: ExpressionEmbedding } {
+/** What clusters are found in: the graph an earlier run made, or the matrix to make it from. */
+type GraphArgs = { seed?: number } & ({ made: CellGraph } | ExpressionArgs);
+
+/** The graph of `args`, made as scanpy's defaults do it unless it came with them. The
+ * worker owns the matrix, and frees it once the PCA is made. */
+function cellGraph(args: GraphArgs, progress: Progress): CellGraph {
+  if ('made' in args) return args.made;
   // k excludes the cell itself, so the default 14 is scanpy's n_neighbors=15.
   const { matrix, nTopGenes = 2000, nComps = 50, seed = 0 } = args;
   const k = Math.min(args.k ?? 14, matrix.nCells - 1);
   const normalized = looksLikeCounts(matrix);
-  const m = normalized ? logNormalize(matrix, undefined, true) : matrix;
+  const m = analysisMatrix(matrix);
   progress(0.02, 'Selecting variable genes');
   const genes = highlyVariableGenes(m, nTopGenes);
   const comps = Math.min(nComps, genes.length - 1, m.nCells - 1);
   const { scores, varianceRatio } = pca(m, genes, comps, seed, stage(progress, 0.05, 0.2));
+  release(m.indices);
+  release(m.data);
   const knn = knnGraph(scores, m.nCells, comps, k, seed, stage(progress, 0.2, 1));
   return {
-    graph: umapConnectivities(knn, m.nCells, k),
-    embedding: { pca: scores, nComps: comps, varianceRatio, genes: Int32Array.from(genes), normalized },
+    pca: scores, nComps: comps, varianceRatio, genes: Int32Array.from(genes), normalized, graph: umapConnectivities(knn, m.nCells, k),
   };
 }
 
 export const ops = {
+  /** Each cell's sum over the genes of the matrix. */
+  cellTotals: ({ matrix }: { matrix: ExpressionMatrix }) => addCellTotals(matrix, new Float64Array(matrix.nCells)),
+
   compareGroups: (args: GeneTestArgs & { membership: Uint8Array }, progress: Progress) =>
     compareGroups(analysisMatrix(args.matrix, args.cellTotals), args.membership, progress),
 
@@ -123,6 +142,7 @@ export const ops = {
 
   cellQuality: (args: NeighborArgs & { matrix: ExpressionMatrix }, progress: Progress) => {
     const { matrix, xy, samples, k = QUALITY_NEIGHBOURS } = args;
+    requireFinite(matrix);
     return cellQuality(matrix, sampleKnn(xy, matrix.nCells, k, samples, stage(progress, 0, 0.3)), k, stage(progress, 0.3, 1));
   },
 
@@ -163,27 +183,27 @@ export const ops = {
     return { labels, nNiches: found, profiles };
   },
 
-  cluster: (args: ExpressionGraphArgs & { resolution?: number; umap?: boolean }, progress: Progress): ClusterResult => {
+  cluster: (args: GraphArgs & { resolution?: number; umap?: boolean }, progress: Progress): ClusterResult => {
     const { resolution = 1, umap = false, seed = 0 } = args;
-    const graphDone = umap ? 0.6 : 0.9;
-    const { graph, embedding } = expressionGraph(args, stage(progress, 0, graphDone));
-    const labels = leiden(graph, { resolution, seed }, stage(progress, graphDone, graphDone + 0.1));
+    const graphDone = 'made' in args ? 0 : umap ? 0.6 : 0.9;
+    const made = cellGraph(args, stage(progress, 0, graphDone));
+    const labels = leiden(made.graph, { resolution, seed }, stage(progress, graphDone, graphDone + 0.1));
     return {
-      ...embedding, labels, nClusters: labelCount(labels),
-      umap: umap ? umapLayout(graph, embedding.pca, embedding.nComps, seed, stage(progress, graphDone + 0.1, 1)) : null,
+      ...made, labels, nClusters: labelCount(labels),
+      umap: umap ? umapLayout(made.graph, made.pca, made.nComps, seed, stage(progress, graphDone + 0.1, 1)) : null,
     };
   },
 
-  domains: (args: ExpressionGraphArgs & NeighborArgs & { resolution?: number; spatialWeight?: number }, progress: Progress): ClusterResult => {
-    const { matrix, xy, samples, k = SPATIAL_NEIGHBOURS, resolution = 1, spatialWeight = 1, seed = 0 } = args;
-    const neighbors = sampleKnn(xy, matrix.nCells, k, samples, stage(progress, 0, 0.05));
-    // `k` is the neighbours on the tissue; those in expression keep their own number.
-    const { graph, embedding } = expressionGraph({ ...args, k: undefined }, stage(progress, 0.05, 0.9));
-    const labels = leiden(graph, { resolution, seed, layer: { graph: spatialGraph(neighbors, k), weight: spatialWeight } }, stage(progress, 0.9, 1));
+  /** `neighbors` is how many each cell has on the tissue; the graph of expression keeps its own. */
+  domains: (args: GraphArgs & Omit<NeighborArgs, 'k'> & { neighbors?: number; resolution?: number; spatialWeight?: number }, progress: Progress): ClusterResult => {
+    const { xy, samples, neighbors: k = SPATIAL_NEIGHBOURS, resolution = 1, spatialWeight = 1, seed = 0 } = args;
+    const neighbors = sampleKnn(xy, xy.length / 2, k, samples, stage(progress, 0, 0.05));
+    const made = cellGraph(args, stage(progress, 0.05, 0.9));
+    const labels = leiden(made.graph, { resolution, seed, layer: { graph: spatialGraph(neighbors, k), weight: spatialWeight } }, stage(progress, 0.9, 1));
     if (samples) for (let i = 0; i < labels.length; i++) if (neighbors[i * k] < 0) labels[i] = -1;
     // Leaving cells out can empty a domain, or change which is largest.
     const kept = samples ? relabelBySize(labels) : labels;
-    return { ...embedding, labels: kept, nClusters: labelCount(kept), umap: null };
+    return { ...made, labels: kept, nClusters: labelCount(kept), umap: null };
   },
 
   scoreGenes: (args: { matrix: ExpressionMatrix; genes: number[]; seed?: number; ctrlSize?: number; nBins?: number }) =>

@@ -54,9 +54,12 @@ export function overlayPath(level: StackLevel, key: string): string {
   return `${dir}${level.manifest!.overlay}/${key}`;
 }
 
-/** The store at the bottom of a stack, with what it answers kept in memory. */
+/** The store at the bottom of a stack, with what it answers kept in memory. Fails when it
+ * can't be read: a zip whose directory didn't arrive never answers, so must not be kept. */
 export async function openBase(collection: Collection, base: StackLevel): Promise<Required<AsyncReadable>> {
-  return new CachedStore(await collection.openStore(base.datasetId, base.path, !isZipStore(base.path)));
+  const store = new CachedStore(await collection.openStore(base.datasetId, base.path, !isZipStore(base.path)));
+  await store.get('/zarr.json');
+  return store;
 }
 
 /** The saved versions of a stack as layers, bottom to top. */

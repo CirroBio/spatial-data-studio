@@ -30,12 +30,15 @@ export default function CompareTask({ wb, unit }: TaskProps) {
     if (!a || !b) return;
     setProblem(null);
     try {
-      const members = await membership(handle, a, b, selection.cells);
-      let inA = 0;
-      let inB = 0;
-      for (const m of members) if (m === 1) inA++; else if (m === 2) inB++;
-      if (inA < 2 || inB < 2) throw new Error(`Each group needs at least two ${unit}s: ${groupLabel(a)} has ${inA}, ${groupLabel(b)} has ${inB}.`);
-      const expression = await job.prepare('Reading the expression matrix', readExpression(wb.key, handle, job.prepareProgress));
+      const readInputs = async () => {
+        const members = await membership(handle, a, b, selection.cells);
+        let inA = 0;
+        let inB = 0;
+        for (const m of members) if (m === 1) inA++; else if (m === 2) inB++;
+        if (inA < 2 || inB < 2) throw new Error(`Each group needs at least two ${unit}s: ${groupLabel(a)} has ${inA}, ${groupLabel(b)} has ${inB}.`);
+        return { members, inA, inB, expression: await readExpression(wb.key, handle, job.prepareProgress) };
+      };
+      const { members, inA, inB, expression } = await job.prepare('Reading the expression matrix', readInputs());
       const rows = await job.testGenes('compareGroups', expression, { membership: members });
       if (!rows) return;
       const summary: CompareSummary = {

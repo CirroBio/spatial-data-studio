@@ -52,7 +52,7 @@ everything it needs (about 700 KB compressed, and more for the codecs a store us
 
 ```html
 <script type="module"
-  src="https://cdn.jsdelivr.net/npm/@cirrobio/spatial-viewer@1.19.0/dist/element/cirro-spatial-viewer.js"></script>
+  src="https://cdn.jsdelivr.net/npm/@cirrobio/spatial-viewer@1.20.0/dist/element/cirro-spatial-viewer.js"></script>
 
 <cirro-spatial-viewer
   url="https://example.org/run.sdata.zarr.zip"
@@ -83,7 +83,8 @@ script. Nothing needs `'unsafe-eval'`: the script reads Zarr compressed with zst
 - `CheckpointViewer` — the whole viewer from an address, above.
 - `SpatialCanvas` / `EmbeddingCanvas` — the deck.gl canvases, with their layers,
   legends, minimap, cell selection (lasso plus the circle/ellipse/square/rectangle
-  tools of `selectionShapes`) and shape-annotation editing.
+  tools of `selectionShapes`) and shape-annotation editing. `DeckCanvas`, which they mount
+  through, is deck.gl's `DeckGL` giving its WebGL context back when it unmounts.
 - `CanvasHostProvider` — the contract a host implements to drive them (see below).
 - `DataSourceProvider` + `openCheckpoint` — the read surface the canvases render
   through, and the reader that implements it with zarrita and no backend at all: a
@@ -97,7 +98,9 @@ script. Nothing needs `'unsafe-eval'`: the script reads Zarr compressed with zst
   annotations as `ShapeAnnotation`s (empty without an `annotations` element), ready for
   the host's `annotations.shapeAnnotations`. `readCellLabels(column?)` returns each
   cell's name (the `obs` index), or an `obs` column's values as text, for a host that
-  matches a table of cells from elsewhere to the store's cells.
+  matches a table of cells from elsewhere to the store's cells. `countGroups(column)`
+  returns how many groups a categorical `obs` column has, from metadata alone, and null for
+  any other column, plain text included.
   A host that assembles the zarrita store itself — the web app stacks saved versions
   over a base store — opens it with `openCheckpointStore(store, id)` instead;
   `openZarrStore(target, refreshUrl, folder)` is the store `openCheckpoint` would have
@@ -157,12 +160,13 @@ reads those genes alone.
 The build emits that worker beside the bundle (`dist/assets/matrixWorker-*.js`) and loads
 it relative to it. Reads of a `.zarr.zip` coalesce nearby chunk ranges into single GETs,
 and a chunk is handed over as soon as its bytes arrive. A read that a dropped connection
-fails is retried up to three times before the error is reported.
+fails is retried for about half a minute before the error is reported, or for a second and
+a half when the server has never answered.
 
 ### No stylesheet
 
 The package ships no CSS. The in-canvas overlays (legends, hints, minimap, loading
-cues) carry their own inline styles, which read the host's theme tokens
+cues, notices of a field that couldn't be read) carry their own inline styles, which read the host's theme tokens
 (`--color-surface`, `--color-text`, …, as space-separated RGB channels) when they are
 defined and fall back to a dark palette when they are not.
 

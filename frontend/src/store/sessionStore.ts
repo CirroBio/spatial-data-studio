@@ -426,6 +426,10 @@ interface AppStore {
   // load_id and clears it when the load resolves.
   loadProgress: SessionLoadingEvent | null;
   setLoadProgress: (p: SessionLoadingEvent | null) => void;
+  // The load the dialog is waiting on, and the session it fills: how useSSE finds out what
+  // became of it when the terminal event was missed.
+  awaitedLoad: { load_id: string; session_id: string } | null;
+  setAwaitedLoad: (load: { load_id: string; session_id: string } | null) => void;
   // Accumulated reader log lines for the in-flight checkpoint load (the `log` chunks of
   // `session.loading`), shown live in the dialog overlay and reset per load.
   loadLog: string;
@@ -1005,6 +1009,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
   loadProgress: null,
   setLoadProgress: (p) => set({ loadProgress: p }),
+  awaitedLoad: null,
+  setAwaitedLoad: (load) => set({ awaitedLoad: load }),
   loadLog: '',
   appendLoadLog: (chunk) => set((s) => ({ loadLog: s.loadLog + chunk })),
   resetLoadLog: () => set({ loadLog: '' }),

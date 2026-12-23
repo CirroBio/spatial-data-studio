@@ -108,6 +108,32 @@ describe('markersForAll', () => {
     }
   });
 
+  it('ranks -0 with the zeros, and values of every size in order', () => {
+    const random = mulberry32(6);
+    const values = [0, -0, 1e-42, -1e-42, 3e38, -3e38, 1, -1, 1.0000001, 255, 256, -0.5];
+    const dense = Array.from({ length: 200 }, () => [Math.fround(values[Math.floor(random() * values.length)]), Math.fround(random() - 0.5)]);
+    const codes = Int32Array.from({ length: 200 }, (_, c) => c % 3);
+    for (const matrix of [cscFromDense(dense), storingEveryValue(dense)]) {
+      markersForAll(matrix, codes, 3).forEach((rows, group) => {
+        for (const row of rows) {
+          const g = Number(row.gene.slice(1));
+          // Adding 0 leaves no -0, so that the reference's sort and ties see one zero.
+          expect(row.score).toBeCloseTo(denseRankSumZ(dense.map((r) => r[g] + 0), Array.from(codes, (c) => c === group)), 10);
+        }
+      });
+    }
+  });
+
+  it('tells apart groups numbered above 65,535', () => {
+    // One cell a group, its value its group's number, so the score rises with the group.
+    const n = 66_000;
+    const matrix: ExpressionMatrix = {
+      nCells: n, genes: ['g'], indptr: Float64Array.from([0, n]), indices: Int32Array.from({ length: n }, (_, c) => c), data: Float32Array.from({ length: n }, (_, c) => c),
+    };
+    const scores = markersForAll(matrix, matrix.indices, n).map(([row]) => row.score);
+    expect(scores.every((s, group) => group === 0 || s > scores[group - 1])).toBe(true);
+  });
+
   it('gives an empty group no rows', () => {
     const results = markersForAll(cscFromDense(COUNTS), Int32Array.from(GROUPS), 4);
     expect(results[3]).toEqual([]);

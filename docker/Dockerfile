@@ -6,13 +6,14 @@ FROM node:22-slim AS spa-builder
 WORKDIR /build
 
 # Copy manifest files first so the install layer is cached across source-only changes.
-# The repo is one npm workspace (frontend + packages/viewer), so the root manifests
-# and both members' package.json drive the install.
+# The repo is one npm workspace, so the root manifests and the package.json of the app
+# and of the two packages it is built from drive the install.
 # Copies package-lock.json too when present (real Vite project); placeholder has none.
 COPY package.json ./
 COPY package-lock.json* ./
 COPY frontend/package.json ./frontend/
 COPY packages/viewer/package.json ./packages/viewer/
+COPY packages/studio-ui/package.json ./packages/studio-ui/
 
 # Use npm ci when a lockfile exists (deterministic, faster); fall back to npm install
 # for the placeholder build that ships without a lockfile.
@@ -20,10 +21,12 @@ RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
 COPY frontend/ ./frontend/
 COPY packages/viewer/ ./packages/viewer/
+COPY packages/studio-ui/ ./packages/studio-ui/
 # The Acknowledgements view bundles the npm license list from this SBOM.
 COPY sds-governance/sbom_frontend.json ./sds-governance/
 # Builds @cirrobio/spatial-viewer first, then the app.
-RUN npm run build
+# chmod: a checkout can hold files only their owner may read, and nginx is not that user.
+RUN npm run build && chmod -R a+rX frontend/dist
 
 # Verify the output exists
 RUN test -f frontend/dist/index.html
@@ -62,11 +65,14 @@ COPY backend/requirements.txt ./requirements.txt
 # MIT), so strip the copyleft packages after install to keep the image GPL-free.
 # Install + strip are one layer so the sealed image never contains them; the
 # license gate (sds-governance/scan_licenses.py) fails if they reappear.
-RUN uv pip install --system --no-cache -r requirements.txt \
+# --compile-bytecode: otherwise every new container compiles each module it imports on
+# its first start, since what it writes is lost with the container.
+RUN uv pip install --system --no-cache --compile-bytecode -r requirements.txt \
     && uv pip uninstall --system leidenalg igraph
 
 # Copy backend source
 COPY backend/ ./backend/
+RUN python -m compileall -q backend
 
 # The Acknowledgements view's Python list (GET /api/about/licenses) reads
 # sds-governance/sbom.json, which is generated rather than committed. Scan this image's

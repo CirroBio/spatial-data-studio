@@ -12,6 +12,7 @@ export interface KnnGraph {
 }
 
 const NN_DESCENT_DELTA = 0.001;
+const MAX_FLOAT32 = 3.4028234663852886e38;
 
 /** Approximate k nearest neighbours (self excluded) by NN-descent (Dong, Moses & Li
  * 2011) started from random-projection-tree leaves, with the tree and iteration counts
@@ -22,6 +23,13 @@ const NN_DESCENT_DELTA = 0.001;
 export function knnGraph(points: Float32Array, n: number, dim: number, k: number, seed: number, progress: Progress = silent): KnnGraph {
   if (points.length !== n * dim) throw new RangeError(`expected ${n * dim} values, got ${points.length}`);
   if (!(k >= 1 && k < n)) throw new RangeError(`k must be between 1 and ${n - 1}, got ${k}`);
+  // A distance that is not a finite float32 never enters a heap, and the search below for
+  // points to fill the heaps with would go on forever. |a − b|² is at most 4 max(|a|², |b|²).
+  for (let i = 0; i < n; i++) {
+    let squares = 0;
+    for (let t = i * dim; t < (i + 1) * dim; t++) squares += points[t] * points[t];
+    if (!(4 * squares <= MAX_FLOAT32)) throw new RangeError(`Cell ${i + 1} can't be compared with the others: its values are missing, infinite or too large.`);
+  }
   const random = mulberry32(seed);
   // Squared Euclidean distance, four lanes at a time (most of the run time is spent here).
   const distance = (a: number, b: number) => {
@@ -351,25 +359,35 @@ export function umapConnectivities(knn: KnnGraph, n: number, k: number): Weighte
       weight[fill[j]++] = membership[s];
     }
   }
+  // Each row is put in order and its double entries joined, over the same two arrays.
   const indptr = new Int32Array(n + 1);
-  const neighbor: number[] = [];
-  const edgeWeight: number[] = [];
-  const order: number[] = [];
+  let edges = 0;
   for (let i = 0; i < n; i++) {
-    order.length = 0;
-    for (let e = degree[i]; e < degree[i + 1]; e++) order.push(e);
-    order.sort((a, b) => column[a] - column[b]);
-    for (let x = 0; x < order.length; x++) {
-      const j = column[order[x]];
-      let w = weight[order[x]];
-      if (x + 1 < order.length && column[order[x + 1]] === j) {
-        const other = weight[order[++x]];
+    const end = degree[i + 1];
+    // Insertion sort: only the row's own k entries are out of place among the others, which
+    // came in ascending order, so even a cell that is near very many others is quick.
+    for (let e = degree[i] + 1; e < end; e++) {
+      const j = column[e];
+      const w = weight[e];
+      let at = e;
+      for (; at > degree[i] && column[at - 1] > j; at--) {
+        column[at] = column[at - 1];
+        weight[at] = weight[at - 1];
+      }
+      column[at] = j;
+      weight[at] = w;
+    }
+    for (let e = degree[i]; e < end; e++) {
+      const j = column[e];
+      let w = weight[e];
+      if (e + 1 < end && column[e + 1] === j) {
+        const other = weight[++e];
         w = w + other - w * other;
       }
-      neighbor.push(j);
-      edgeWeight.push(w);
+      column[edges] = j;
+      weight[edges++] = w;
     }
-    indptr[i + 1] = neighbor.length;
+    indptr[i + 1] = edges;
   }
-  return { indptr, indices: Int32Array.from(neighbor), weights: Float64Array.from(edgeWeight) };
+  return { indptr, indices: column.slice(0, edges), weights: weight.slice(0, edges) };
 }

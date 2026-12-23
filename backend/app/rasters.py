@@ -15,7 +15,8 @@ doesn't stream). One channel per chunk is the standard OME-NGFF layout Viv reads
 rebuilt elements are written to a per-session cache store (so the tiny-window reads
 actually hit tile-sized store chunks, which an in-memory rechunk alone can't
 achieve) and the live SpatialData is rebound to lazy refs into it. The caller owns
-the returned dir for cleanup.
+the returned dir for cleanup. The cache store has a checkpoint's sharded layout, so that
+a save takes these files as they are (`persistence/store.py::_write_store`).
 
 Each element's rebuild runs in the compute pool (`_child_rebuild`), not in the API
 process — it is the same GIL-isolation argument registry/kernel.py makes for compute,
@@ -36,6 +37,7 @@ from spatialdata.transformations import get_transformation
 
 from . import imaging
 from .config import config
+from .persistence.store import shard_rasters
 from .sessions import compute_pool
 
 TILE = imaging.TILE_SIZE
@@ -117,8 +119,10 @@ def _child_rebuild(el, kind: str, name: str, store: str) -> None:
     bounded by the largest single element — in the worker rather than the API
     process."""
     with dask.config.set(scheduler="threads", num_workers=config.RASTER_REBUILD_WORKERS):
-        rebuilt = _rebuild(el, is_label=(kind == "labels"))
-        sd.SpatialData(**{kind: {name: rebuilt}}).write(store)
+        rebuilt = sd.SpatialData(**{kind: {name: _rebuild(el, is_label=(kind == "labels"))}})
+        rebuilt.write(store, consolidate_metadata=False)
+        shard_rasters(store)
+        rebuilt.write_consolidated_metadata()
     del rebuilt
     gc.collect()
 
@@ -195,8 +199,8 @@ def normalize_rasters(sdata, progress=None,
     # running them together sums their footprints (all four Xenium rasters at once peak
     # ~8.8 GB) — one at a time keeps the peak at the largest single element (~2.1 GB for
     # the 3.8 GB morphology image). The rebuild itself runs in the compute pool
-    # (_child_rebuild); waiting on the future blocks this worker thread but releases the
-    # GIL, which is the whole point.
+    # (_child_rebuild); waiting for it blocks this worker thread but releases the GIL,
+    # which is the whole point.
     #
     # A failure part-way leaves a half-written cache the caller never receives (it only
     # learns the dir name from this return), so drop it here rather than orphaning tmpfs
@@ -205,8 +209,7 @@ def normalize_rasters(sdata, progress=None,
         for i, (kind, name) in enumerate(todo):
             report(f"Preparing image {i + 1}/{len(todo)}…")
             store = os.path.join(cache_dir, f"{i}.zarr")  # write() needs a non-existing path
-            compute_pool.executor().submit(
-                _child_rebuild, getattr(sdata, kind)[name], kind, name, store).result()
+            compute_pool.run(_child_rebuild, getattr(sdata, kind)[name], kind, name, store)
             getattr(sdata, kind)[name] = getattr(sd.read_zarr(store), kind)[name]
             stores[name] = store
     except BaseException:

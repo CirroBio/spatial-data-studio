@@ -8,7 +8,7 @@ import { describeError } from '../cirro/session';
 import { showEmbedding, useDisplays } from '../item/displayState';
 import { applyEdit } from '../workbench/workbench';
 import { keepClusters } from './clusters';
-import { freeName, readMatrix } from './data';
+import { freeName, keepGraph, readForGraph } from './data';
 import { JobStatus, ResolutionField } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -30,9 +30,10 @@ export default function ClusterTask({ wb, unit }: TaskProps) {
   const run = async () => {
     setProblem(null);
     try {
-      const matrix = await job.prepare('Reading the expression matrix', readMatrix(wb.key, handle, job.prepareProgress));
-      const result = await job.run('cluster', { matrix, resolution, umap: keepUmap });
+      const from = await job.prepare('Reading the expression matrix', readForGraph(wb.key, handle, job.prepareProgress));
+      const result = await job.run('cluster', { ...from, resolution, umap: keepUmap });
       if (!result) return;
+      keepGraph(wb.key, result);
       const column = name.trim();
       const pcaKey = keepPca ? `X_pca_${column}` : null;
       if (pcaKey) {
@@ -47,7 +48,7 @@ export default function ClusterTask({ wb, unit }: TaskProps) {
       await keepClusters(
         wb.key, handle, result, Array.from({ length: result.nClusters }, (_, i) => String(i)),
         `Leiden, resolution ${resolution}${result.normalized ? ', counts log-normalized first' : ''}`,
-        { column, resolution, genes_total: matrix.genes.length, pca_key: pcaKey, umap_key: umapKey },
+        { column, resolution, genes_total: handle.fields.var_names_count, pca_key: pcaKey, umap_key: umapKey },
         {
           kind: 'clusters',
           title: `Clusters in ${column}`,

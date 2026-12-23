@@ -1,5 +1,4 @@
 import { useMemo, useCallback, useEffect, type ReactNode } from 'react';
-import DeckGL from '@deck.gl/react';
 import { OrthographicView, OrbitView } from '@deck.gl/core';
 import type { Layer, PickingInfo } from '@deck.gl/core';
 import { useArrowField } from '../data/useArrowField';
@@ -8,6 +7,7 @@ import { selectionShapeRing } from '../lib/selectionShapes';
 import { ROTATE_HANDLE_ID } from '../lib/shapeAnnotations';
 import { isEmbeddingDisplay, type EmbeddingDisplaySpec, type ObsField, type ObsmField } from '../types';
 import { EMBEDDING_ENCODING_DEFAULTS } from '../defaults';
+import DeckCanvas from './DeckCanvas';
 import { useArrowPositions } from './useArrowPositions';
 import { useCanvasHost, useDisplayEditor } from './canvas-host';
 import { useEmbeddingViewState, type EmbeddingViewState } from './useEmbeddingViewState';
@@ -23,7 +23,7 @@ import { useCellReadout } from './useCellReadout';
 import { effectiveZoom } from './viewFit';
 import { colorByLabel } from './colorBy';
 import { SELECTION_COLORS } from './colorUtils';
-import { LoadingCue, CellColorLegend, CellReadout, DrawHint, OverlayFrame } from './CanvasOverlays';
+import { LoadingCue, CellColorLegend, CellReadout, DrawHint, OverlayFrame, ReadFailure, readFailureMessage } from './CanvasOverlays';
 import { CANVAS_PLACEHOLDER, CANVAS_ROOT, MONO_FONT, themeColor } from './overlayStyles';
 
 // Stable empties for a host without region drawing, so the lasso memo and the
@@ -95,8 +95,8 @@ export default function EmbeddingCanvas({
   const coordsPath = `obsm:${display.encoding.obsm_key}`;
   const coordsVersion = dataVersions[coordsPath] ?? 0;
 
-  const { table: coordsTable, loading: coordsLoading } = useArrowField(coordsPath, coordsVersion);
-  const { colorByPath, colorTable, colorLoading } = useColorField(display.encoding.color_by, dataVersions);
+  const { table: coordsTable, loading: coordsLoading, error: coordsError } = useArrowField(coordsPath, coordsVersion);
+  const { colorByPath, colorTable, colorLoading, colorError } = useColorField(display.encoding.color_by, dataVersions);
 
   const positions = useArrowPositions(coordsTable, {
     xIndex: x_component,
@@ -212,9 +212,13 @@ export default function EmbeddingCanvas({
   // index-based (the backend can't polygon_query embedding/screen space). 2D tests the
   // lasso against embedding coords directly; 3D projects each cell through the live
   // camera and tests screen coords, so it selects every cell *visible* within the region.
+  const setRegionCellCount = regions?.setRegionCellCount;
+  const setRegionCellIndices = regions?.setRegionCellIndices;
+  // 2D membership doesn't depend on the camera, and testing every cell on each step of a
+  // zoom would stall it.
+  const cameraForMembership = is_3d ? viewState : null;
   useEffect(() => {
-    if (!regions) return;
-    const { setRegionCellCount, setRegionCellIndices } = regions;
+    if (!setRegionCellCount || !setRegionCellIndices) return;
     const rings = [
       ...drawPolygons,
       ...(placedSelectionRing ? [placedSelectionRing] : []),
@@ -230,10 +234,10 @@ export default function EmbeddingCanvas({
       const el = containerRef.current;
       const width = el?.clientWidth ?? 0;
       const height = el?.clientHeight ?? 0;
-      if (!(width > 0 && height > 0) || !viewState) { setRegionCellCount(0); setRegionCellIndices([]); return; }
+      if (!(width > 0 && height > 0) || !cameraForMembership) { setRegionCellCount(0); setRegionCellIndices([]); return; }
       const viewport = views[0].makeViewport({
         width, height,
-        viewState: viewState as unknown as { target: [number, number, number]; zoom: number },
+        viewState: cameraForMembership as unknown as { target: [number, number, number]; zoom: number },
       });
       if (!viewport) { setRegionCellCount(0); setRegionCellIndices([]); return; }
       const n = positions.numRows;
@@ -255,7 +259,7 @@ export default function EmbeddingCanvas({
     setRegionCellCount(indices.length);
     setRegionCellIndices(indices);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [positions, drawPolygons, drawRing, placedSelectionRing, is_3d, viewState, lassoMode]);
+  }, [positions, drawPolygons, drawRing, placedSelectionRing, is_3d, cameraForMembership, lassoMode, setRegionCellCount, setRegionCellIndices]);
 
   const drawLayers = useMemo<Layer[]>(() => {
     if (!lassoMode || is_3d) return [];  // 3D draws a screen-space SVG overlay instead
@@ -341,10 +345,14 @@ export default function EmbeddingCanvas({
     [is_3d, controller],
   );
 
+  const readFailure = readFailureMessage(coordsError, colorError, colorByName);
+
   if (!viewState) {
     return (
       <div ref={containerRef} style={CANVAS_PLACEHOLDER}>
-        {coordsLoading ? 'Loading embedding coordinates...' : 'Initializing canvas...'}
+        {coordsLoading ? 'Loading embedding coordinates...'
+          : coordsError ? <span role="alert">{readFailure}</span>
+          : 'Initializing canvas...'}
       </div>
     );
   }
@@ -357,7 +365,7 @@ export default function EmbeddingCanvas({
       // so the gesture isn't interrupted (form fields in the overlay panel keep theirs).
       onContextMenu={(e) => { if ((e.target as HTMLElement).tagName === 'CANVAS') e.preventDefault(); }}
     >
-      <DeckGL
+      <DeckCanvas
         // Remount on the 2D/3D toggle: deck.gl reuses the controller instance across an
         // in-place view-class swap (Orthographic <-> Orbit), leaving drag/zoom wedged until
         // the canvas is torn down. Keying on is_3d forces a fresh controller for the new view.
@@ -416,13 +424,15 @@ export default function EmbeddingCanvas({
         </svg>
       )}
 
-      <CellReadout at={readout.at} title={legendTitle} source={colorSource} colors={colors} />
+      {readout.onHover && <CellReadout show={readout.show} view={viewState} title={legendTitle} source={colorSource} colors={colors} />}
 
       <OverlayFrame inset={host.overlayInset}>
       <DrawHint drawMode={lassoMode} canvasMode={canvasMode} annotationTarget={annotationTarget}
         selectionTool={selectionTool} shapePlaced={placedSelectionShape !== null} hint={host.drawHint} />
 
       <LoadingCue coordsLoading={coordsLoading} colorLoading={colorLoading} boundariesLoading={false} />
+
+      <ReadFailure message={readFailure} />
 
       <CellColorLegend visible={legendVisible} legend={colorLegend} title={legendTitle}
         scale={display.encoding.legend_scale ?? EMBEDDING_ENCODING_DEFAULTS.legend_scale}

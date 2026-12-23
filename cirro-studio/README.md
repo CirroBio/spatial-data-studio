@@ -100,7 +100,10 @@ src/auth.ts         oidc-client-ts against the tenant's authorize page (openid s
                     signInState.ts is what needs no library
 src/tenants.ts      the tenants the log-in box suggests (tenants.json), a typed Cirro
                     address, and where a page load starts
-src/app/            shell, URL routing (route.ts), the catalog store (catalog.ts), the
+src/app/            shell, which starts the zstd decoder's download with the item page's
+                    code (App.tsx), URL routing (route.ts), the catalog store (catalog.ts:
+                    a public project's datasets listed 12 at a time, being static files, and
+                    a Cirro project's 4, being API calls), the
                     project model (library.ts: stages, stores with their versions, figures,
                     lineage links), the studio context (studio.tsx)
 src/cirro/          everything that talks to Cirro: the project as a Collection
@@ -120,7 +123,9 @@ src/data/           the Collection interface both sources implement, discovery o
                     browser storage (idb.ts)
 src/stack/          the version format: Cirro references, the Zarr v3 writer, the layered
                     store, the AnnData editor, layer.json, and opening a stack
-src/workbench/      an opened stack: its draft, edits into it, reopening, saving
+src/workbench/      an opened stack: its draft, edits into it, reopening, saving. Tabs share
+                    the stored draft: each edit, save or discard takes a Web Lock for the
+                    dataset and first takes up what another tab stored
 src/map/            the home map (stages as bubbles) and an open stage: its items as a tree
                     of folders with facts in words (browse.ts, pure and tested;
                     StageTree.tsx) beside the stages' minimaps (StageView.tsx)
@@ -141,10 +146,10 @@ src/reports/        each analysis's report, drawn from the result kept in uns (s
                     its report (CompositionReport.tsx) live
 src/analysis/       the analyses, run in a Web Worker (ops.ts is the table of operations;
                     client.ts hands the expression matrix over as a transferred copy, which
-                    the worker normalizes in place: the tab holds it twice during a run, not
-                    three and a half times); blocks.ts, the per-gene tests, shared among
-                    up to four workers, or a few blocks of genes at a time over a matrix
-                    too large to hold; composition.ts, a
+                    the worker normalizes in place: clustering holds it twice, until its PCA
+                    is made); blocks.ts, the per-gene tests, shared among a few workers a
+                    block of genes at a time, whether the matrix is held or too large to be;
+                    composition.ts, a
                     count and a test per pair of groups, runs on the page
 src/charts/         SVG charts (volcano, heatmap, dot plot, bar list, stacked bars,
                     histogram, scree) and the tissue thumbnails reports draw

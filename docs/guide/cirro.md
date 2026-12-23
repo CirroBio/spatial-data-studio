@@ -133,7 +133,12 @@ read again to list it. A task that finishes while a version is saving waits for 
 save, then goes into the unsaved changes rather than into that version. **Discard**
 throws the changes away; **Remove…** on a report or a
 figure takes out just that one ([Analyze in the browser](analyze.md) says where). Until
-you do one or the other they are kept in this browser, so a reload loses nothing. Logging
+you do one or the other they are kept in this browser, so a reload loses nothing. Two tabs
+open on one dataset share them: a tab shows what the other added once you change, save or
+discard something in it, and saves or discards only what it has already shown you. When
+both add a column of the same name, the second is refused and asks for another. In a
+browser that refuses the app its storage, or has no room left, the bar says that a reload
+loses them. Logging
 out, or logging in to another Cirro, discards a project's unsaved changes (the app asks
 first), so the next person to log in on the same browser can't open them. On a project you can only read
 (a public one, or one where you are a Collaborator) a version is kept in this browser

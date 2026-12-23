@@ -97,6 +97,12 @@ export class StackEditor {
     return bytes ? decodeJson<NodeDoc>(bytes) : null;
   }
 
+  // The column that names the cells: `obs` keeps it beside the others, under the name its
+  // `_index` attribute gives.
+  private refuseIndex(obs: Record<string, unknown>, name: string) {
+    if (name === (obs._index ?? '_index')) throw new Error(`"${name}" holds the cells' names in this store. Choose another name.`);
+  }
+
   private async nObs(table: string): Promise<number> {
     const obs = await this.node(`tables/${table}/obs`);
     if (!obs) throw new Error(`The store has no table "${table}".`);
@@ -151,6 +157,8 @@ export class StackEditor {
   setObs(table: string, name: string, column: ObsColumn): Promise<Change> {
     return this.queue.run(async () => {
       checkName(name);
+      const obs = await this.obsGroup(table);
+      this.refuseIndex(obs, name);
       const n = await this.nObs(table);
       const length = column.kind === 'categorical' ? column.codes.length : column.values.length;
       if (length !== n) throw new Error(`Column "${name}" has ${length} values; table "${table}" has ${n} cells.`);
@@ -172,7 +180,6 @@ export class StackEditor {
       } else {
         add(path, await numericArray(path, column.values, [n], ARRAY_ATTRS));
       }
-      const obs = await this.obsGroup(table);
       const order = (obs['column-order'] as string[] | undefined) ?? [];
       obs['column-order'] = order.includes(name) ? order : [...order, name];
       await this.replaceNode(path, entries, objects, { path: `tables/${table}/obs`, attributes: obs });
@@ -183,6 +190,7 @@ export class StackEditor {
   deleteObs(table: string, name: string): Promise<Change> {
     return this.queue.run(async () => {
       const obs = await this.obsGroup(table);
+      this.refuseIndex(obs, name);
       obs['column-order'] = ((obs['column-order'] as string[] | undefined) ?? []).filter((c) => c !== name);
       await this.deleteFromIndex(`tables/${table}/obs/${name}`, { path: `tables/${table}/obs`, attributes: obs });
       return { op: 'delete-obs', table, column: name };

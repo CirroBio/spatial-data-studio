@@ -1,3 +1,4 @@
+import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { describe, expect, it } from 'vitest';
 import { handleRequest, ops, type AnalysisMessage, type AnalysisRequest } from './ops';
 import { silent } from './progress';
@@ -17,6 +18,9 @@ function neighborsAlike(xy: Float32Array, labels: ArrayLike<number>, k: number):
   return neighbors.reduce((sum, j, s) => sum + Number(labels[j] === labels[Math.floor(s / k)]), 0) / neighbors.length;
 }
 
+// The ops own the matrix they are given, and write over it.
+const copy = (m: ExpressionMatrix) => ({ ...m, indices: m.indices.slice(), data: m.data.slice() });
+
 describe('analysis ops', () => {
   it('clusters simulated cell types end to end, log-normalizing counts first', () => {
     const { matrix, types } = simulatedTypes(5, 1500, 150, 10, 1);
@@ -29,11 +33,54 @@ describe('analysis ops', () => {
     expect(result.nClusters).toBe(new Set(result.labels).size);
   });
 
+  it('clusters again at another resolution from the graph it made', () => {
+    const { matrix } = simulatedTypes(5, 1500, 150, 10, 1);
+    const run = (resolution: number) => ops.cluster({ matrix: copy(matrix), nComps: 20, resolution }, silent);
+    const made = run(1);
+    const finer = run(4);
+    expect(finer.nClusters).toBeGreaterThan(made.nClusters);
+    expect(ops.cluster({ made, resolution: 4 }, silent)).toEqual(finer);
+    expect(ops.cluster({ made, resolution: 1 }, silent)).toEqual(made);
+  });
+
+  it('frees the matrix it owns once clustering has no more use for it', () => {
+    const { matrix } = simulatedTypes(3, 300, 60, 10, 2);
+    // Node 20 has no `transfer`, as an older browser doesn't.
+    const missing = !('transfer' in ArrayBuffer.prototype);
+    if (missing) {
+      Object.defineProperty(ArrayBuffer.prototype, 'transfer', {
+        configurable: true,
+        value(this: ArrayBuffer) { return structuredClone(this, { transfer: [this] }); },
+      });
+    }
+    try {
+      ops.cluster({ matrix, nComps: 10 }, silent);
+    } finally {
+      if (missing) Reflect.deleteProperty(ArrayBuffer.prototype, 'transfer');
+    }
+    expect(matrix.data).toHaveLength(0);
+    expect(matrix.indices).toHaveLength(0);
+  });
+
+  it.each([['counts', 1], ['log-normalized values', 0.5]])('refuses a missing value among %s, naming its gene', (_, scale) => {
+    const args = () => {
+      const { matrix, types } = simulatedTypes(3, 300, 60, 10, 2);
+      const data = matrix.data.map((v) => v * scale);
+      data[matrix.indptr[17] + 1] = NaN;
+      return { matrix: { ...matrix, data }, types };
+    };
+    const xy = Float32Array.from({ length: 600 }, (_, i) => (i % 2 ? Math.floor(i / 40) : (i >> 1) % 20));
+    const missing = 'missing or infinite, such as NaN in gene gene17';
+    expect(() => ops.cluster({ matrix: args().matrix, nComps: 10 }, silent)).toThrow(missing);
+    expect(() => ops.markersForAll({ matrix: args().matrix, codes: args().types, nGroups: 3 }, silent)).toThrow(missing);
+    expect(() => ops.compareGroups({ matrix: args().matrix, membership: Uint8Array.from(args().types, (t) => t) }, silent)).toThrow(missing);
+    expect(() => ops.moransI({ matrix: args().matrix, xy }, silent)).toThrow(missing);
+  });
+
   it('lays out a cell map from the clusters\' graph when asked', () => {
     const { matrix, types } = simulatedTypes(4, 400, 60, 8, 3);
-    const copy = () => ({ ...matrix, data: matrix.data.slice() });
-    const plain = ops.cluster({ matrix: copy() }, silent);
-    const { umap, labels } = ops.cluster({ matrix: copy(), umap: true }, silent);
+    const plain = ops.cluster({ matrix: copy(matrix) }, silent);
+    const { umap, labels } = ops.cluster({ matrix: copy(matrix), umap: true }, silent);
     expect(plain.umap).toBeNull();
     expect(labels).toEqual(plain.labels);
     expect(neighborsAlike(umap!, types, 10)).toBeGreaterThan(0.95);
@@ -58,14 +105,14 @@ describe('analysis ops', () => {
       xy[2 * i] = 100 * (half[i] + random());
       xy[2 * i + 1] = 100 * random();
     }
-    const copy = () => ({ ...matrix, data: matrix.data.slice() });
-    const apart = ops.domains({ matrix: copy(), xy, spatialWeight: 0, resolution: 0.5 }, silent);
-    const together = ops.domains({ matrix: copy(), xy, spatialWeight: 3, resolution: 0.5 }, silent);
+    const apart = ops.domains({ matrix: copy(matrix), xy, spatialWeight: 0, resolution: 0.5 }, silent);
+    const together = ops.domains({ matrix: copy(matrix), xy, spatialWeight: 3, resolution: 0.5 }, silent);
+    expect(ops.domains({ made: ops.cluster({ matrix: copy(matrix) }, silent), xy, spatialWeight: 3, resolution: 0.5 }, silent)).toEqual(together);
     expect(adjustedRandIndex(apart.labels, types)).toBeGreaterThan(0.95);
     expect(neighborsAlike(xy, together.labels, 6)).toBeGreaterThan(neighborsAlike(xy, apart.labels, 6) + 0.2);
     // A cell in no sample is in no domain, and the rest are still numbered from the largest.
     const samples = half.map((h, i) => (i < 5 ? -1 : h));
-    const within = ops.domains({ matrix: copy(), xy, samples, spatialWeight: 1 }, silent);
+    const within = ops.domains({ matrix: copy(matrix), xy, samples, spatialWeight: 1 }, silent);
     expect(Array.from(within.labels.slice(0, 5))).toEqual([-1, -1, -1, -1, -1]);
     expect(within.nClusters).toBe(Math.max(...within.labels) + 1);
   });

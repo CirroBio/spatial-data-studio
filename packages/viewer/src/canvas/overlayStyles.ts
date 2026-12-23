@@ -101,6 +101,16 @@ export const TILE_STATUS: CSSProperties = {
   pointerEvents: 'none',
 };
 
+/** A read that failed. Clear of TILE_STATUS, which can show under it. */
+export const READ_FAILURE: CSSProperties = {
+  ...TILE_STATUS,
+  bottom: 68,
+  maxWidth: 'min(480px, 90%)',
+  fontSize: 12,
+  lineHeight: '16px',
+  color: themeColor('text'),
+};
+
 export const CHANNEL_LEGEND: CSSProperties = {
   ...OVERLAY_PANEL,
   bottom: 12,

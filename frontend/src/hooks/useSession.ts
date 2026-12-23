@@ -9,7 +9,10 @@ export function useSession(sessionId: string | null, enabled = true): {
   loading: boolean;
   refresh: () => void;
 } {
-  const { setSessionState, refreshSessionState, refreshShapeAnnotations, sessionState } = useAppStore();
+  const setSessionState = useAppStore((s) => s.setSessionState);
+  const refreshSessionState = useAppStore((s) => s.refreshSessionState);
+  const refreshShapeAnnotations = useAppStore((s) => s.refreshShapeAnnotations);
+  const noState = useAppStore((s) => s.sessionState === null);
 
   const load = useCallback(() => {
     if (!enabled) return;
@@ -26,7 +29,7 @@ export function useSession(sessionId: string | null, enabled = true): {
   }, [load]);
 
   return {
-    loading: enabled && sessionState === null && sessionId !== null,
+    loading: enabled && noState && sessionId !== null,
     refresh: load,
   };
 }

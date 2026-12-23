@@ -1,6 +1,6 @@
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { inShares, runInBlocks, type GeneBlocks } from './blocks';
+import { heldBlocks, runInBlocks, type GeneBlocks } from './blocks';
 import { distanceBands } from './distance';
 import { FakeWorker } from './fakeWorker';
 import { logNormalize } from './matrix';
@@ -83,11 +83,11 @@ describe.each([['counts', counts], ['log-normalized values', lognormal], ['0/1 v
   });
 });
 
-describe('inShares', () => {
+describe('heldBlocks', () => {
   const large = randomCounts(9_000, 250, 0.75, 3);
 
   it('shares a matrix evenly among the workers there are processors for', async () => {
-    const shares = inShares(large, 4);
+    const shares = heldBlocks(large, 4);
     expect(shares.count).toBe(3);
     const read = await Promise.all([0, 1, 2].map(shares.read));
     expect(read.flatMap((m) => m.genes)).toEqual(large.genes);
@@ -100,18 +100,69 @@ describe('inShares', () => {
       expect(Math.abs(m.data.length / large.data.length - 1 / 3)).toBeLessThan(0.01);
     }
     expect(at).toBe(large.data.length);
-    expect(inShares(large, 2).count).toBe(1);
-    expect(inShares(counts, 8).count).toBe(1);
+    expect(heldBlocks(large, 2).count).toBe(1);
+    expect(heldBlocks(counts, 8).count).toBe(1);
+  });
+
+  it('copies no more than a part of a large matrix to a worker at once', () => {
+    const [nCells, nGenes] = [500_000, 10];
+    const data = new Float32Array(nCells * nGenes).fill(1);
+    const indptr = Float64Array.from({ length: nGenes + 1 }, (_, g) => g * nCells);
+    const genes = Array.from({ length: nGenes }, (_, g) => `gene${g}`);
+    expect(heldBlocks({ nCells, genes, indptr, data, indices: new Int32Array(data.length) }, 2)).toMatchObject({ count: 2, atOnce: 1 });
   });
 
   it('gives the tests of the whole matrix, and leaves it as it was', async () => {
     const before = large.data.slice();
     const membership = Uint8Array.from({ length: large.nCells }, (_, c) => 1 + (c % 2));
     const whole = ops.compareGroups({ matrix: copy(large), membership }, silent);
-    expect(await runInBlocks('compareGroups', inShares(large, 4), { membership })).toEqual(whole);
+    expect(await runInBlocks('compareGroups', heldBlocks(large, 4), { membership })).toEqual(whole);
     expect(FakeWorker.instances).toHaveLength(3);
     expect(large.data.every((v, p) => v === before[p])).toBe(true);
   });
+});
+
+describe.each([['counts', counts], ['log-normalized values', lognormal], ['0/1 values', binary]])('a held matrix of %s, in blocks', (_, m) => {
+  const blocks = () => heldBlocks(m, 9, 1000);
+
+  it('splits at whole genes and shares the matrix\'s memory', async () => {
+    const { count, read, genes } = blocks();
+    expect(count).toBeGreaterThan(3);
+    const parts = await Promise.all(Array.from({ length: count }, (_, b) => read(b)));
+    expect(parts.flatMap((p) => p.genes)).toEqual(genes);
+    expect(parts.flatMap((p) => [...p.data])).toEqual([...m.data]);
+    for (const p of parts) {
+      expect(p.data.buffer).toBe(m.data.buffer);
+      expect(p.indptr[0]).toBe(0);
+      expect(p.indptr.at(-1)).toBe(p.data.length);
+    }
+  });
+
+  it('tests as over the whole matrix, and leaves it as it was', async () => {
+    const before = m.data.slice();
+    const membership = Uint8Array.from(types, (t) => (t === 0 ? 1 : t === 1 ? 2 : 0));
+    const groups = { codes: Int32Array.from(types), nGroups: 3 };
+    expect(await runInBlocks('compareGroups', blocks(), { membership })).toEqual(ops.compareGroups({ matrix: copy(m), membership }, silent));
+    expect(await runInBlocks('markersForAll', blocks(), groups)).toEqual(ops.markersForAll({ matrix: copy(m), ...groups }, silent));
+    expect(await runInBlocks('moransI', blocks(), { xy })).toEqual(ops.moransI({ matrix: copy(m), xy }, silent));
+    expect(m.data).toEqual(before);
+  });
+});
+
+it('takes a held matrix as counts, or not, over all of it rather than a block at a time', async () => {
+  // Values enough that only every third is sampled, which misses the one that isn't whole.
+  const [nCells, nGenes] = [100, 300];
+  const data = Float32Array.from({ length: nCells * nGenes }, (_, p) => 1 + ((p * 7) % 5) * (1 + (p % nCells) % 3));
+  data[1] = 1.5;
+  const m: ExpressionMatrix = {
+    nCells,
+    genes: Array.from({ length: nGenes }, (_, g) => `gene${g}`),
+    indptr: Float64Array.from({ length: nGenes + 1 }, (_, g) => g * nCells),
+    indices: Int32Array.from(data, (_, p) => p % nCells),
+    data,
+  };
+  const membership = Uint8Array.from({ length: nCells }, (_, c) => 1 + (c % 2));
+  expect(await runInBlocks('compareGroups', heldBlocks(m, 9, 1000), { membership })).toEqual(ops.compareGroups({ matrix: copy(m), membership }, silent));
 });
 
 describe('runInBlocks', () => {
@@ -126,6 +177,38 @@ describe('runInBlocks', () => {
     expect(progress.at(-1)).toBe(1);
     expect(progress).toEqual([...progress].sort((a, b) => a - b));
     expect(progress.length).toBeGreaterThan(reads.length);
+  });
+
+  it('sums the cells\' counts on the first run over the blocks alone', async () => {
+    const reads: number[] = [];
+    const blocks = inBlocks(counts, reads);
+    const first = await runInBlocks('compareGroups', blocks, { membership });
+    expect(blocks.cellTotals).toHaveLength(N);
+    expect(reads).toHaveLength(2 * blocks.count - 1);
+    reads.length = 0;
+    expect(await runInBlocks('compareGroups', blocks, { membership })).toEqual(first);
+    expect(reads).toEqual([0, 1, 2, 3, 4, 5, 6]);
+  });
+
+  it('stops while summing the cells\' counts when cancelled, and keeps no totals', async () => {
+    const reads: number[] = [];
+    const blocks = inBlocks(counts, reads);
+    const controller = new AbortController();
+    const run = runInBlocks('compareGroups', blocks, { membership }, {
+      signal: controller.signal,
+      onProgress: (f) => { if (f > 0) controller.abort(); },
+    });
+    await expect(run).rejects.toMatchObject({ name: 'AbortError' });
+    expect(reads).toEqual([0, 1, 2, 3]);
+    expect(blocks.cellTotals).toBeUndefined();
+    expect(FakeWorker.instances.every((w) => w.terminated)).toBe(true);
+  });
+
+  it('refuses a missing value in any block, naming its gene', async () => {
+    const data = lognormal.data.slice();
+    data[lognormal.indptr[20]] = NaN;
+    await expect(runInBlocks('compareGroups', inBlocks({ ...lognormal, data }), { membership })).rejects.toThrow('in gene gene20');
+    expect(FakeWorker.instances.every((w) => w.terminated)).toBe(true);
   });
 
   it('stops reading once cancelled', async () => {

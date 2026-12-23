@@ -30,7 +30,9 @@ the Analysis Workspace.
   GIL *or* the per-session write lock: the worker takes the write lock only for the
   brief commit (applying the child's result back onto the live object), so reads keep
   serving the last-committed object throughout a running job instead of stalling on it
-  (see `session._run_call`; DESIGN §24). *Extracts* (`sc.get.*` — read a value out, write
+  (see `session._run_call`; DESIGN §24). The workers (`sessions/compute_pool.py`) are
+  kept between jobs. One starts with the server, and more start only when jobs overlap; one
+  that the OS kills fails its own job and no other. *Extracts* (`sc.get.*` — read a value out, write
   nothing back) skip the serial queue and run concurrently in a read lane
   (`session._run_read_lane`) on a cheap shallow snapshot of the active table. Plots stay on
   the serial mutation path (they persist a `uns` color cache), so they block behind a
@@ -147,10 +149,10 @@ packages/viewer/  @cirrobio/spatial-viewer — the deck.gl canvases and the chec
   src/data/       the DataSource contract the canvas renders through, the DataSourceProvider,
                   and checkpointSource (a .zarr.zip read directly with zarrita over HTTP
                   Range, or a .zarr/ folder — the serverless viewer, DESIGN §14.2).
-                  zipStore.ts reads a zip entry in one range; expressionMatrix.ts +
-                  matrixWorker.ts read the whole expression matrix in a worker that asks
-                  the page for each chunk's bytes (`getExpressionMatrix`), or a range of
-                  genes of a dense one.
+                  zipStore.ts reads a zip's end once (`TailReader`) and an entry in one
+                  range; expressionMatrix.ts + matrixWorker.ts read the whole expression
+                  matrix in a worker that asks the page for each chunk's bytes
+                  (`getExpressionMatrix`), or a range of genes of a dense one.
                   folderStore.ts reads a folder whose objects an embed host signs one by
                   one (docs/EMBED_PROTOCOL.md "Folder stores"); plainSpatialData.ts derives
                   the viewer sidecar and default displays for a store this app did not
@@ -261,13 +263,13 @@ Component-level notes: [`backend/README.md`](backend/README.md),
 | Change Cirro upload | `backend/app/cirro.py` (client + bundle + `UploadQueue`) + `backend/app/routers/cirro.py` (routes) + `frontend/src/components/CirroUploadDialog.tsx` | [DESIGN.md](DESIGN.md) §15 |
 | Change the web app's version format (layer.json, the overlay, how a stack is read) | `cirro-studio/src/stack/` (`manifest.ts`, `layeredStore.ts`, `editor.ts`, `zarrWrite.ts`) + `backend/app/persistence/sds_layers.py` (the Python reader, which the Studio also opens versions through) + [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) in the same commit; `src/stack/python.test.ts` reads a written stack back with anndata, and `test_e2e.run_version_flow` opens a hand-written one in the Studio | [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) |
 | Change how the web app imports a table of cells (Import annotations: the file parser, matching rows to cells, the column kinds, the cell table it downloads) | `cirro-studio/src/tasks/ImportTask.tsx` (the panel) + `importTable.ts` (kinds, matching, building the column, `cellTableCsv` for the download; `importTable.test.ts`) + `parseDelimited` in `src/reports/csv.ts` (`csv.test.ts`); the cells' names through `readCellLabels` in `packages/viewer/src/data/checkpointSource.ts`; a new column kind in `src/stack/editor.ts` (`ObsColumn`) and `manifest.ts` (`set-obs` `kind`) with [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) | [docs/guide/analyze.md](docs/guide/analyze.md) |
-| Change an analysis the web app runs in the browser | `cirro-studio/src/analysis/` (the method + its test), `ops.ts` (the worker's operation table), `blocks.ts` (the per-gene tests, a block of genes to a worker: a held matrix shared among up to four, or one too large to hold a few blocks at a time; and the adjustment of their p-values over every gene; `blocks.test.ts` holds each to its whole-matrix result) and `defaults.ts` (the parameters a panel records in a version's provenance); its panel in `cirro-studio/src/tasks/`, listed in `TASKS` in `TaskList.tsx` under one of its `GROUPS` (with the kind of report it keeps); the number of neighbors and the samples the neighbor analyses share are kept per store in `tasks/useSpatialTask.ts` | [cirro-studio/README.md](cirro-studio/README.md) |
+| Change an analysis the web app runs in the browser | `cirro-studio/src/analysis/` (the method + its test), `ops.ts` (the worker's operation table), `blocks.ts` (the per-gene tests, a block of genes to a worker and a few at a time, over a held matrix or one too large to hold, and the adjustment of their p-values over every gene; `blocks.test.ts` holds each to its whole-matrix result), `tasks/data.ts` (the one store whose matrix, blocks and clustering graph are kept between runs) and `defaults.ts` (the parameters a panel records in a version's provenance); its panel in `cirro-studio/src/tasks/`, listed in `TASKS` in `TaskList.tsx` under one of its `GROUPS` (with the kind of report it keeps); the number of neighbors and the samples the neighbor analyses share are kept per store in `tasks/useSpatialTask.ts` | [cirro-studio/README.md](cirro-studio/README.md) |
 | Change the web app's Composition view (cells per group, or counted across another column) | `cirro-studio/src/item/Composition.tsx` (the view, and Keep as a report) + the **Across** picker in `item/StorePage.tsx` (`ACROSS_PARAM` in `src/app/route.ts`) + `src/analysis/composition.ts` (the counts and the chi-square test of each pair, with `composition.test.ts` against scipy) + `src/reports/CompositionReport.tsx` (the sections the view and its kept report share) + `src/charts/StackedBars.tsx`, which a saved figure also draws (`ChartSpec` in `src/figures/spec.ts`, `ChartFigure.tsx`) | [docs/guide/analyze.md](docs/guide/analyze.md#compare-composition) |
 | Change how the web app reads a store's whole expression matrix (the gene analyses' input) | `packages/viewer/src/data/expressionMatrix.ts` (the read, from the `X_csc` mirror or `X`, and the page/worker exchange of chunk bytes; `expressionMatrix.test.ts`) + `matrixWorker.ts` + `getExpressionMatrix` in `checkpointSource.ts`; the zip reads under it in `zipStore.ts` and `RangeGetReader` (`zipStore.test.ts`, `rangeReader.test.ts`); the web app's one read per base store, shared by every version on it, with progress for every task waiting on it, in `cirro-studio/src/tasks/data.ts` (`readMatrix`), which also decides when a dense matrix is too large to hold and is read in blocks of genes (`readExpression`, `readGenes`; `data.test.ts`) | [DESIGN.md](DESIGN.md) §14.2 |
 | Change what an analysis's report shows in the web app | `cirro-studio/src/reports/<Kind>Report.tsx` (registered by kind in `ReportView.tsx`), drawn from what the task keeps with `keepResult` (`reports/store.ts`: the tables and `meta.summary`); shared parts (stat tiles, sections, the gene-set action, tissue thumbnails) in `reports/parts.tsx` and `src/charts/`; what each kind suggests doing next in `reports/nextSteps.ts`, opened by `takeStep` in `item/StorePage.tsx` | [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) |
 | Change the web app's public projects (the default list, adding or dropping one, how one is read) | `cirro-studio/src/data/publicProjects.ts` (the visitor's list in `localStorage`, `DEFAULT_PUBLIC_PROJECT`; tested in `publicProjects.test.ts`) + `publicProject.ts` (one opened: a publication through the shim, or a folder's `index.json` through `indexFolder.ts`, tested in `indexFolder.test.ts`) + `src/app/Settings.tsx` (the dialog); the `index.json` fields go in `backend/app/schemas/checkpoint/checkpoint_index.schema.json` and [docs/CHECKPOINT_FORMAT.md](docs/CHECKPOINT_FORMAT.md) §8 too | [docs/guide/public-data.md](docs/guide/public-data.md#public-projects) |
 | Change which datasets the web app recognizes, or what it finds in them | `cirro-studio/src/data/discover.ts` (stores, images, versions; runs come from `nextflow/data_types.json`) + `cirro-studio/src/cirro/cirroCollection.ts` (`worthScanning`) + `catalogSheet.ts` (the project catalog's columns) | [cirro-studio/README.md](cirro-studio/README.md) |
-| Change how the web app lays out an opened item, or its look | `cirro-studio/src/item/ViewFrame.tsx` (the view edge to edge, the drawers, `[` / `]` / `\`, the bar over the view) + `ViewTabs.tsx` (the views) + `ViewTools.tsx` (scale bar, zoom, fit and Save as a figure on the canvas) + `StorePage.tsx`; how a store first looks (its color or else outlined cells, its backdrop, the color the views share) in `displayState.ts`; the docked display settings in `LensCanvas.tsx`, styled by `src/styles/studio-ui.css`; the palette in `cirro-studio/src/styles/tokens.css`, which mirrors `frontend/src/index.css` (change both) | [cirro-studio/README.md](cirro-studio/README.md) |
+| Change how the web app lays out an opened item, or its look | `cirro-studio/src/item/ViewFrame.tsx` (the view edge to edge, the drawers, `[` / `]` / `\`, the bar over the view) + `ViewTabs.tsx` (the views) + `ViewTools.tsx` (scale bar, zoom, fit and Save as a figure on the canvas) + `StorePage.tsx`; how a store first looks (its color, chosen from metadata by `CheckpointHandle.countGroups`, or else outlined cells, its backdrop, the color the views share) in `displayState.ts`; the docked display settings in `LensCanvas.tsx`, styled by `src/styles/studio-ui.css`; the palette in `cirro-studio/src/styles/tokens.css`, which mirrors `frontend/src/index.css` (change both) | [cirro-studio/README.md](cirro-studio/README.md) |
 | Change the web app's sign-in, tenants or permissions | `cirro-studio/src/auth.ts` + `signInState.ts` + `tenants.ts` + `public/tenants.json` / `deploy/tenants.json` + `cirro-permissions.json` | [cirro-studio/README.md](cirro-studio/README.md) |
 | Change where the web app opens, or its log-in box | `cirro-studio/src/tenants.ts` (`startOf`: the tenant still logged in to, else the public projects, else `?sign-in` for the box; `homeUrl` / `signInUrl`, tested in `tenants.test.ts`) + `src/start/Start.tsx` (the log-in box, the session-ended page, the fatal error) + `src/main.tsx` | [docs/guide/cirro.md](docs/guide/cirro.md#log-in) |
 | Change how the web app runs inside the Cirro App Gallery | `GALLERY_BUILD` in `cirro-studio/src/app/appInfo.ts` (Vite's mode `gallery`, `build:gallery`, which `vite.config.ts` sends to `dist-gallery/` with `cirro-app.json`) + `startInGallery` in `src/main.tsx` + `src/cirro/gallerySession.ts` (tested in `gallerySession.test.ts`) + the `gallery` seams in `src/cirro/session.ts` (and `isUserRefusal` there, the user's no told from a missing permission), used by `cirroCollection.ts` (saving a version; the catalog sheet's writes wait for one) and `src/workspaces/cirro.ts` (`openWorkspace`); `packages/viewer/src/data/zstd.ts`, `blosc.ts` and `lz4.ts` (the stand-ins for numcodecs' codecs, which the gallery's script rules refuse, in this build and in `<cirro-spatial-viewer>`; tested in `zstd.test.ts` and `blosc.test.ts`); `cirro-gallery-sdk.ts`, `cirro-gallery.js` and `cirro-gallery-types/` are copies from the gallery's repository | [cirro-studio/README.md](cirro-studio/README.md#in-the-cirro-app-gallery) |
@@ -319,13 +321,17 @@ a host that omits one turns that feature off, affordances included, rather than
 presenting a control that does nothing.
 
 Both canvases declare deck.gl's camera controller **on the view** they hand to
-`<DeckGL views={...}>`, never through its `controller` prop. Deck copies that prop onto
+`<DeckCanvas views={...}>`, never through its `controller` prop. Deck copies that prop onto
 the first view only when the prop is truthy (`Deck._getViews`, "Backward compatibility:
 support controller prop"), and it writes it onto the view instance in place — so a
 memoized view keeps whatever controller an earlier render gave it, and `controller={false}`
 never takes it back. That silently disabled `lock_view`: every other branch is a truthy
 options object, so the lock was the only setting affected. Keep the controller inside the
 `useMemo` that builds the view, with the lock in its dependency list.
+
+Every canvas mounts through `packages/viewer/src/canvas/DeckCanvas.tsx`, never `DeckGL`
+directly: it gives the WebGL context back on unmount, which deck.gl does not, and a browser
+allows a page only so many.
 
 `frontend/src/components/StudioCanvasHost.tsx` is the app's implementation and the only
 place the store and the canvas meet: it reads the store, `useEditGate()` and
@@ -670,12 +676,15 @@ requires no change. The raw-raster route
 (`/api/sessions/{id}/raster/{element}/{key}`) serves the session's normalized zarr store
 (on disk, or in RAM when `WORK_DIR` is a tmpfs); because object-adoption, subset, and
 close `rmtree` that store under the session write lock, the route resolves the path AND
-reads the file bytes into memory while holding `sess.lock.reading()` (returning them with
+reads the requested bytes into memory while holding `sess.lock.reading()` (returning them with
 manual Range handling rather than a lazily-streamed `FileResponse`), so a read can never
 race a store deletion. A byte-budgeted server-side LRU of the raw chunk bytes
 (`SDS_RASTER_CHUNK_CACHE_MB`, default 256; `imaging._raster_chunk_cache`, evicted by
 `evict_caches` on the same adoption/close boundary as the tile cache) short-circuits the
-re-read when a pan returns over already-seen tiles.
+re-read when a pan returns over already-seen tiles. Only whole-file requests use that cache:
+a range, which is how the ~100 MB shards of a tiled image or saved checkpoint are read,
+reads just its bytes,
+and a matching `If-None-Match` is answered before any read.
 
 It expects a `.venv-introspect/` virtualenv at the repo root (Python 3.11; squidpy
 does not support 3.13+), created with [uv](https://docs.astral.sh/uv/) (`uv venv`
@@ -889,7 +898,10 @@ is the first suspect.
 - `npm run test:studio` — the web app's unit tests (vitest): the version stack (writing
   AnnData columns, embeddings and `uns` into a draft over a real checkpoint, and the
   viewer reading the result), the draft's change list, edits, discards and saves on one
-  dataset running in turn (`src/workbench/workbench.test.ts`), the in-browser analyses against
+  dataset running in turn, in one tab or two, and a dataset opened again after a failure
+  (`src/workbench/workbench.test.ts`), a task's job cancelled or left while its inputs are
+  read (`src/tasks/useJob.test.ts`), the group picker and its groups
+  (`src/tasks/parts.test.ts`), the in-browser analyses against
   reference values, figure export, where a page load starts and what the log-in box
   suggests (`src/tenants.test.ts`), a workspace's folder names, machine sizes,
   folder map and Cirro's limit refusal (`src/workspaces/workspaces.test.ts`), and the
@@ -967,7 +979,17 @@ is the first suspect.
   it with the real `spatialdata_io.visium` reader for the multi-system case;
   `run_xenium_subset_space_flow` covers micron spots against a pixel 'global'), the
   client-compositing raster route + `/info` manifest (raw zarr served with Range
-  206) on `xenium.zarr`, an image tile keeping its signal after a reshaping compute
+  206) on `xenium.zarr`, byte ranges out of a sharded raster
+  (`run_sharded_raster_range_flow`), a full save reusing a tiled image's files byte for byte
+  (`run_save_reuses_rasters_flow`), resharding matching zarr's own writer
+  (`run_reshard_check`) and failing on a chunk a full disk took only part of
+  (`run_reshard_disk_full_check`), unsafe archive entry names refused
+  (`run_unsafe_archive_entry_check`), a killed compute worker failing only its own
+  job, and an import that loses its worker ending errored (`run_killed_worker_flow`), idle
+  workers giving their memory back before a job, import or load is refused
+  (`run_idle_workers_released_flow`), a worker reused at full threads and replaced once too
+  large (`run_compute_worker_reuse_check`), a display edit during a save blocking no read
+  and going into the next save (`run_display_edit_during_save_flow`), an image tile keeping its signal after a reshaping compute
   (filter_cells) — i.e. the per-session raster store isn't deleted while the
   adopted object still references it — a reshaping compute that empties one region of
   a multi-region CosMx table still saving and reopening (`run_cosmx_empty_fov_save_flow`),
@@ -975,10 +997,10 @@ is the first suspect.
   own cell across FOVs, before and after a cell filter (`run_cosmx_cell_outlines_flow`),
   and rendering a snapshot figure end to end
   (preview, PDF+PNG render with the minimap inset, gallery list, download, embedded
-  metadata, delete — `run_snapshot_flow`). The six Xenium-backed flows (zarr-import,
-  custom methods, segmentation, raster, raster-survives-reshape, xenium subset-space)
-  skip with a `[skip]` line when their fixture is absent, so CI runs only the
-  Visium-backed subset; regenerate the Xenium fixtures locally via
+  metadata, delete — `run_snapshot_flow`). The seven Xenium-backed flows (zarr-import,
+  custom methods, segmentation, raster, raster-survives-reshape, raster-reuse save,
+  xenium subset-space) skip with a `[skip]` line when their fixture is absent, so CI runs
+  only the Visium-backed subset; regenerate the Xenium fixtures locally via
   `scripts/prepare_xenium_*.py` to exercise them.
 - `cd backend && python test_cli.py` — offline CLI round trip: loads
   `visium_hne.zarr`, runs a compute + plot recipe headlessly, and asserts the output
@@ -997,8 +1019,8 @@ is the first suspect.
   `nextflow/bin/dataset_metrics.py` on that checkpoint and asserts it summarises the
   chosen table rather than whichever sorts first.
 - `cd backend && PYTHONPATH=. python test_compression.py` — dataset-free unit test
-  for `SelectiveGZipMiddleware`: which content types compress, round-trip/passthrough
-  correctness, and the regression guard that gzip runs off the event loop (a
+  for `SelectiveGZipMiddleware`: which content types compress and at which gzip
+  level, round-trip/passthrough correctness, and the regression guard that gzip runs off the event loop (a
   concurrent request is not stalled for the whole compress on the single worker).
 - `nextflow lint nextflow/` — Nextflow's own linter over every `.nf` and
   `nextflow.config` in the repo. Required to be clean (see `CLAUDE.md`): it catches what
@@ -1142,8 +1164,8 @@ entry with its log — the same model the live app uses for a queued function th
 the log is printed and saved into the output checkpoint, and the next step runs. The exit
 status is 0 for any run whose input loaded (the failure count is reported on the last
 lines of stdout); only a failed read/load is fatal. Reopening the output in the app shows
-each failed step and its log. A read or step whose compute worker the OS killed (loky's
-`TerminatedWorkerError`, in practice the OOM killer) is the exception: `Session` records
+each failed step and its log. A read or step whose compute worker the OS killed
+(`compute_pool.run` raises `BrokenExecutor`; in practice the OOM killer) is the exception: `Session` records
 it (`worker_killed`) and the CLI exits 137 without saving, the same status a SIGKILLed
 task reports, so the workflow retries it with more memory instead of publishing a
 `failed` or `partial` dataset.

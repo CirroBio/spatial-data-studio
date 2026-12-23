@@ -18,6 +18,10 @@ const DOCS_DEV = 'http://localhost:5180';
 // peers, and a second instance breaks layer registration and instanceof checks.
 const DEDUPE = ['@deck.gl/core', '@luma.gl/core', '@luma.gl/engine', '@luma.gl/webgl', '@math.gl/core'];
 
+// This package doesn't say that its modules only define layers, so a build would keep every
+// layer for the one the canvases draw, and with them h3-js: half of the canvases' chunk.
+const UNMARKED_LAYERS = '/node_modules/@geoarrow/deck.gl-layers/';
+
 // The build for the Cirro App Gallery (`npm run build:gallery`) goes to its own folder,
 // which is uploaded whole as the app's dataset, with the manifest the gallery reads at
 // launch (cirro-app.json) at its root.
@@ -36,7 +40,10 @@ export default defineConfig(({ mode }) => ({
   // session's folder in the gallery.
   base: './',
   plugins: mode === GALLERY_MODE ? [react(), galleryManifest()] : [react()],
-  build: mode === GALLERY_MODE ? { outDir: GALLERY_OUT_DIR } : {},
+  build: {
+    outDir: mode === GALLERY_MODE ? GALLERY_OUT_DIR : 'dist',
+    rollupOptions: { treeshake: { moduleSideEffects: (id) => !id.includes(UNMARKED_LAYERS) } },
+  },
   define: { __APP_VERSION__: JSON.stringify(process.env.npm_package_version ?? '0.0.0') },
   resolve: {
     dedupe: DEDUPE,

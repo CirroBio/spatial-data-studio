@@ -30,10 +30,9 @@ export default function NeighborhoodsTask({ wb, unit, startOn }: TaskProps) {
     setProblem(null);
     try {
       const { groups: obs, xy, samples: within } = await job.prepare(
-        'Reading the groups and positions', readNeighborhoods(handle, column, coords, samples.column ?? '', neighbors.count),
+        'Reading the groups and positions', readNeighborhoods(handle, column, coords, samples.column ?? '', neighbors.count, MAX_GROUPS),
       );
       const n = obs.categories.length;
-      if (n > MAX_GROUPS) throw new Error(`“${column}” has ${n} groups; this compares at most ${MAX_GROUPS}.`);
       const args = { codes: obs.codes, nCategories: n, xy, samples: within?.codes, k: neighbors.count };
       const r = await job.run('neighborhoodEnrichment', args);
       if (!r) return;

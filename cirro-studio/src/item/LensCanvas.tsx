@@ -2,11 +2,11 @@
 // dataset's fields and data versions, takes their display edits, and holds their cell
 // selection. Their display settings are the Studio's own panel, docked in the page's
 // Display drawer (`settings`) rather than floating over the canvas.
-import { lazy, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { EmbeddingSettings, SpatialSettings } from '@cirrobio/studio-ui';
 import {
-  CanvasHostProvider, colorByLabel, DataSourceProvider, type CanvasHost, type CheckpointHandle, type DisplaySpec,
+  CanvasHostProvider, colorByLabel, DataSourceProvider, EmbeddingCanvas, SpatialCanvas, type CanvasHost, type CheckpointHandle, type DisplaySpec,
   type EmbeddingDisplaySpec, type OverlayInset, type SpatialDisplaySpec,
 } from '@cirrobio/spatial-viewer';
 import {
@@ -14,9 +14,6 @@ import {
 } from './displayState';
 import { regionHost, useSelection } from './selection';
 import { EmbeddingTools, SpatialTools } from './ViewTools';
-
-const SpatialCanvas = lazy(() => import('@cirrobio/spatial-viewer').then((m) => ({ default: m.SpatialCanvas })));
-const EmbeddingCanvas = lazy(() => import('@cirrobio/spatial-viewer').then((m) => ({ default: m.EmbeddingCanvas })));
 
 // One empty list, so a host built with no group isolated keeps its identity.
 const NO_CATEGORIES: string[] = [];

@@ -27,7 +27,11 @@ vi.stubGlobal('fetch', async (url: string) => (!network.down && String(url).incl
 
 const STORAGE_KEY = 'spatial-data-studio.public-projects';
 
-// The list is read once per page, so each test loads the module afresh.
+// The list is read once per page, so each test loads the module afresh. That takes the
+// viewer's sources with it, which is seconds on a busy machine.
+const LOAD_TIMEOUT_MS = 30_000;
+vi.setConfig({ testTimeout: LOAD_TIMEOUT_MS });
+
 async function load() {
   vi.resetModules();
   return import('./publicProjects');
@@ -37,7 +41,7 @@ type Store = Awaited<ReturnType<typeof load>>;
 // Read the list as the app does, and wait for every publication in it to answer.
 async function settled(m: Store) {
   m.subscribePublicProjects(() => {});
-  await vi.waitFor(() => expect(m.publicProjectsSnapshot().every((p) => p.status !== 'loading')).toBe(true));
+  await vi.waitFor(() => expect(m.publicProjectsSnapshot().every((p) => p.status !== 'loading')).toBe(true), LOAD_TIMEOUT_MS);
 }
 
 beforeEach(() => {

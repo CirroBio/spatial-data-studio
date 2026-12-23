@@ -396,7 +396,9 @@ It then binds and coerces params (validate against JSON Schema, coerce JSON→Py
 resolve convention-bound references against the **current** object — validate-on-
 dequeue), applies the managed pins from the Term Dictionary, enters an execution
 context (per-job log capture, key-set snapshot for the structural diff), invokes the
-callable, and handles the effect by class:
+callable, and handles the effect by class. The whole `SpatialData` is sent to the compute
+worker only when the function takes one: most take the table alone, and the boundary
+geometries beside it are often several times its size.
 
 - **compute** → object mutated in place; compute the structural diff (after − before).
   If it returns a data object (always-copies despite pinned `copy=False`), adopt it as
@@ -405,7 +407,9 @@ callable, and handles the effect by class:
   e.g. `sc.pp.filter_cells` / `filter_genes`), the same whole-object adoption applies:
   the facet-merge writeback can only carry same-length columns back, so a shortened
   column would index-align and silently NaN-fill the dropped rows (corrupting integer
-  keys like a table's `instance_key`). Both are uniform fallbacks, not per-function
+  keys like a table's `instance_key`). When only the table was sent, the object to adopt
+  is the live one with the new table in place and every other element shared
+  (`kernel._with_reshaped_table`). Both are uniform fallbacks, not per-function
   branches. An adopted object's tables stop annotating any region element none of their
   rows belong to any more (`transform.prune_table_regions`): a filter can empty a whole
   region — a CosMx FOV of zero-count cells — and spatialdata refuses to write a table
@@ -817,9 +821,10 @@ to remember which images it already resolved, so this locality check — and any
 rebuild it forces — only ever happens once per element per session: idempotent for
 reload (a store already under `WORK_DIR` is a no-op) and for a reshaping compute that
 adopts a new object carrying the same already-normalized refs forward. Element
-coordinate transforms are preserved so §9.3 reconciliation still holds, and because
-the rebound in-memory elements are tile-chunked, `save` (§13) inherits the tile
-chunking too. The cache dir shares the `extract_dir` lifecycle — cleaned on close,
+coordinate transforms are preserved so §9.3 reconciliation still holds, and the
+cache store is then sharded exactly as a checkpoint is (§14.1), by moving its encoded chunks
+into shards rather than encoding them again, so a full `save` (§13) takes these files as
+they are. The cache dir shares the `extract_dir` lifecycle — cleaned on close,
 ownership transferred to a subset child (§8.3).
 
 Two-tier memory safety for rendering: image compositing is capped by a global
@@ -846,7 +851,8 @@ for every visible channel.
 **Client-side (Viv) compositing — the only canvas image path.** The browser composites the
 image on the **GPU** with Viv's own `MultiscaleImageLayer`: it reads the session's normalized
 raster **Zarr v3** store directly — zarrita over a byte-range route
-`GET /api/sessions/{id}/raster/{element}/{key}` (Range/HEAD) — and blends channels additively
+`GET /api/sessions/{id}/raster/{element}/{key}` (Range/HEAD; a range reads only its own
+bytes, since a saved checkpoint's shards run to ~100 MB) — and blends channels additively
 on black, with per-channel color and contrast as shader uniforms, so contrast/color/visibility
 edits are instant with no server round-trip. An RGB/H&E image is composited the same way, its
 three channels just defaulting to red/green/blue (so the additive blend reproduces true color)
@@ -950,8 +956,11 @@ A server-composited WebP **thumbnail** endpoint (`/image/{element}/thumbnail`) r
 only by the DataInspector element preview — not by the canvas. See `docs/CONTRACT.md` for the
 info/route schemas.
 
-The `raster_store` route reads one compressed chunk file per browser request, so a
-pan back over already-seen tiles would re-read each chunk under the session read lock.
+The `raster_store` route reads only the bytes a request names: a tiled image and a saved
+checkpoint are both sharded, so their tiles are ranges of files of up to ~100 MB. An image
+left in another layout, already tile-chunked when it was opened, is one compressed chunk
+file per request, and a pan back over already-seen tiles would re-read each chunk under the
+session read lock.
 A byte-budgeted server-side LRU of raw chunk bytes (`SDS_RASTER_CHUNK_CACHE_MB`, default
 256; `imaging._raster_chunk_cache`) caps that repeat cost. It is keyed by `(id(sdata),
 element, key)` so it is evicted on the same object-adoption/close boundary as the tile
@@ -1041,8 +1050,10 @@ place of the scatter, with the scatter as the fallback). The legacy value `shape
 - **Cell-boundary overlay (`render_mode: points+shapes`).** When the session has boundary
   polygons, their real outlines replace the points once loaded, from a `GeoArrowPolygonLayer`
   fed by viewport-clipped GeoArrow fetched from `GET
-  /api/sessions/{id}/shapes/{element}/geoarrow?bbox=…` (`usePolygonBbox.ts`, LRU-cached per
-  viewport bbox + data_version). A **Boundary style** control (`boundary_style`, default
+  /api/sessions/{id}/shapes/{element}/geoarrow?bbox=…` (`usePolygonBbox.ts`). The box
+  fetched is padded past the viewport and kept while at least half that padding is left on
+  every side, so the next pan has outlines to show, until zooming in leaves it more than
+  twice the size a new one would be; fetched tables are kept in an LRU of up to 64 MB. A **Boundary style** control (`boundary_style`, default
   `filled`) chooses between filling each polygon with the per-cell color and drawing only
   its boundary stroke at `boundary_line_width` screen pixels (`outline`); either way the
   color is the same per-cell stack as the points, so switching between the two at the zoom
@@ -1060,7 +1071,10 @@ place of the scatter, with the scatter as the fallback). The legacy value `shape
   Below that the viewport would hold more cells than the backend ships anyway, so the
   fetch is deferred and the points are the whole view. When a bbox is over the ship cap the
   backend returns a 0-row table, which `usePolygonBbox` reports as *no layer* — the points
-  simply keep covering the view (no dead "blank band").
+  simply keep covering the view (no dead "blank band"). A box that drew nothing is not
+  kept, so the next move asks again.
+- **Picking costs a GPU readback on every pointer move**, so shape annotations are pickable
+  only while the Annotations tab is active.
 
 Geometry is served in the same world space `/data/obsm:<world_key>` uses, so outlines,
 points, and image overlay; the GeoArrow polygons carry a `cell_index` back to the active
@@ -1412,15 +1426,17 @@ the store as plain SpatialData (§14.2), which reads each boundary element whole
 by viewport and reads genes from the whole matrix, and without consolidated metadata it could not even name the table, because
 a Zarr v3 store carries no child index.
 
-- **`_shard_rasters`** rewrites image/label arrays with the Zarr v3 sharding codec
-  (inner chunk `_SHARD_INNER` 512, shard `_SHARD_SIZE` 4096), region-by-region so
-  peak memory is one shard rather than a whole multi-GB level. The inner chunk stays
-  **one channel** (`(1, 512, 512)`), matching what `rasters.normalize_rasters` writes
-  (§9.3): Viv requests tiles per channel, and a multi-channel inner chunk would
-  decode every channel to serve one. Sharding is about the *zip central directory* —
-  the browser downloads it in full before the first tile, and an unsharded Xenium s0
-  puts tens of thousands of entries in it. On the Visium test checkpoint it took the
-  image from 2172 entries to 22, and slightly *reduced* total size.
+- **`shard_rasters`** rewrites image/label arrays with the Zarr v3 sharding codec
+  (inner chunk `_SHARD_INNER` 512, shard `_SHARD_SIZE` 4096). A level already chunked at 512
+  has its encoded chunks moved into the shards; any other is re-encoded region by region,
+  so peak memory is one shard rather than a whole multi-GB level. It runs when an image is
+  tiled at import, and at a save only for rasters not already stored this way. The inner
+  chunk stays **one channel** (`(1, 512, 512)`), matching what `rasters.normalize_rasters`
+  writes (§9.3): Viv requests tiles per channel, and a multi-channel inner chunk would
+  decode every channel to serve one. Sharding is about the *zip central directory* — the
+  browser downloads it in full before the first tile, and an unsharded Xenium s0 puts tens
+  of thousands of entries in it. On the Visium test checkpoint it took the image from 2172
+  entries to 22, and slightly *reduced* total size.
 - **`_index_shapes`** rewrites each polygonal `shapes/<el>/shapes.parquet` as
   spatially indexed GeoParquet 1.1, so the browser can range-read a viewport's
   boundaries. spatialdata writes them with a bare `to_parquet()`: WKB geometry, snappy,
@@ -1511,8 +1527,9 @@ reconciles them. A store with images and no tables at all derives an image-only 
 (`table_keys: []`, each image under the `""` key in its own coordinate system); one whose
 tables lack `obsm/spatial` is still refused, since an image-only view would drop its cells.
 The spatial canvas frames an image display from the image's extent alone
-(`useCanvasViewState`), so a display with no cells to wait for still gets a camera. Contrast defaults come from the coarsest level, as `channel_norm` computes
-them. Its default displays follow `manager.auto_displays`. What the backend bakes and
+(`useCanvasViewState`), so a display with no cells to wait for still gets a camera. The spots,
+image layouts and shape footers are read together. Contrast defaults come from the coarsest
+level, as `channel_norm` computes them. Its default displays follow `manager.auto_displays`. What the backend bakes and
 the browser cannot cheaply derive stays missing: the shapes spatial index (so no boundaries)
 and the CSC gene mirror (so a gene reads the whole CSR matrix).
 
@@ -1525,10 +1542,20 @@ Details that make it work:
   presigned S3 GET URLs which reject HEAD with 403, so zarrita's built-in
   `HTTPRangeReader` would abort the open before reading a chunk; the total length
   comes from the `Content-Range` of a one-byte GET.
+- **Opening a zip is two requests.** `TailReader` (`zipStore.ts`) follows the length probe
+  with one read of the last 256 KB, which in most checkpoints holds the central directory
+  and often the root `zarr.json` the writer puts just before it. A directory or root that starts
+  earlier costs one more read. A longer tail costs a slow connection more than the round
+  trip it saves.
+- **Gene names are read once the coordinates have landed**, so picking a gene waits for its
+  values alone.
 - **A whole array is a few large GETs.** `ZipRangeStore` (`zipStore.ts`) reads a zip
   entry's local header and bytes in one range, where zarrita's `ZipFileStore` reads the
   30-byte header first and the bytes second: two dependent requests per chunk, and a
-  second download of everything between a whole array's headers. Reads asked for in the
+  second download of everything between a whole array's headers. A ranged read (a shard's
+  index or one of its chunks) asks for both together, placing the bytes from the central
+  directory's extra fields; if the local header disagrees, they are read again from where it
+  says. Reads asked for in the
   same task are coalesced by `RangeGetReader` (ranges at most 64 KiB apart join one GET
   of at most 16 MiB), and each span is streamed, so a read is handed its bytes as soon as
   they arrive rather than when the whole span has. The batch closes on a `MessageChannel`
@@ -1539,9 +1566,11 @@ Details that make it work:
   file. A folder store, which makes one request per key, caps itself at 256 in flight
   instead (`openZarrStore`).
 - **A dropped connection does not fail a read.** A read the network fails (`fetch`
-  rejects, or the body breaks partway) is asked for again up to three times, half a second
-  apart (`lib/retryNetworkError.ts`), for a zip and a folder alike. A zip's span resumes
-  from the last byte that arrived. An HTTP error status is not retried, nor is a
+  rejects, or the body breaks partway) is asked for again at growing intervals for about
+  half a minute (`lib/retryNetworkError.ts`), for a zip and a folder alike. A server that
+  has never answered gets only the first second and a half: a wrong address, or a server that
+  refuses the page by CORS, fails the same way. A zip's span resumes from the last byte that
+  arrived, and starts its retries over whenever more have. An HTTP error status is not retried, nor is a
   read whose caller passed the store an abort signal and has aborted it (Viv's image tiles
   pass none through); an expired signature is re-signed once.
 - **The expression matrix is read in a worker.** `getExpressionMatrix` (the web app's
@@ -1568,13 +1597,18 @@ Details that make it work:
   adjusts the p-values over every gene. Wider chunks make larger blocks and fewer at once,
   down to one, to keep about 2^26 values in the tab. A test that takes each gene alone
   (Wilcoxon, Moran's I) gives its whole-matrix result this way. Counts need each cell's
-  total over every gene first, which takes a pass of its own. Reports read only the genes
+  total over every gene first, which takes a pass of its own, once per store. A held matrix
+  is tested the same way, in blocks of about 2^22 nonzeros, up to eight at once, so its
+  tests use several cores and copy only the blocks under way. Reports read only the genes
   they draw, each chunk once, and keep them. Clustering and gene-set scores need the matrix
   whole and refuse. A dense matrix that is mostly zeros fits, and is unpacked at most 2^26
-  values at a time on its way to being held. Two clusters of the stomach store compare in
-  about a minute on a fast connection, with the tab's process under 3 GB; one block at a
-  time took over three minutes, since ranking a gene with a value in every cell is slower
-  than reading it.
+  values at a time on its way to being held.
+- **What a run made is kept for the next.** The web app keeps the matrix, its cell totals
+  and the clustering graph (`tasks/data.ts`) of the last store analyzed, and forgets them
+  when another store's matrix is read, since each can run to a gigabyte. Leiden is the only
+  step of clustering that depends on the resolution, so a second run at another one, or
+  spatial domains after clusters, is given the kept graph (`made` in `analysis/ops.ts`):
+  about 1 s against 8 s for 50,000 cells. The UMAP, when asked for, is laid out again.
 - The image is Viv's own `loadOmeZarrFromStore` over a prefix view of the zip store,
   so the native `MultiscaleImageLayer` path (§9.4) — tiling, cache budget, prefetch,
   channel shader uniforms — is shared verbatim.
@@ -1871,9 +1905,11 @@ structures). Therefore: **monitor closely, expose live, guard at boundaries.**
   duration, and the largest raster during an ingest re-tile (§9.3) — so process-local RSS
   is blind to it and admission would keep saying yes while the container filled. The
   cgroup charges shared pages (interpreter, libraries) once, whereas summing each
-  process's RSS charges them once *per worker*: ~324 MB of mostly-shared RSS per idle
-  worker, which across a core-count-sized pool invents gigabytes of pressure that isn't
-  there. Reclaimable page cache is excluded — reading a multi-GB checkpoint fills it, but
+  process's RSS charges them once *per worker*: ~380 MB of mostly-shared RSS per idle
+  worker, which would be pressure that isn't there. Workers stay loaded between jobs
+  (§24.8), so what they keep after one (about 1.2 GB after neighbors and UMAP on
+  140,000 cells; a worker over 2 GB is stopped) is part of the baseline until admission
+  needs it back. Reclaimable page cache is excluded — reading a multi-GB checkpoint fills it, but
   the kernel frees it rather than let us be OOM-killed. Outside a cgroup (local dev) it
   falls back to this process's RSS, where the workers stay invisible. A compute that
   rewrites `X` (§6.4) also ships the new matrix back through the same pickle transfer
@@ -1892,11 +1928,16 @@ structures). Therefore: **monitor closely, expose live, guard at boundaries.**
   boundary gates on.
 - **Load-admission control:** before loading a dataset, estimate its **resident** cost
   from Zarr metadata (tables load eagerly and dominate; images/labels are lazy). If it
-  won't fit in the effective-memory headroom, block the load.
+  won't fit in the effective-memory headroom, once idle compute workers have given
+  theirs back (below), block the load.
 - **Boundary admission (`ADMISSION_PCT`):** if effective usage is already ≥ the threshold,
   refuse to dequeue the next job (and refuse tile renders) and warn. Admission only gates
-  *new* work; an already-running job that spikes is bounded only by the OS hard limit — an
-  OOM kill, after which supervisord restarts the backend — not by any in-process cap.
+  *new* work; an already-running job that spikes is bounded only by the OS hard limit, not
+  by any in-process cap. An OOM kill of the compute worker fails that job and no other; an
+  OOM kill of the API process ends every session, and supervisord restarts it (§23.3).
+  Before refusing a job, an import, a load or a thumbnail, the server stops the compute
+  workers that are running nothing, waits for them to be gone, and measures again
+  (`compute_pool.release_idle`). A worker running a job is never touched.
 
 ### 16.4 Session death
 
@@ -2001,6 +2042,12 @@ session picker's delete) keys off that row's own lock instead.
   job** (§24.5) so it captures a consistent snapshot serialized against in-flight
   compute. Saving blocks the UI behind a spinner; a Stop button cancels it while still
   queued (a save already writing to disk can't be interrupted).
+- **Full save:** a raster whose levels are still the untouched files of a stored element in
+  the checkpoint layout is not encoded again (`store._write_store`). Its metadata is written
+  from the live object and its files are linked in: symlinks in the temporary store a
+  `.zarr.zip` is made from, hard links (or copies across filesystems) for a `.zarr`
+  directory. A cropped, trimmed or computed raster, or one in another layout, is encoded in
+  full.
 - **Incremental save:** a session loaded from a `.zarr.zip` is unpacked into a writable
   directory store (its `extract_dir`) that backs the live object. Re-saving such a
   session rewrites only the elements that changed since the last save — a changed
@@ -2206,7 +2253,7 @@ closed (a 406 does not auto-reconnect), so SSE remains the path wherever it work
     boundary rather than relying on the UI to hide the control.
 12. The boundary-admission check is always active: new work is refused once effective
     memory reaches `ADMISSION_PCT` of the container limit. An in-flight spike past that is
-    bounded only by the cgroup OOM killer (followed by a supervised restart).
+    bounded only by the cgroup OOM killer (§23.3).
 13. uvicorn runs exactly one worker; sessions are never spread across worker processes.
     This is also what makes the edit lock and viewer presence (§16.5) sound: both live in
     process memory, so a second worker would give each its own idea of who holds a lock.
@@ -2282,12 +2329,19 @@ corollary: this one process is a single point of failure.
 
 ### 23.3 Failure taxonomy & recovery
 
-- **Job-level (common):** bad params, exceptions, `MemoryError` from the ceiling.
-  Contained — caught, job → `FAILED`, log captured, process unaffected.
-- **Process-level (rare):** native segfault, cgroup OOM kill, unhandled fatal error.
-  Kills uvicorn and all in-memory sessions. Supervisor auto-restarts uvicorn (registry
+- **Job-level (common):** bad params, exceptions, `MemoryError`, and the death of the
+  compute worker running the job (an OOM kill, or a native segfault inside a library).
+  Contained: job → `FAILED`, log captured, API process unaffected. Each worker has a
+  loky executor of its own, because an executor that loses a worker fails every job it
+  holds; so no other session's job is affected, and the next job starts a new worker if
+  none is idle. An import that loses its worker ends as an `errored` session.
+- **Process-level (rare):** a native segfault or cgroup OOM kill of the API process itself,
+  or an unhandled fatal error. Kills uvicorn and all in-memory sessions. Supervisor
+  auto-restarts uvicorn (registry
   rebuilds on boot, cheap); the frontend `EventSource` auto-reconnects and re-syncs from
-  REST. Outer ring: if the supervisor/PID 1 dies, the deployment system restarts the
+  REST (`useSSE.ts`), once what the server still held has been replayed: the session list,
+  the open session (or the subset that replaced it), and what became of its jobs and of a
+  checkpoint being loaded, so an overlay waiting on one of them is taken down. Outer ring: if the supervisor/PID 1 dies, the deployment system restarts the
   container.
 - **Crash recovery:** a hard crash recovers only **explicitly-saved** projects by
   default; graceful shutdown checkpoints sessions to a mounted volume (so planned
@@ -2339,8 +2393,8 @@ corollary: this one process is a single point of failure.
   cache size (`SDS_RASTER_CHUNK_CACHE_MB`), checkpoint policy, liveness tuning, edge SSE
   buffering, the default Cirro domain (`CIRRO_BASE_URL`; users supply their own
   credentials from the browser, §15).
-- **Accepted residual risk:** with one container per box, a native segfault takes down
-  all co-resident sessions until restart. Mitigated by fast supervised restart + the
+- **Accepted residual risk:** with one container per box, a native segfault of the API
+  process (not of a compute worker, §23.3) takes down all co-resident sessions until restart. Mitigated by fast supervised restart + the
   checkpoint policy (the primary durability lever), not eliminated. A max-concurrent-
   sessions cap bounds blast radius and memory contention.
 
@@ -2356,7 +2410,7 @@ exclusivity. Everything below maximizes parallelism *around* that narrow window.
 
 1. **Cross-session parallelism (full):** sessions own independent objects, so their
    worker threads run truly in parallel for the GIL-releasing numerical work that
-   dominates `squidpy`/`scanpy`. Unrestricted except by the global thread budget (§24.3).
+   dominates `squidpy`/`scanpy`. Unrestricted except by the number of compute workers (§24.8).
 2. **Per-session read/write lock** (`RWLock`), held only for the commit: the worker runs
    the compute lock-free (the subprocess holds the copy) and takes the **write** lock
    only for the brief commit phase — applying the child's changed facets
@@ -2369,10 +2423,19 @@ exclusivity. Everything below maximizes parallelism *around* that narrow window.
    gives up with a retryable **503** the client re-issues with backoff (`fetchWhenIdle`)
    rather than block past a fronting proxy's origin timeout — but that window is now
    sub-second, not the whole compute.
-3. **Within-job parallelism + global thread budget:** `n_jobs` is surfaced as a form
-   field; a process-wide thread budget (a global semaphore capping concurrent compute
-   jobs + per-job `OMP_NUM_THREADS`/`OPENBLAS_NUM_THREADS`/`NUMBA_NUM_THREADS`) prevents
-   oversubscription across sessions.
+
+   **Displays are outside this lock.** `app_state["displays"]` is replaced, never modified
+   (`Session.edit_displays`), under the bookkeeping lock `_book`, so a display edit does not
+   wait for a save, and does not hold back the readers that would queue behind a waiting
+   writer. A save writes the list it started with, and an edit made meanwhile
+   goes into the next one. Display edits never change `saved`: the browser stores the camera
+   on every pan. A thread that needs both locks takes the read/write lock first,
+   then `_book`, and nothing acquires the read/write lock while holding `_book`.
+3. **Within-job parallelism + thread budget:** `n_jobs` is surfaced as a form
+   field; each compute worker starts with `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS`,
+   `MKL_NUM_THREADS` and `NUMBA_NUM_THREADS` set to the CPU allocation (a value already in
+   the environment wins), so a job on a larger host does not start a thread per host core. Processes a job starts
+   for itself divide the budget. Jobs that overlap each have one, and share the cores.
 4. **Non-blocking event loop:** Arrow serialization, sparse-matrix encoding, zarr I/O,
    tile generation, and matplotlib rendering run in a thread-pool executor
    (`run_in_executor`), never inline in the request coroutine.
@@ -2400,7 +2463,15 @@ exclusivity. Everything below maximizes parallelism *around* that narrow window.
    return via the cache store on disk, which the parent reopens lazily. Measured on a
    364 MB checkpoint: time the API spends stalled during someone else's load drops from
    ~1.4 s to ~0.24 s, worst single stall from ~210 ms to ~25 ms.
-8. **Honest limits:** the GIL still serializes any pure-Python hot loop; running jobs are
+8. **Compute workers are kept warm.** One starts with the server. A job takes the most
+   recently used idle worker, and another starts only when all are busy, up to one per
+   allocated core (`SDS_COMPUTE_POOL_WORKERS`; the offline CLI uses one). A new worker
+   spends seconds importing the libraries and then compiles each numba function it meets,
+   so someone working alone stays on one worker, and spare ones cost nothing until jobs
+   overlap. The count is also how many jobs and raster rebuilds run at once across all
+   sessions. A worker is stopped after 15 minutes idle, when it holds more than 2 GB after a
+   job, when admission needs its memory (§16.3), and when its server process exits.
+9. **Honest limits:** the GIL still serializes any pure-Python hot loop; running jobs are
    not interruptible; within-session *mutation* is serial by design (concurrent mutation
    of one object is unsafe and is not attempted); an extract in the read lane reads the
    committed state as of its snapshot, so it can be one operation stale.
@@ -2511,7 +2582,7 @@ A structured adversarial pass over the design. Each item is tagged **Resolved**
   even though the backend was still working. The load now runs as the session's first
   worker job (`Session._run_load`), so the POST returns a `loading` shell at once and the
   client follows `session.loading` to completion. **Resolved** (§17).
-- **Thread oversubscription** across sessions. Global thread budget + per-job thread-count
+- **Thread oversubscription** across sessions. A cap on concurrent jobs + per-job thread-count
   env. **Resolved** (§24.3).
 - **matplotlib pyplot global state** across concurrent plot jobs. Process-global plotting
   lock + Agg. **Resolved** (§4.6).
@@ -2669,7 +2740,14 @@ per-format branch; adding a format is an edit to the catalog.
 - **Failure is per dataset.** Reading and analysing runs with the shell's error exit
   disarmed: a folder that looks like a type but is truncated or mis-exported publishes
   its log, is listed as `failed` in the report, and the sweep continues. The dependency
-  install is *not* caught — a broken environment is not a data problem.
+  install is *not* caught, since a broken environment is not a data problem: each network
+  step is tried again for about three and a half minutes, then the run stops once the
+  datasets already being analysed have finished. A task that was killed rather than failed
+  (any exit status above 128: the OOM killer, a reclaimed machine) is retried with more
+  memory.
+- **Threads follow the task's `cpus`.** Docker and AWS Batch pass that number as a
+  scheduling weight, not a limit, so the task exports it to the app and to OpenMP, numba
+  and dask, which would otherwise start a thread per host core.
 - **Every checkpoint gets a low-res copy** whose image pyramid is capped at
   `--lowres_max_image_mb` (§28.1's `cap_image_levels`), listed in `index.json` as its own
   entry beside the full one.

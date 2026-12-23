@@ -74,24 +74,33 @@ function fromHandle(handle: CheckpointHandle): Displays {
 const GROUPS = { min: 2, max: 50 };
 
 async function chooseCellLook(key: string, handle: CheckpointHandle) {
-  const groups = async (column: string) => {
-    const values = await readObs(handle, column);
-    return values.kind === 'categorical' ? values.categories.length : null;
-  };
   const current = entries.get(key)?.displays.spatial?.encoding.color_by;
   if (current === undefined) return;
   // A gene, a layer or a numeric column was chosen on purpose.
   if (current && !current.startsWith('obs:')) return;
-  const currentGroups = current ? await groups(current.slice('obs:'.length)) : 0;
+  const readGroupCount = async (column: string) => {
+    const values = await readObs(handle, column);
+    return values.kind === 'categorical' ? values.categories.length : null;
+  };
+  const column = current?.slice('obs:'.length);
+  const currentGroups = column ? await handle.countGroups(column) ?? await readGroupCount(column) : 0;
   if (currentGroups === null || currentGroups >= GROUPS.min) return;
   // Unless the color was changed while the columns were read.
   const unchanged = () => entries.get(key)?.displays.spatial?.encoding.color_by === current;
-  for (const field of handle.fields.obs.filter((f) => f.kind === 'categorical')) {
-    const n = await groups(field.name);
-    if (n !== null && n >= GROUPS.min && n <= GROUPS.max) {
-      if (unchanged()) updateEncoding(key, 'spatial', { color_by: `obs:${field.name}` });
-      return;
-    }
+  const chosen = (name: string, n: number | null) => {
+    if (n === null || n < GROUPS.min || n > GROUPS.max) return false;
+    if (unchanged()) updateEncoding(key, 'spatial', { color_by: `obs:${name}` });
+    return true;
+  };
+  // Columns of plain text have to be read to be counted, so they come last.
+  const uncounted: string[] = [];
+  for (const { name } of handle.fields.obs.filter((f) => f.kind === 'categorical')) {
+    const n = await handle.countGroups(name);
+    if (chosen(name, n)) return;
+    if (n === null) uncounted.push(name);
+  }
+  for (const name of uncounted) {
+    if (chosen(name, await readGroupCount(name))) return;
   }
   const elements = await handle.source.getElements?.();
   if (elements && boundarySets(elements).length > 0 && unchanged()) {

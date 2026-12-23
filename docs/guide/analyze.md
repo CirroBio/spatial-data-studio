@@ -49,8 +49,9 @@ tab-separated when that line holds a tab, comma-separated otherwise; quoted valu
 hold commas, quotes (doubled) and line breaks. A blank value, `NA`, `NaN`, `N/A`, `null`,
 `None` or `<NA>` (in any case) is missing. A column becomes groups when it has at most
 1,000 different values and they repeat (no more than half as many as the values
-present). The key is matched exactly, after trimming spaces at either end, against the
-table's `obs` index or the `obs` column you choose.
+present). A column with no values at all is left unticked. The key is matched exactly,
+after trimming spaces at either end, against the table's `obs` index or the `obs` column
+you choose.
 
 Each column is written to `obs`: numbers as a `float32` array, or `float64` when
 `float32` would round a value; groups as a pandas Categorical, its categories in natural
@@ -179,18 +180,23 @@ can't run. An analysis shows that it is running, with **Cancel**, from the momen
 start it. The first gene analysis on a store reads its expression matrix, with a
 progress bar: for the larger public examples that is around 100 MB, about ten seconds on
 a good connection. The page stays usable while it reads, and later analyses of the same
-store, or of any version of it, reuse it. Clustering is the slowest: seconds for tens of
-thousands of cells, about half a minute for 200,000, and about as long again to make a cell
-map of them.
+store, or of any version of it, reuse it, until you analyze a different store. Clustering
+is the slowest: seconds for tens of thousands of cells, about half a minute for 200,000,
+and about as long again to make a cell map of them. Finding clusters again at another
+resolution, or spatial domains after clusters, takes a few seconds, since only the last
+step is repeated; a cell map is made again each time.
+
+An analysis stops when the matrix has missing or infinite values, and names a gene that
+has one.
 
 Some matrices are too large for a browser to hold, such as the gene scores of a spatial
 ATAC-seq section, which have a value for nearly every gene in every cell. **Compare
 groups**, **Marker genes**, **Spatially variable genes** and **Distance to a region or cell
 type** still run on them, reading a few hundred genes at a time, and give the same results.
-Each run reads the matrix again (twice, if it holds counts), so expect a minute or more:
-3.4 GB for the public AtlasXomics stomach sections. **Find clusters**, **Spatial
-domains**, **Local quality check** and scoring a gene set need every gene at once, and say
-that they can't run.
+Each run reads the matrix again (twice the first time, if it holds counts), so how long it
+takes depends on your connection: it is 3.4 GB for the public AtlasXomics stomach sections.
+**Find clusters**, **Spatial domains**, **Local quality check** and scoring a gene set need
+every gene at once, and say that they can't run.
 
 <details>
 <summary>Which matrices are read in parts</summary>

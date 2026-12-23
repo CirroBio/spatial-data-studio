@@ -1,6 +1,6 @@
 """The compute-pool boundary (v3 Part 2 addendum: GIL isolation). Everything in
 this module either runs *inside* the child process (the `_child_*` functions,
-submitted to `sessions/compute_pool.py`'s executor) or applies a child's result
+run by `sessions/compute_pool.py`) or applies a child's result
 back onto the live session (`apply_*`), run by the caller in the parent
 process under the session's write lock.
 
@@ -45,9 +45,9 @@ def _table_reshaped(shape_before, adata) -> bool:
 # dask-backed points DataFrame (e.g. Xenium `transcripts`) drops `.attrs` on pickle —
 # dask carries nothing through its `__reduce__`. So any element that travels back from
 # the compute pool inside a whole-SpatialData `new_object` (the read bootstrap, or a
-# table-reshaping `filter_cells`/`filter_genes`) arrives with no transform, and the next
-# `sdata.write()` raises `KeyError('transform')` in spatialdata's points writer. Snapshot
-# transforms on whichever side still holds them — the parent before the call (for an
+# function that takes the dataset and reshapes its table) arrives with no transform, and
+# the next `sdata.write()` raises `KeyError('transform')` in spatialdata's points writer.
+# Snapshot transforms on whichever side still holds them — the parent before the call (for an
 # object it owned and passes down) and the child (for one it created, e.g. the read
 # bootstrap) — and re-apply any that didn't survive the round-trip.
 _SPATIAL_KINDS = ("images", "labels", "points", "shapes")
@@ -155,7 +155,9 @@ def _compute_result(log, before, shape_before, adata, sdata, ret=None, label="")
     facet diff), else return the facet diff for the parent to merge. Shared by
     `_child_library_call` and `_child_mutate`; `ret` is None for the mutate shape, and
     `label` names the library call for the both-mutated-and-returned failure below."""
-    if _table_reshaped(shape_before, adata) and sdata is not None:
+    if _table_reshaped(shape_before, adata):
+        if sdata is None:
+            return {"status": "completed", "log": log, "reshaped_table": adata}
         return {"status": "completed", "log": log, "new_object": sdata,
                 "element_transforms": _capture_transforms(sdata)}
     after = keyset(adata, sdata)
@@ -221,22 +223,42 @@ def _child_library_call(library, path, effect_class, injected_order, bound, adat
                            label=f"{library}.{path}")
 
 
-def _child_mutate(mutate, adata, sdata):
+def _child_mutate(mutate, adata):
     """The custom-function shape (registry/custom/*.py via `run_compute`):
     `mutate(adata)` runs in place, no return value."""
     shape_before = adata.shape
-    before = keyset(adata, sdata)
+    before = keyset(adata, None)
     with capture_log() as buf:
         try:
             mutate(adata)
         except Exception as e:
             return _failure_envelope(buf, e)
         log = buf.getvalue()
-    return _compute_result(log, before, shape_before, adata, sdata)
+    return _compute_result(log, before, shape_before, adata, None)
 
 
 # ---- submission from the parent (blocks the calling worker thread, not the
 # event loop — concurrent.futures/loky's wait releases the GIL) -------------
+#
+# The whole dataset travels only to a function that takes it. Most take the table
+# alone, and the boundary geometries beside it are often several times its size.
+
+def _with_reshaped_table(env: dict, adata, sdata) -> dict:
+    """The `new_object` for a call that was sent only the table and changed its shape:
+    the live dataset with that table in place of `adata`, every other element shared."""
+    table = env.pop("reshaped_table", None)
+    if table is None:
+        return env
+    from ..persistence.store import select_elements
+    new_object = select_elements(sdata)
+    key = next(k for k, t in sdata.tables.items() if t is adata)
+    # `.data`: the validating setter rejects a table that emptied one of its regions,
+    # which adoption repairs (transform.prune_table_regions).
+    new_object.tables.data[key] = table
+    new_object.path = sdata.path
+    env["new_object"] = new_object
+    return env
+
 
 def run_library_call(*, library, path, effect_class, injected_order, bound, adata, sdata, image) -> dict:
     from ..transport import livelog
@@ -245,28 +267,25 @@ def run_library_call(*, library, path, effect_class, injected_order, bound, adat
     # an already-open session replaces the dataset wholesale, so the parent's
     # pre-call snapshot describes the PREVIOUS dataset — letting it win would stamp
     # the old dataset's transforms onto same-named elements of the new one (whose
-    # own transforms were lost to dask pickling). Restore a read's new object from
-    # the child snapshot only; `pre` is legitimate solely on compute paths, where
-    # the returned object derives from the parent's own dataset.
-    pre = _capture_transforms(sdata) if sdata is not None and effect_class != "read" else {}
+    # own transforms were lost to dask pickling). So `pre` covers only a dataset that was
+    # sent, which a reader's never is.
+    sent = sdata if "sdata" in injected_order else None
+    pre = _capture_transforms(sent) if sent is not None else {}
     # Stream a read bootstrap's log to the client as it runs; nothing else streams.
     sink = livelog.current_sink() if effect_class == "read" else None
     with livelog.child_log_stream(sink) as log_queue:
-        future = compute_pool.executor().submit(
+        env = compute_pool.run(
             _child_library_call, library, path, effect_class, injected_order, bound,
-            adata, sdata, image, log_queue)
-        return _restore_transforms(future.result(), pre)
+            adata, sent, image, log_queue)
+        return _with_reshaped_table(_restore_transforms(env, pre), adata, sdata)
 
 
 def run_mutate(mutate, adata, sdata) -> dict:
-    pre = _capture_transforms(sdata) if sdata is not None else {}
-    future = compute_pool.executor().submit(_child_mutate, mutate, adata, sdata)
-    return _restore_transforms(future.result(), pre)
+    return _with_reshaped_table(compute_pool.run(_child_mutate, mutate, adata), adata, sdata)
 
 
-def run_custom_plot(fn, injected, bound, adata, sdata) -> dict:
-    future = compute_pool.executor().submit(_child_plot, fn, injected, bound, adata, sdata)
-    return future.result()
+def run_custom_plot(fn, injected, bound, adata) -> dict:
+    return compute_pool.run(_child_plot, fn, injected, bound, adata, None)
 
 
 # ---- applying a child envelope back onto the live session (parent side,

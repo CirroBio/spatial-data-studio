@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useAppStore } from './store/sessionStore';
 import { getSessions, getFunctions, getCirroAuth, getReadyz } from './api';
 import { DataSourceProvider, isEmbeddingDisplay, isSpatialDisplay } from '@cirrobio/spatial-viewer';
@@ -45,7 +46,27 @@ export default function App() {
   // file, or by a sibling `index.json` listing a collection (see the bootstrap effect
   // below, and DESIGN §14.3).
   const checkpointUrl = useMemo(checkpointUrlFromLocation, []);
-  const { checkpointIndex, setCheckpointIndex } = useAppStore();
+  const {
+    checkpointIndex, setCheckpointIndex, setSessions, setFunctions, activeSessionId, setActiveSessionId,
+    selectedComputeId, selectedPlotId, setSelectedComputeId, setSelectedPlotId,
+    mainView, setMainView, setCirroAuth, refreshCirroUploads, hasPlots,
+  } = useAppStore(useShallow((s) => ({
+    checkpointIndex: s.checkpointIndex,
+    setCheckpointIndex: s.setCheckpointIndex,
+    setSessions: s.setSessions,
+    setFunctions: s.setFunctions,
+    activeSessionId: s.activeSessionId,
+    setActiveSessionId: s.setActiveSessionId,
+    selectedComputeId: s.selectedComputeId,
+    selectedPlotId: s.selectedPlotId,
+    setSelectedComputeId: s.setSelectedComputeId,
+    setSelectedPlotId: s.setSelectedPlotId,
+    mainView: s.mainView,
+    setMainView: s.setMainView,
+    setCirroAuth: s.setCirroAuth,
+    refreshCirroUploads: s.refreshCirroUploads,
+    hasPlots: !!s.sessionState?.app_state.plots.length,
+  })));
   const serverless = checkpointUrl !== null || (checkpointIndex?.entries.length ?? 0) > 0;
   // Embed mode: hosted in an iframe by a Cirro dashboard that owns the display
   // settings over postMessage (docs/EMBED_PROTOCOL.md). Only meaningful together
@@ -70,28 +91,6 @@ export default function App() {
 
   useSSE(!serverless);
 
-  const {
-    setSessions,
-    setFunctions,
-    activeSessionId,
-    setActiveSessionId,
-    selectedComputeId,
-    selectedPlotId,
-    setSelectedComputeId,
-    setSelectedPlotId,
-    sessionState,
-    sidebarTab,
-    mainView,
-    setMainView,
-    regionNewSetName,
-    regionCategoryName,
-    regionColor,
-    activeRegionSetId,
-    setCirroAuth,
-    refreshCirroUploads,
-    jobLogs,
-  } = useAppStore();
-
   // The bootstrap's auto-open guard has to read the session that is active *now*, not
   // the one captured when the bootstrap started, so a late `getSessions()` can't open
   // the sole session over a choice the user has made since. Reading it through a ref
@@ -106,7 +105,6 @@ export default function App() {
   // session's edit lock when nobody holds it (hooks/usePresence.ts). Nobody to
   // announce to in serverless mode.
   usePresence(activeSessionId, !serverless);
-  const { canEdit } = useEditGate();
 
   // The canvas reads through whichever source backs the active session.
   const apiSource = useApiSource(serverless ? null : activeSessionId);
@@ -203,9 +201,6 @@ export default function App() {
     return () => { cancelled = true; };
   }, [serverless, backendReady, setSessions, setFunctions, setActiveSessionId, setCirroAuth, refreshCirroUploads]);
 
-  const display = sessionState?.app_state.displays.find(isSpatialDisplay) ?? null;
-  const embeddingDisplay = sessionState?.app_state.displays.find(isEmbeddingDisplay) ?? null;
-
   // The Spatial/Embeddings/Tables switcher floats over the viewer.
   const showViewSwitcher = !!activeSessionId;
 
@@ -214,191 +209,10 @@ export default function App() {
   // is showing.
   const detail = selectedComputeId ? <ComputeDetail /> : selectedPlotId ? <PlotDetail /> : null;
 
-  // Canvas mode is set by which tab is active — never a drawing mode when this viewer
-  // can't change the session (a read-only checkpoint, or another viewer holds the edit
-  // lock). Sidebar also resets off a mutating tab, but the canvas checks the gate
-  // directly too rather than depending on that timing.
-  const canvasMode = !canEdit ? null
-    : sidebarTab === 'regions'
-    ? 'regions'
-    : sidebarTab === 'annotations'
-    ? 'shapes'
-    : sidebarTab === 'subsetting'
-    ? 'subset'
-    : null;
-
-  // Build the region-labeling target from store state
-  const annotationTarget =
-    canvasMode === 'regions' && regionCategoryName
-      ? {
-          regionSetId: resolveRegionSetColumn(
-            regionNewSetName,
-            activeRegionSetId,
-            sessionState?.app_state.regions ?? []
-          ),
-          category: regionCategoryName,
-          color: regionColor,
-        }
-      : null;
-
-  function renderMain() {
-    if (serverless && (checkpoint.loading || checkpoint.error)) {
-      return checkpoint.error ? (
-        <div className="flex flex-col items-center justify-center h-full gap-2 text-muted px-6 text-center">
-          <span className="text-lg text-text">Could not open this checkpoint</span>
-          <span className="text-sm">{checkpoint.error}</span>
-        </div>
-      ) : (
-        <div className="flex flex-col items-center justify-center h-full gap-3 text-muted">
-          <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
-          <span className="text-sm">Opening checkpoint…</span>
-        </div>
-      );
-    }
-    if (!activeSessionId) {
-      if (sessionsLoading) {
-        return (
-          <div className="flex flex-col items-center justify-center h-full gap-3 text-muted">
-            <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
-            <span className="text-sm">Loading sessions…</span>
-          </div>
-        );
-      }
-      return (
-        <div className="flex flex-col items-center justify-center h-full gap-4 text-muted">
-          <span className="text-lg">No session open</span>
-          <button
-            onClick={() => setShowNewSession(true)}
-            data-tour={TourAnchors.NewSession}
-            className="px-4 py-2 bg-accent hover:bg-accent/80 text-on-accent rounded text-sm transition-colors"
-          >
-            New Session
-          </button>
-        </div>
-      );
-    }
-
-    // Until the active session's state has loaded, show one shared spinner
-    // across every tab (spatial, embeddings, tables) rather than letting each
-    // tab paint its own empty state while the fetch is in flight.
-    if (!sessionState) {
-      return (
-        <div className="flex flex-col items-center justify-center h-full gap-3 text-muted">
-          <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
-          <span className="text-sm">Loading session...</span>
-        </div>
-      );
-    }
-
-    // A read-imported session is created empty; its data arrives from a background
-    // reader/parse job (create_from_read enqueues the reader as the first job), so no
-    // display exists until that job finishes. Show a spinner across every tab while the
-    // spatialdata-io / reader parse runs, rather than the bare "no display" fallback.
-    const readJob = sessionState.app_state.displays.length === 0
-      ? sessionState.app_state.compute_history.find((h) => h.status === 'running' || h.status === 'queued')
-      : undefined;
-    if (readJob) {
-      const liveLog = jobLogs[readJob.id];
-      return (
-        <div className="flex flex-col items-center justify-center h-full gap-3 text-muted px-6">
-          <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
-          <span className="text-sm">Importing data…</span>
-          {liveLog && (
-            <AnsiLog
-              text={liveLog}
-              className="w-full max-w-2xl mt-1 bg-bg border border-border rounded p-3 text-xs font-mono text-muted overflow-auto max-h-64 whitespace-pre-wrap"
-            />
-          )}
-        </div>
-      );
-    }
-
-    // A loading/errored session can be selected from the picker so the user can check on
-    // it; it has no canvas to show, so render its status instead of the bare "no display"
-    // fallback. Placed after the import spinner so an in-flight read import (also
-    // status 'loading') keeps its live-log view; this catches a checkpoint load still in
-    // progress (its load job isn't in compute_history) and a failed load/bootstrap.
-    if (sessionState.summary.status === 'errored') {
-      return (
-        <div className="flex flex-col items-center justify-center h-full gap-3 text-muted px-6">
-          <span className="text-sm text-danger font-medium">This session failed to load</span>
-          {sessionState.summary.error && (
-            <AnsiLog
-              text={sessionState.summary.error}
-              className="w-full max-w-2xl mt-1 bg-bg border border-border rounded p-3 text-xs font-mono text-danger overflow-auto max-h-64 whitespace-pre-wrap"
-            />
-          )}
-        </div>
-      );
-    }
-    if (sessionState.summary.status === 'loading') {
-      return (
-        <div className="flex flex-col items-center justify-center h-full gap-3 text-muted">
-          <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
-          <span className="text-sm">Session is still loading…</span>
-        </div>
-      );
-    }
-
-    // The viewer mode switch toggles between the canvas, embeddings, and the table inspector.
-    // `mainView` persists across sessions, so a checkpoint opened while Tables was
-    // the last view must not land on the (backend-only) inspector.
-    if (mainView === 'tables' && !serverless) return <DataInspector />;
-    if (mainView === 'plots') return <PlotGallery />;
-
-    if (mainView === 'embedding') {
-      // Authoring the display is an app-level write, not something the canvas does.
-      if (!embeddingDisplay) {
-        return (
-          <EmbeddingEmptyState
-            sessionId={activeSessionId}
-            obsmFields={sessionState.fields.obsm.filter((f) => f.name !== 'spatial')}
-            obsFields={sessionState.fields.obs}
-            layers={sessionState.fields.layers}
-            hasX={sessionState.fields.has_x}
-          />
-        );
-      }
-      return (
-        <StudioCanvasHost sessionId={activeSessionId}>
-          <EmbeddingCanvas
-            key={activeSessionId}
-            display={embeddingDisplay}
-            sessionId={activeSessionId}
-            obsmFields={sessionState.fields.obsm}
-            obsFields={sessionState.fields.obs}
-            layerNames={sessionState.fields.layers}
-            canvasMode={canvasMode}
-            annotationTarget={annotationTarget}
-            embedded={embed}
-            restoreViewport={restoreViewport}
-          />
-        </StudioCanvasHost>
-      );
-    }
-
-    // Canvas-workflow tabs always show the canvas
-    if (display) {
-      return (
-        <StudioCanvasHost sessionId={activeSessionId}>
-          <SpatialCanvas
-            key={activeSessionId}
-            display={display}
-            sessionId={activeSessionId}
-            canvasMode={canvasMode}
-            annotationTarget={annotationTarget}
-            embedded={embed}
-            restoreViewport={restoreViewport}
-          />
-        </StudioCanvasHost>
-      );
-    }
-    return (
-      <div className="flex items-center justify-center h-full text-muted text-sm">
-        No spatial canvas display found
-      </div>
-    );
-  }
+  const main = (
+    <MainView serverless={serverless} opening={checkpoint.loading} openError={checkpoint.error} sessionsLoading={sessionsLoading}
+      onNewSession={() => setShowNewSession(true)} embed={embed} restoreViewport={restoreViewport} />
+  );
 
   // Embed mode renders only the main canvas area — no header, sidebar, settings
   // panel, view switcher, or picker: the hosting dashboard owns display selection
@@ -414,7 +228,7 @@ export default function App() {
                 <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
               </div>
             }>
-              {renderMain()}
+              {main}
             </Suspense>
           </main>
           <Toaster />
@@ -451,7 +265,7 @@ export default function App() {
                 ['embedding', 'Embeddings'],
                 // Only once the session has a plot to show — an always-present tab
                 // that is empty for most sessions isn't worth the toolbar space.
-                ...(sessionState?.app_state.plots.length ? [['plots', 'Plots'] as const] : []),
+                ...(hasPlots ? [['plots', 'Plots'] as const] : []),
                 // The table inspector pages dataframes through the backend
                 // (`/elements`, `/table-preview`), which a checkpoint has none of.
                 ...(serverless ? [] : [['tables', 'Tables'] as const]),
@@ -473,7 +287,7 @@ export default function App() {
               <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
             </div>
           }>
-            {renderMain()}
+            {main}
           </Suspense>
         </main>
         <SettingsPanel onNewSession={() => setShowNewSession(true)} />
@@ -497,5 +311,221 @@ export default function App() {
       )}
     </div>
     </DataSourceProvider>
+  );
+}
+
+/** The area beside the sidebar: a canvas, a table, or why there is neither. Apart from App
+ * because it reads the display, which changes on every camera move, and the rest of the
+ * page doesn't. */
+function MainView({ serverless, opening, openError, sessionsLoading, onNewSession, embed, restoreViewport }: {
+  serverless: boolean;
+  // A checkpoint being opened in the browser, and why it couldn't be.
+  opening: boolean;
+  openError: string | null;
+  sessionsLoading: boolean;
+  onNewSession: () => void;
+  embed: boolean;
+  restoreViewport: boolean;
+}) {
+  const {
+    activeSessionId, sessionState, sidebarTab, mainView,
+    regionNewSetName, regionCategoryName, regionColor, activeRegionSetId,
+  } = useAppStore(useShallow((s) => ({
+    activeSessionId: s.activeSessionId,
+    sessionState: s.sessionState,
+    sidebarTab: s.sidebarTab,
+    mainView: s.mainView,
+    regionNewSetName: s.regionNewSetName,
+    regionCategoryName: s.regionCategoryName,
+    regionColor: s.regionColor,
+    activeRegionSetId: s.activeRegionSetId,
+  })));
+  const { canEdit } = useEditGate();
+  const display = sessionState?.app_state.displays.find(isSpatialDisplay) ?? null;
+  const embeddingDisplay = sessionState?.app_state.displays.find(isEmbeddingDisplay) ?? null;
+
+  // A read-imported session is created empty; its data arrives from a background
+  // reader/parse job (create_from_read enqueues the reader as the first job), so no
+  // display exists until that job finishes. Show a spinner across every tab while the
+  // spatialdata-io / reader parse runs, rather than the bare "no display" fallback.
+  const readJob = sessionState?.app_state.displays.length === 0
+    ? sessionState.app_state.compute_history.find((h) => h.status === 'running' || h.status === 'queued')
+    : undefined;
+  const liveLog = useAppStore((s) => (readJob ? s.jobLogs[readJob.id] : undefined));
+
+  // Canvas mode is set by which tab is active — never a drawing mode when this viewer
+  // can't change the session (a read-only checkpoint, or another viewer holds the edit
+  // lock). Sidebar also resets off a mutating tab, but the canvas checks the gate
+  // directly too rather than depending on that timing.
+  const canvasMode = !canEdit ? null
+    : sidebarTab === 'regions'
+    ? 'regions'
+    : sidebarTab === 'annotations'
+    ? 'shapes'
+    : sidebarTab === 'subsetting'
+    ? 'subset'
+    : null;
+
+  // Build the region-labeling target from store state
+  const annotationTarget =
+    canvasMode === 'regions' && regionCategoryName
+      ? {
+          regionSetId: resolveRegionSetColumn(
+            regionNewSetName,
+            activeRegionSetId,
+            sessionState?.app_state.regions ?? []
+          ),
+          category: regionCategoryName,
+          color: regionColor,
+        }
+      : null;
+
+  if (serverless && (opening || openError)) {
+    return openError ? (
+      <div className="flex flex-col items-center justify-center h-full gap-2 text-muted px-6 text-center">
+        <span className="text-lg text-text">Could not open this checkpoint</span>
+        <span className="text-sm">{openError}</span>
+      </div>
+    ) : (
+      <div className="flex flex-col items-center justify-center h-full gap-3 text-muted">
+        <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
+        <span className="text-sm">Opening checkpoint…</span>
+      </div>
+    );
+  }
+  if (!activeSessionId) {
+    if (sessionsLoading) {
+      return (
+        <div className="flex flex-col items-center justify-center h-full gap-3 text-muted">
+          <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
+          <span className="text-sm">Loading sessions…</span>
+        </div>
+      );
+    }
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-4 text-muted">
+        <span className="text-lg">No session open</span>
+        <button
+          onClick={onNewSession}
+          data-tour={TourAnchors.NewSession}
+          className="px-4 py-2 bg-accent hover:bg-accent/80 text-on-accent rounded text-sm transition-colors"
+        >
+          New Session
+        </button>
+      </div>
+    );
+  }
+
+  // Until the active session's state has loaded, show one shared spinner
+  // across every tab (spatial, embeddings, tables) rather than letting each
+  // tab paint its own empty state while the fetch is in flight.
+  if (!sessionState) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-3 text-muted">
+        <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
+        <span className="text-sm">Loading session...</span>
+      </div>
+    );
+  }
+
+  if (readJob) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-3 text-muted px-6">
+        <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
+        <span className="text-sm">Importing data…</span>
+        {liveLog && (
+          <AnsiLog
+            text={liveLog}
+            className="w-full max-w-2xl mt-1 bg-bg border border-border rounded p-3 text-xs font-mono text-muted overflow-auto max-h-64 whitespace-pre-wrap"
+          />
+        )}
+      </div>
+    );
+  }
+
+  // A loading/errored session can be selected from the picker so the user can check on
+  // it; it has no canvas to show, so render its status instead of the bare "no display"
+  // fallback. Placed after the import spinner so an in-flight read import (also
+  // status 'loading') keeps its live-log view; this catches a checkpoint load still in
+  // progress (its load job isn't in compute_history) and a failed load/bootstrap.
+  if (sessionState.summary.status === 'errored') {
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-3 text-muted px-6">
+        <span className="text-sm text-danger font-medium">This session failed to load</span>
+        {sessionState.summary.error && (
+          <AnsiLog
+            text={sessionState.summary.error}
+            className="w-full max-w-2xl mt-1 bg-bg border border-border rounded p-3 text-xs font-mono text-danger overflow-auto max-h-64 whitespace-pre-wrap"
+          />
+        )}
+      </div>
+    );
+  }
+  if (sessionState.summary.status === 'loading') {
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-3 text-muted">
+        <div className="w-6 h-6 rounded-full border-2 border-border border-t-accent animate-spin" />
+        <span className="text-sm">Session is still loading…</span>
+      </div>
+    );
+  }
+
+  // The viewer mode switch toggles between the canvas, embeddings, and the table inspector.
+  // `mainView` persists across sessions, so a checkpoint opened while Tables was
+  // the last view must not land on the (backend-only) inspector.
+  if (mainView === 'tables' && !serverless) return <DataInspector />;
+  if (mainView === 'plots') return <PlotGallery />;
+
+  if (mainView === 'embedding') {
+    // Authoring the display is an app-level write, not something the canvas does.
+    if (!embeddingDisplay) {
+      return (
+        <EmbeddingEmptyState
+          sessionId={activeSessionId}
+          obsmFields={sessionState.fields.obsm.filter((f) => f.name !== 'spatial')}
+          obsFields={sessionState.fields.obs}
+          layers={sessionState.fields.layers}
+          hasX={sessionState.fields.has_x}
+        />
+      );
+    }
+    return (
+      <StudioCanvasHost sessionId={activeSessionId}>
+        <EmbeddingCanvas
+          key={activeSessionId}
+          display={embeddingDisplay}
+          sessionId={activeSessionId}
+          obsmFields={sessionState.fields.obsm}
+          obsFields={sessionState.fields.obs}
+          layerNames={sessionState.fields.layers}
+          canvasMode={canvasMode}
+          annotationTarget={annotationTarget}
+          embedded={embed}
+          restoreViewport={restoreViewport}
+        />
+      </StudioCanvasHost>
+    );
+  }
+
+  // Canvas-workflow tabs always show the canvas
+  if (display) {
+    return (
+      <StudioCanvasHost sessionId={activeSessionId}>
+        <SpatialCanvas
+          key={activeSessionId}
+          display={display}
+          sessionId={activeSessionId}
+          canvasMode={canvasMode}
+          annotationTarget={annotationTarget}
+          embedded={embed}
+          restoreViewport={restoreViewport}
+        />
+      </StudioCanvasHost>
+    );
+  }
+  return (
+    <div className="flex items-center justify-center h-full text-muted text-sm">
+      No spatial canvas display found
+    </div>
   );
 }

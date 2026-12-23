@@ -30,16 +30,27 @@ export function addCellTotals(m: ExpressionMatrix, totals: Float64Array): Float6
   return totals;
 }
 
+/** Fails, naming a gene concerned, when a stored value is missing or infinite:
+ * ranks, means and distances over such values are meaningless. */
+export function requireFinite({ genes, indptr, data }: ExpressionMatrix): void {
+  let bad = 0;
+  while (bad < data.length && Number.isFinite(data[bad])) bad++;
+  if (bad === data.length) return;
+  const gene = genes[indptr.findIndex((start) => start > bad) - 1];
+  throw new Error(`The expression matrix has values that are missing or infinite, such as ${data[bad]} in gene ${gene}. Replace such values, or leave the genes that have them out, and open the dataset again.`);
+}
+
 /** scanpy `normalize_total(target_sum=target)` followed by `log1p`. The sparsity pattern
  * is unchanged, so the result shares `indptr` and `indices` with the input; `inPlace`
  * writes over its values too, for a caller that owns them and has no other use for them.
- * `totals` are the cells' sums over every gene, for an `m` that holds only some of them. */
+ * `totals` are the cells' sums over every gene, for an `m` that holds only some of them.
+ * A cell whose every stored value is 0 stays at 0. */
 export function logNormalize(
   m: ExpressionMatrix, target = 1e4, inPlace = false, totals = addCellTotals(m, new Float64Array(m.nCells)),
 ): ExpressionMatrix {
   const { indices, data } = m;
   const out = inPlace ? data : new Float32Array(data.length);
-  for (let p = 0; p < data.length; p++) out[p] = Math.log1p((data[p] * target) / totals[indices[p]]);
+  for (let p = 0; p < data.length; p++) out[p] = Math.log1p((data[p] * target) / (totals[indices[p]] || 1));
   return { nCells: m.nCells, genes: m.genes, indptr: m.indptr, indices: m.indices, data: out };
 }
 

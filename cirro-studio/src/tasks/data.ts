@@ -2,8 +2,9 @@
 import { arrowToColorSource, type CheckpointHandle, type ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import type { AsyncReadable } from '@zarrita/storage';
 import * as zarr from 'zarrita';
-import type { GeneBlocks } from '../analysis/blocks';
+import { heldBlocks, type GeneBlocks } from '../analysis/blocks';
 import { geneIndex } from '../analysis/matrix';
+import type { CellGraph } from '../analysis/ops';
 import { formatCount } from '../app/ui';
 import { childNames, readString } from '../figures/spec';
 import { sharedLimit } from '../lib/async';
@@ -80,12 +81,15 @@ export async function readSamples(handle: CheckpointHandle, column: string, k: n
 }
 
 /** What an analysis of the groups around each cell reads: the groups of `column`, the
- * positions, and the samples in `sampleColumn` ('' for one sample). */
-export async function readNeighborhoods(handle: CheckpointHandle, column: string, coords: string, sampleColumn: string, k: number) {
+ * positions, and the samples in `sampleColumn` ('' for one sample). Refuses more than
+ * `maxGroups` groups. */
+export async function readNeighborhoods(handle: CheckpointHandle, column: string, coords: string, sampleColumn: string, k: number, maxGroups = Infinity) {
   if (column === sampleColumn) throw new Error(`“${column}” names the samples, so each sample holds only one of its groups. Choose another column of groups.`);
   const [groups, xy, samples] = await Promise.all([
     readGroups(handle, column), readCoords(handle, coords), sampleColumn ? readSamples(handle, sampleColumn, k) : undefined,
   ]);
+  const n = groups.categories.length;
+  if (n > maxGroups) throw new Error(`“${column}” has ${n} groups; this compares at most ${maxGroups}.`);
   if (samples) {
     const groupOf = new Map<number, number>();
     const mixed = groups.codes.some((group, i) => {
@@ -114,18 +118,42 @@ interface Blocks extends GeneBlocks {
   columns: (genes: string[]) => Promise<Float32Array[]>;
 }
 
-const blocksOf = new Map<string, Promise<Blocks | null>>();
+/** What is kept of a store's expression matrix from one analysis to the next. No version
+ * writes a table's X or the viewer's mirror of it (edits are to obs, obsm and uns), so it is
+ * the same for every version on a store: read once, by whichever version asks first. */
+interface Expression {
+  base: string;
+  // The blocks it is read in when it has too many nonzeros to hold, else null.
+  blocks?: Promise<Blocks | null>;
+  matrix?: Promise<ExpressionMatrix>;
+  // Everyone waiting on that read hears how far it has got.
+  listeners: Set<(fraction: number) => void>;
+  // The matrix as blocks, which keep the cells' totals.
+  held?: GeneBlocks;
+  // What clustering made of it, which clusters again at another resolution.
+  graph?: CellGraph;
+}
 
-/** The matrix in blocks of genes when it has too many nonzeros to hold, else null. */
-function geneBlocks(key: string, handle: CheckpointHandle): Promise<Blocks | null> {
+// One store's at a time: each runs to a gigabyte, and a tab has room for a few. A read for
+// a store left since goes on into the record it started with, and is dropped with it.
+let kept: Expression | null = null;
+
+function expressionOf(key: string): Expression {
   const base = baseOf(key);
-  let blocks = blocksOf.get(base);
-  if (!blocks) {
-    blocks = planBlocks(handle);
-    blocksOf.set(base, blocks);
-    blocks.catch(() => blocksOf.delete(base));
+  if (kept?.base !== base) kept = { base, listeners: new Set() };
+  return kept;
+}
+
+/** The clustering graph kept for the opened dataset `key`. */
+export const keptGraph = (key: string): CellGraph | undefined => expressionOf(key).graph;
+export const keepGraph = (key: string, graph: CellGraph): void => { expressionOf(key).graph = graph; };
+
+function geneBlocks(expression: Expression, handle: CheckpointHandle): Promise<Blocks | null> {
+  if (!expression.blocks) {
+    expression.blocks = planBlocks(handle);
+    expression.blocks.catch(() => { expression.blocks = undefined; });
   }
-  return blocks;
+  return expression.blocks;
 }
 
 async function planBlocks({ source }: CheckpointHandle): Promise<Blocks | null> {
@@ -192,17 +220,24 @@ function denseColumn(m: ExpressionMatrix, gene: number): Float32Array {
   return column;
 }
 
-/** The expression matrix for a test of each gene on its own (`job.testGenes`): whole, or in
- * blocks of genes when it has too many nonzeros to hold. */
-export async function readExpression(key: string, handle: CheckpointHandle, onProgress?: (fraction: number) => void): Promise<ExpressionMatrix | GeneBlocks> {
-  return (await geneBlocks(key, handle)) ?? readMatrix(key, handle, onProgress);
+/** The expression matrix for a test of each gene on its own (`job.testGenes`), in blocks of
+ * genes: read as they are tested when it has too many nonzeros to hold, else parts of the
+ * one held. The same blocks each time, since they keep what a first test finds out. */
+export async function readExpression(key: string, handle: CheckpointHandle, onProgress?: (fraction: number) => void): Promise<GeneBlocks> {
+  const expression = expressionOf(key);
+  const unheld = await geneBlocks(expression, handle);
+  if (unheld) return unheld;
+  const matrix = await wholeMatrix(expression, handle, onProgress);
+  expression.held ??= heldBlocks(matrix);
+  return expression.held;
 }
 
 /** A matrix that holds at least `genes`: the whole one, or those genes alone when it has
  * too many nonzeros to hold. */
 export async function readGenes(key: string, handle: CheckpointHandle, genes: string[]): Promise<ExpressionMatrix> {
-  const blocks = await geneBlocks(key, handle);
-  if (!blocks) return readMatrix(key, handle);
+  const expression = expressionOf(key);
+  const blocks = await geneBlocks(expression, handle);
+  if (!blocks) return wholeMatrix(expression, handle);
   const { nCells } = blocks;
   const indices = new Int32Array(genes.length * nCells);
   const data = new Float32Array(genes.length * nCells);
@@ -213,38 +248,31 @@ export async function readGenes(key: string, handle: CheckpointHandle, genes: st
   return { nCells, genes, indptr: Float64Array.from({ length: genes.length + 1 }, (_, g) => g * nCells), indices, data };
 }
 
-// No version writes a table's X or the viewer's mirror of it (edits are to obs, obsm and
-// uns), so the matrix is the same for every version on a store: it is read once per base
-// store, by whichever version asks first, and everyone waiting on that read hears how far
-// it has got.
-const matrices = new Map<string, { matrix: Promise<ExpressionMatrix>; listeners: Set<(fraction: number) => void> }>();
-
 /** The expression matrix of the opened dataset `key` (its workbench key), read through
  * `handle` unless a version on the same store has read it already. Fails for one with too
  * many nonzeros to hold. */
 export function readMatrix(key: string, handle: CheckpointHandle, onProgress?: (fraction: number) => void): Promise<ExpressionMatrix> {
-  const base = baseOf(key);
-  let read = matrices.get(base);
-  if (!read) {
+  return wholeMatrix(expressionOf(key), handle, onProgress);
+}
+
+function wholeMatrix(expression: Expression, handle: CheckpointHandle, onProgress?: (fraction: number) => void): Promise<ExpressionMatrix> {
+  const { listeners } = expression;
+  if (!expression.matrix) {
     if (!handle.source.getExpressionMatrix) return Promise.reject(new Error('This store\'s reader can\'t give the expression matrix.'));
-    const listeners = new Set<(fraction: number) => void>();
-    const matrix = geneBlocks(key, handle).then((blocks) => {
+    expression.matrix = geneBlocks(expression, handle).then((blocks) => {
       if (blocks) {
         throw new Error(`This needs the whole expression matrix at once, and this dataset's has about ${formatCount(blocks.nonzeros)} nonzero values, too many to hold in the browser.`);
       }
       return handle.source.getExpressionMatrix!((fraction) => listeners.forEach((l) => l(fraction)));
     });
-    read = { matrix, listeners };
-    matrices.set(base, read);
-    matrix.catch(() => matrices.delete(base));
+    expression.matrix.catch(() => { expression.matrix = undefined; });
   }
   if (onProgress) {
-    const { listeners } = read;
     listeners.add(onProgress);
     const stop = () => listeners.delete(onProgress);
-    read.matrix.then(stop, stop);
+    expression.matrix.then(stop, stop);
   }
-  return read.matrix;
+  return expression.matrix;
 }
 
 /** The genes a typed or pasted list names, as the store spells them, and the entries it has
@@ -259,6 +287,15 @@ export function matchGenes(list: string, names: string[]): { found: string[]; mi
     found: [...new Set(at.filter((g) => g >= 0))].map((g) => names[g]),
     missing: [...new Set(asked.filter((_, i) => at[i] < 0))],
   };
+}
+
+/** What clusters and domains are found from: the graph kept from an earlier run, which
+ * neither the resolution nor the tissue changes, or else the matrix to make one from. */
+export async function readForGraph(
+  key: string, handle: CheckpointHandle, onProgress?: (fraction: number) => void,
+): Promise<{ made: CellGraph } | { matrix: ExpressionMatrix }> {
+  const made = keptGraph(key);
+  return made ? { made } : { matrix: await readMatrix(key, handle, onProgress) };
 }
 
 /** A column name not taken yet: `base`, else `base_2`, `base_3`… */

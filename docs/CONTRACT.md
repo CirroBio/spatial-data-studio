@@ -107,7 +107,7 @@ ui_schema widget values: `checkbox|number|text|select|multitext|obs_key|obs_cate
 | GET  | `/api/sessions/{id}/image/{element}/info` | — | `{levels:[{level,width,height}], channels, channel_names, bounds, pixel_to_world, tile_size, client_compositing, raster_base_url, zarr_group_path, contrast_limits, contrast_range, is_rgb}` (see below) |
 | GET  | `/api/sessions/{id}/image/{element}/thumbnail?max_px=&channels=` | — | composited WebP (`image/webp`, LRU-cached) |
 | GET  | `/api/sessions/{id}/image/{element}/tile/{level}/{col}/{row}?channels=` | — | composited WebP tile (`image/webp`, LRU-cached) |
-| GET/HEAD | `/api/sessions/{id}/raster/{element}/{key}` | `key` is a zarr store path (e.g. `zarr.json`, `images/{element}/zarr.json`, a chunk key `images/{element}/s0/c/0/0/0`) | raw bytes from the session's on-disk normalized raster zarr store (`application/octet-stream`, or `application/json` for `*.json`); `Accept-Ranges: bytes`, `Cache-Control: no-cache`; honors `Range` (206) and `HEAD`; 404 for a missing chunk (zarr fill value), unknown element, or gone store |
+| GET/HEAD | `/api/sessions/{id}/raster/{element}/{key}` | `key` is a zarr store path (e.g. `zarr.json`, `images/{element}/zarr.json`, a chunk key `images/{element}/s0/c/0/0/0`) | raw bytes from the session's on-disk normalized raster zarr store (`application/octet-stream`, or `application/json` for `*.json`); `Accept-Ranges: bytes`, `Cache-Control: no-cache`; honors `Range` (206, or 416 when it can't be satisfied), `If-None-Match` (304) and `HEAD`; 404 for a missing chunk (zarr fill value), unknown element, or gone store |
 | GET  | `/api/recipes` | — | `{recipes:[{name, description, steps:[Descriptor]}]}` (curated catalog) |
 | GET  | `/api/sessions/{id}/recipe` | — | recipe JSON |
 | POST | `/api/sessions/{id}/recipe/preflight` | recipe JSON | `{produced:[...], unresolved:[...], unknown_functions:[...]}` |
@@ -121,7 +121,9 @@ Responses whose content type is `application/vnd.apache.arrow.stream` or
 or on the `*` that would otherwise cover it is a refusal and the body goes out as
 identity. Every response of those two content types carries `Vary: Accept-Encoding`,
 gzipped or not, so a shared cache keeps the two representations apart; browsers decode
-transparently. The gene/obs columns and rounded GeoArrow polygons compress heavily; the
+transparently. Arrow bodies use gzip level 1 and JSON level 6: on a 140,000-cell table
+level 1 takes about a fifth of the time for about a sixth more bytes. The gene/obs columns
+and rounded GeoArrow polygons compress heavily; the
 already-compressed WebP tiles, the Range-served raster chunks
 (`application/octet-stream`), and the `text/event-stream` SSE channel are deliberately
 left untouched so Range semantics and live streaming are preserved.

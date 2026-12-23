@@ -23,17 +23,17 @@ import io
 import logging
 
 import numpy as np
+import pandas as pd
 import pyarrow as pa
 import pyarrow.ipc as ipc
 import shapely
-from shapely.affinity import affine_transform
 
 from .. import imaging
 from ..sessions import transform
 
 _log = logging.getLogger(__name__)
 
-_POLYGON_GEOM_TYPES = {"Polygon", "MultiPolygon"}
+_POLYGON_TYPE_IDS = (shapely.GeometryType.POLYGON, shapely.GeometryType.MULTIPOLYGON)
 
 # Boundary coordinates are world-space micron/pixel units, so 2 decimals is far
 # below on-screen resolution but zeros the low float64 mantissa bits, which is
@@ -47,9 +47,7 @@ _COORD_DECIMALS = 2
 def is_polygonal(gdf) -> bool:
     """True when a shapes element holds polygon geometry (the field/outline path);
     circle/point shapes are served as scatter, not outlines."""
-    if len(gdf) == 0:
-        return False
-    return bool(set(str(g) for g in gdf.geom_type.unique()) & _POLYGON_GEOM_TYPES)
+    return bool(np.isin(shapely.get_type_id(gdf.geometry.to_numpy()), _POLYGON_TYPE_IDS).any())
 
 
 def cell_index(table, index_labels) -> np.ndarray:
@@ -58,27 +56,39 @@ def cell_index(table, index_labels) -> np.ndarray:
     positional: `cell_boundaries` is keyed by the cell name (== the table's obs
     index), while boundary sets keyed by the SpatialData instance id (e.g.
     `nucleus_boundaries`) match the table's `instance_key` column. Unmatched shapes
-    get -1.
+    get -1. A name wins over an instance id; of repeated names the last cell wins, of
+    repeated instance ids the first.
 
     Shared with the checkpoint writer, which bakes the same mapping into the viewer
     sidecar for the serverless reader (`persistence.store._write_shape_cell_index`). A
     store with no sidecar is mapped by its port, `plainSpatialData.ts:cellIndexOf`."""
     obs = table.obs
-    name_to_pos = {label: i for i, label in enumerate(obs.index)}
-    inst_to_pos: dict = {}
+    labels = pd.Index(index_labels)
+    out = _row_positions(obs.index, labels, keep="last")
     attrs = getattr(table, "uns", {}).get("spatialdata_attrs") or {}
     instance_key = attrs.get("instance_key")
-    if instance_key and instance_key in obs.columns:
-        for i, v in enumerate(obs[instance_key].to_numpy()):
-            inst_to_pos.setdefault(v, i)
-    out = np.full(len(index_labels), -1, dtype="int32")
-    for k, label in enumerate(index_labels):
-        pos = name_to_pos.get(label)
-        if pos is None:
-            pos = inst_to_pos.get(label)
-        if pos is not None:
-            out[k] = pos
-    return out
+    unnamed = out < 0
+    if instance_key and instance_key in obs.columns and unnamed.any():
+        out[unnamed] = _row_positions(pd.Index(obs[instance_key].to_numpy()),
+                                      labels[unnamed], keep="first")
+    return out.astype("int32")
+
+
+def _row_positions(values: pd.Index, labels: pd.Index, keep: str) -> np.ndarray:
+    """Position in `values` of each label, -1 if absent; `keep` picks the first or last
+    of repeated values. Matches as a Python dict keyed by `values` would, except that a
+    missing label never matches."""
+    if values.dtype != labels.dtype:
+        # pandas would compare through a common dtype, which can round large ids.
+        values, labels = (i if i.dtype == object else i.astype(object)
+                          for i in (values, labels))
+    if values.is_unique:
+        positions = values.get_indexer(labels)
+    else:
+        kept = np.flatnonzero(~values.duplicated(keep=keep))
+        found = values[kept].get_indexer(labels)
+        positions = np.where(found < 0, -1, kept[found])
+    return np.where(labels.isna(), -1, positions)
 
 
 def _empty_geoarrow(gdf):
@@ -161,7 +171,7 @@ def element_to_world(sdata, table, element: str, gdf) -> np.ndarray:
 
 def clipped_polygons(sdata, table, element: str, bbox, limit: int | None = None):
     """Viewport-clipped boundary polygons of `element` as `(geoms, cell_index)`:
-    a list of world-space shapely polygons/multipolygons and a matching int32
+    an array of world-space shapely polygons/multipolygons and a matching int32
     `cell_index` array (each shape's row position in the active table, -1 if none).
     `bbox` is `(minx, miny, maxx, maxy)` in world space; it is inverted into the
     element's intrinsic space to query `gdf.sindex`, so only the covered subset is
@@ -203,12 +213,13 @@ def clipped_polygons(sdata, table, element: str, bbox, limit: int | None = None)
         hits = []
 
     if not hits:
-        return [], np.empty(0, dtype="int32")
+        return np.empty(0, dtype=object), np.empty(0, dtype="int32")
 
     sub = gdf.iloc[hits]
-    aff = transform.shapely_affine(m)
-    geoms = [affine_transform(g, aff) for g in sub.geometry.to_numpy()]
-    return geoms, cell_index(table, list(sub.index))
+    affine6 = transform.affine6(m)
+    geoms = shapely.transform(sub.geometry.to_numpy(),
+                              lambda xy: transform.apply_affine6_xy(affine6, xy))
+    return geoms, cell_index(table, sub.index)
 
 
 def polygons_geoarrow(sdata, table, element: str, bbox, limit: int | None = None) -> bytes:
@@ -223,9 +234,8 @@ def polygons_geoarrow(sdata, table, element: str, bbox, limit: int | None = None
                               "cell_index": pa.array([], type=pa.int32())})
         return _to_ipc(table_out)
 
-    geoms = shapely.transform(np.asarray(geoms, dtype=object),
-                              lambda coords: np.round(coords, _COORD_DECIMALS), include_z=False)
-    geometry = ga.as_geoarrow(ga.array([g.wkb for g in geoms]))
+    geoms = shapely.transform(geoms, lambda coords: np.round(coords, _COORD_DECIMALS))
+    geometry = ga.as_geoarrow(ga.array(shapely.to_wkb(geoms)))
     table_out = pa.table({"geometry": geometry,
                           "cell_index": pa.array(cell_indices, type=pa.int32())})
     return _to_ipc(table_out)

@@ -272,7 +272,8 @@ async function readWhole(
       };
     },
   };
-  return Promise.all(arrays.map(async (a) => (await zarr.get(a, selection, counted)).data));
+  // zarrita can't read an array with nothing in it: a matrix with no nonzeros has two.
+  return Promise.all(arrays.map(async (a) => (a.shape.includes(0) ? [] : (await zarr.get(a, selection, counted)).data)));
 }
 
 /** Gene-major copy of the nonzeros of a dense row-major (cells x genes) matrix. */

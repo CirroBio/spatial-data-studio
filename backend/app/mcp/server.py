@@ -287,7 +287,7 @@ async def create_session(checkpoint_path: str | None = None, reader: dict | None
                 REGISTRY.require(descriptor)
             except ValueError as e:
                 raise RuntimeError(f"{e} (see list_readers)")
-            sess = _mgr().create_from_read(descriptor, name)
+            sess = await in_executor(_mgr().create_from_read, descriptor, name)
     except (RuntimeError, FileNotFoundError, KeyError) as e:
         raise ValueError(str(e))
     agent.set_active(sess.id)
@@ -612,8 +612,7 @@ async def update_display(encoding: dict | None = None, viewport: dict | None = N
     spec = {**display, "encoding": {**display.get("encoding", {}), **(encoding or {})}}
     if viewport is not None:
         spec["viewport"] = viewport
-    # Off the event loop: it waits on the session's write lock (see main.update_display).
-    if not await in_executor(sess.update_display, display["id"], spec):
+    if not sess.update_display(display["id"], spec):
         raise ValueError("display not found")
     BUS.publish("display.updated", {"session_id": sess.id, "display_id": display["id"],
                                     "spec": spec})
@@ -629,8 +628,7 @@ async def add_display(type: str, encoding: dict, session_id: str | None = None) 
     if type not in ("spatial_canvas", "embedding_canvas"):
         raise ValueError("type must be spatial_canvas or embedding_canvas")
     sess = _writable(session_id)
-    spec = await in_executor(sess.add_display,
-                              {"type": type, "encoding": encoding, "viewport": None})
+    spec = sess.add_display({"type": type, "encoding": encoding, "viewport": None})
     BUS.publish("display.updated", {"session_id": sess.id, "display_id": spec["id"],
                                     "spec": spec})
     return {"display": spec}

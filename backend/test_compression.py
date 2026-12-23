@@ -54,6 +54,10 @@ async def _run():
     hdrs, out = await _drive(big_json, "application/vnd.apache.arrow.stream")
     assert hdrs.get(b"content-encoding") == b"gzip", hdrs
     assert gzip.decompress(out) == big_json
+    # Byte 8 of a gzip header is 4 for the fastest level, which only Arrow uses.
+    assert out[8] == 4, out[:10]
+    _, out = await _drive(big_json, "application/json; charset=utf-8")
+    assert gzip.decompress(out) == big_json and out[8] == 0, out[:10]
 
     # 3. Already-compressed / binary types stream through byte-for-byte.
     hdrs, out = await _drive(big_json, "image/webp")
