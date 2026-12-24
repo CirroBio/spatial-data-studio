@@ -8,6 +8,7 @@ import {
   type EmbeddingEncoding, type SpatialDisplaySpec, type Viewport,
 } from '@cirrobio/spatial-viewer';
 import { readObs } from '../tasks/data';
+import { cellFilterOf, setCellFilter } from './cellFilter';
 
 export interface Displays {
   spatial: SpatialDisplaySpec | null;
@@ -251,8 +252,10 @@ export function takeFit(key: string, slot: keyof Displays): boolean {
 export function carryDisplays(fromKey: string): (toKey: string) => void {
   const e = entries.get(fromKey);
   const look = e && { displays: e.displays, viewports: { ...e.viewports } };
+  const filter = cellFilterOf(fromKey);
   return (toKey) => {
     if (look) entries.set(toKey, { ...look, listeners: new Set(), cameraListeners: new Set(), fits: new Set() });
+    setCellFilter(toKey, filter);
   };
 }
 

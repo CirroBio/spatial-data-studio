@@ -10,9 +10,9 @@ import { TissueThumb, type Paint } from '../charts/TissueThumb';
 import { SIGNIFICANCE, Volcano } from '../charts/Volcano';
 import { SIZE_PRESETS } from '../figures/layout';
 import { keepFigure } from '../figures/spec';
+import { describeFilter, filterMask, type CellFilter } from '../item/cellFilter';
 import { useDisplays } from '../item/displayState';
-import { readGroups } from '../tasks/data';
-import { FORMATS, ResultTable, type Column, type GroupSpec } from '../tasks/parts';
+import { FORMATS, membership, ResultTable, type Column, type GroupSpec } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
 import { cellsNotIndependent, DownloadCsv, FullTable, GENE_SET_SIZE, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useSaveFigure, useTissue } from './parts';
 import type { ReportProps } from './ReportView';
@@ -24,6 +24,8 @@ export type CompareSummary = {
   b: CompareSide;
   genes_tested: number;
   cutoffs: { padj: number; logfc: number };
+  // The filter both sides' cells were in.
+  filter?: CellFilter;
 };
 
 // Cirro's teal and plum, for the two sides.
@@ -33,7 +35,7 @@ const THUMB_W = 150;
 
 
 export default function CompareReport({ result, table, wb, handle, unit, width }: ReportProps) {
-  const { a, b, genes_tested: genesTested, cutoffs } = result.meta.summary as CompareSummary;
+  const { a, b, genes_tested: genesTested, cutoffs, filter } = result.meta.summary as CompareSummary;
   const { session } = useStudio();
   const displays = useDisplays(wb.key, wb.handle);
   const tissue = useTissue(wb, displays.spatial?.encoding.coords ?? 'obsm:spatial');
@@ -53,35 +55,22 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
   const [sides, setSides] = useState<Uint8Array | null>(null);
   useEffect(() => {
     let live = true;
-    const n = handle.fields.n_obs;
     const mark = async () => {
-      const out = new Uint8Array(n);
       const selected = a.group.kind === 'selection' || b.group.kind === 'selection'
         ? await readResultTable(storeOf(wb.key), handle.tableKey, result, 'cells') : null;
-      for (const [side, s] of [[1, a], [2, b]] as const) {
-        if (s.group.kind === 'category') {
-          const { codes, categories } = await readGroups(handle, s.group.column);
-          const code = categories.indexOf(s.group.category);
-          for (let c = 0; c < n; c++) if (codes[c] === code && !out[c]) out[c] = side;
-        } else if (s.group.kind === 'selection' && selected) {
-          const which = selected.columns.side as ArrayLike<number>;
-          selected.index.forEach((cell, i) => { if (which[i] === side) out[Number(cell)] = side; });
-        }
-      }
-      if (b.group.kind === 'rest') for (let c = 0; c < n; c++) if (!out[c]) out[c] = 2;
-      return out;
+      return membership(handle, a.group, b.group, selected && selected.index.map(Number), await filterMask(handle, filter ?? []));
     };
     // Without them the report draws no maps of the two sides.
     mark().then((m) => live && setSides(m), () => undefined);
     return () => {
       live = false;
     };
-  }, [wb.key, handle, result, a, b]);
+  }, [wb.key, handle, result, a, b, filter]);
 
   const { state: figure, problem, run: saveFigure } = useSaveFigure(async () => {
     await keepFigure(wb.key, handle.tableKey, {
       title: result.meta.title,
-      caption: `Genes compared between ${a.label} (${formatCount(a.size)} ${unit}s) and ${b.label} (${formatCount(b.size)}): Wilcoxon rank-sum, Benjamini–Hochberg adjusted. Dashed lines: adjusted p = ${cutoffs.padj} and |log2 fold change| = ${cutoffs.logfc}.`,
+      caption: `Genes compared between ${a.label} (${formatCount(a.size)} ${unit}s) and ${b.label} (${formatCount(b.size)})${filter ? `, ${describeFilter(filter)}` : ''}: Wilcoxon rank-sum, Benjamini–Hochberg adjusted. Dashed lines: adjusted p = ${cutoffs.padj} and |log2 fold change| = ${cutoffs.logfc}.`,
       created_by: session?.displayName ?? '',
       view: { kind: 'chart', chart: { type: 'volcano', result: [...result.path, 'table'].join('/'), labels: SIGNIFICANCE.labels, ...cutoffs } },
       width_mm: SIZE_PRESETS.single.widthMm,

@@ -1,14 +1,15 @@
 // Marker genes: each group of a column against all the other cells (Wilcoxon, as scanpy's
-// rank_genes_groups), every group in one pass over the matrix. The run is kept with the
+// rank_genes_groups), every group in one pass over the matrix, among the cells in the filter. The run is kept with the
 // data and opens as its report.
 import { useState } from 'react';
 import { useStudio } from '../app/studio';
 import { SIGNIFICANCE } from '../charts/Volcano';
 import { describeError } from '../cirro/session';
+import { filterMask, filterRecord, useCellFilter } from '../item/cellFilter';
 import type { MarkersSummary } from '../reports/MarkersReport';
 import { openReport } from '../reports/parts';
 import { geneTestColumns, keepResult } from '../reports/store';
-import { readExpression, readGroups } from './data';
+import { countGroups, groupsAmong, readExpression, readGroups } from './data';
 import { ColumnSelect, JobStatus } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -19,6 +20,7 @@ const MAX_GROUPS = 200;
 export default function MarkersTask({ wb, unit, startOn }: TaskProps) {
   const handle = wb.handle!;
   const { session } = useStudio();
+  const { filter } = useCellFilter(wb.key);
   const [column, setColumn] = useState(startOn);
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
@@ -27,20 +29,21 @@ export default function MarkersTask({ wb, unit, startOn }: TaskProps) {
     setProblem(null);
     try {
       const readInputs = async () => {
-        const groups = await readGroups(handle, column);
+        const [read, among] = await Promise.all([readGroups(handle, column), filterMask(handle, filter)]);
+        const groups = among ? groupsAmong(read, among) : read;
         const n = groups.categories.length;
         if (n > MAX_GROUPS) throw new Error(`“${column}” has ${n} groups; that looks like an identifier column.`);
-        if (n < 2) throw new Error(`“${column}” has only one group, so there is nothing to set it apart from. Choose a column that divides the ${unit}s.`);
+        if (n < 2) throw new Error(`“${column}” has ${n ? 'only one group' : 'no groups'}${among ? ' in the filter' : ''}, so there is nothing to set it apart from. Choose a column that divides the ${unit}s.`);
         return { obs: groups, expression: await readExpression(wb.key, handle, job.prepareProgress) };
       };
       const { obs, expression } = await job.prepare('Reading the expression matrix', readInputs());
       const tests = await job.testGenes('markersForAll', expression, { codes: obs.codes, nGroups: obs.categories.length });
       if (!tests) return;
-      const sizes = obs.categories.map(() => 0);
-      for (const c of obs.codes) if (c >= 0) sizes[c] += 1;
+      const sizes = countGroups(obs).map((g) => g.count);
       // Long format, one row per group and gene: the shape scanpy's rank_genes_groups_df gives.
       const rows = tests.flatMap((ts, g) => ts.map((t) => ({ group: obs.categories[g], t })));
-      const summary: MarkersSummary = { groups: obs.categories, sizes, genes_tested: expression.genes.length, cutoffs: { padj: SIGNIFICANCE.padj, logfc: SIGNIFICANCE.logfc } };
+      const filtered = filterRecord(filter);
+      const summary: MarkersSummary = { groups: obs.categories, sizes, genes_tested: expression.genes.length, cutoffs: { padj: SIGNIFICANCE.padj, logfc: SIGNIFICANCE.logfc }, ...filtered.summary };
       const kept = await keepResult(wb.key, handle.tableKey, {
         table: {
           index: rows.map((r) => `${r.group}:${r.t.gene}`),
@@ -48,10 +51,10 @@ export default function MarkersTask({ wb, unit, startOn }: TaskProps) {
         },
       }, {
         kind: 'markers',
-        title: `Marker genes of ${column}`,
+        title: `Marker genes of ${column}${filtered.title}`,
         method: 'Wilcoxon rank-sum test, tie-corrected, Benjamini–Hochberg adjusted',
-        about: `Each ${column} group against every other ${unit}.`,
-        parameters: { groupby: column, reference: 'rest' },
+        about: `Each ${column} group against every other ${unit}.${filtered.about}`,
+        parameters: { groupby: column, reference: 'rest', ...filtered.parameters },
         summary,
       }, session?.displayName ?? '');
       openReport(kept.id);

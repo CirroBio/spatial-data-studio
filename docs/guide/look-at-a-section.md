@@ -46,16 +46,35 @@ A figure or report the store lists but whose data can't be read (a version copie
 somewhere without all of its files, say) stays in its menu, named with the reason, and
 can't be opened; the others open as usual.
 
-Beside the tabs are **Color by** (the same box as in the Display drawer, below: type a
+Beside the tabs are **Filter cells** ([Show only some cells](#show-only-some-cells)),
+**Color by** (the same box as in the Display drawer, below: type a
 gene's or an annotation's name and pick it), a scale bar (when the store says its
 coordinates are microns), zoom out and in, **Fit to data** and **Save as a figure**, the
 camera ([Keep a figure](analyze.md#keep-a-figure)), which stay in reach when the drawers
 are away; when the view is narrow they move under the tabs, and the tabs take a second row
 rather than run off the view. On **Composition** the same place holds
-**Color by**, which picks the groups counted, and **Across**, the column they are counted
+**Filter cells**, **Color by**, which picks the groups counted, and **Across**, the column they are counted
 across. For a Visium
 store, whose observations are capture spots, the header, the map's tab, Composition and
 Label cells say spots rather than cells.
+
+## Show only some cells
+
+**Filter cells** shows only the cells in the groups you choose, from as many columns as you
+like: a few cores of a tissue microarray in one, B cells in another. Choose a column, tick
+its groups, and add the next column. A cell is shown when it is in a ticked group of every
+column. The button then says how many cells are left, and the **×** beside it shows them
+all again.
+
+The filter holds on the tissue and the cell map, whatever they are colored by, and a shape
+you draw selects only the cells shown. [Marker genes, Compare
+groups](analyze.md#analyze-only-some-cells) and Composition use only those cells; the other
+analyses use every cell. No cells are removed from the data. A version saved while cells
+are filtered opens with the filter on, until the page is reloaded.
+
+A filter needs groups that are already annotations. For the cores of an array, draw around
+each with **Label cells**, or load them with **Import annotations**
+([Annotate](analyze.md#annotate)).
 
 ## Drawers
 

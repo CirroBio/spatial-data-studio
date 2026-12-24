@@ -135,7 +135,8 @@ src/item/           an opened item: the store page (its views as tabs in ViewTab
                     page, and the frame they share (ViewFrame.tsx: the view edge to edge,
                     the tasks and Display drawers over it, the bar over its top);
                     landing.ts is where a link naming a dataset but no item goes;
-                    displayState.ts is how each opened store is being looked at
+                    displayState.ts is how each opened store is being looked at, and
+                    cellFilter.ts which of its cells (FilterControl.tsx sets it)
 src/tasks/          the drawer's tasks, grouped by question in TaskList.tsx, and their
                     panels, each writing into the draft; an analysis keeps its run
                     and opens its report

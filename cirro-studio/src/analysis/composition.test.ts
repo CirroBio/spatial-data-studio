@@ -18,6 +18,13 @@ describe('crossTabulate', () => {
     expect(t.leftOut).toBe(2);
   });
 
+  it('looks only at the cells asked for, which the others left out are not among', () => {
+    const t = crossTabulate([0, 0, 1, -1, -1], ['a', 'b'], [0, 1, 1, 0, 0], ['x', 'y'], Uint8Array.of(0, 1, 1, 1, 0));
+    expect(t.columns).toEqual(['y']);
+    expect(Array.from(t.counts)).toEqual([1, 1]);
+    expect(t.leftOut).toBe(1);
+  });
+
   it('drops groups with no cells counted, keeping the others in order', () => {
     const rows = Int32Array.from([2, 0, 2]);
     const cols = Int32Array.from([1, 1, 3]);

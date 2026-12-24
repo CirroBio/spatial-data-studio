@@ -62,6 +62,12 @@ report. A figure is kept inside the version it was made in, or downloaded as SVG
 a 300 dpi PNG. Figures are the fourth [stage](#stage).
 [Keep a figure](analyze.md#keep-a-figure).
 
+## Filter
+
+A choice of groups, from one or more [annotations](#annotation), that a cell must be in to
+be shown. It hides cells and removes none, and Marker genes, Compare groups and Composition
+keep to the cells shown. [Show only some cells](look-at-a-section.md#show-only-some-cells).
+
 ## Instrument run
 
 An instrument's raw output as it wrote it (Xenium, Visium, CosMx, MERSCOPE and others):

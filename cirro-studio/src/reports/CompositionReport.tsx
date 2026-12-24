@@ -12,6 +12,7 @@ import { StackedBars } from '../charts/StackedBars';
 import { SIGNIFICANCE } from '../charts/Volcano';
 import { SIZE_PRESETS } from '../figures/layout';
 import { keepFigure, type ChartSpec } from '../figures/spec';
+import type { CellFilter } from '../item/cellFilter';
 import { useDisplays } from '../item/displayState';
 import { useColorKey } from '../item/useColorField';
 import { FORMATS, ResultTable, type Column } from '../tasks/parts';
@@ -29,6 +30,8 @@ export type CompositionSummary = {
   columns: string[];
   // Cells with no group in one column or the other, in no count.
   left_out: number;
+  // The filter the counted cells were in.
+  filter?: CellFilter;
 };
 
 type PairRow = {

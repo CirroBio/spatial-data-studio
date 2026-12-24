@@ -1,8 +1,9 @@
 // Cells picked on a canvas: the lasso rings and the shape being drawn, and which cells
 // they hold, as the canvas reports them. One per opened dataset; tasks read it, and a
 // task that draws on the canvas arms it.
-import { useCallback, useEffect, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { selectionShapeRing, type RegionDrawHost, type SelectionShape, type SelectionTool } from '@cirrobio/spatial-viewer';
+import { useCellFilter } from './cellFilter';
 
 export interface Selection {
   polygons: [number, number][][];
@@ -60,13 +61,17 @@ function set(key: string, patch: Partial<Selection>) {
   e.listeners.forEach((l) => l());
 }
 
+/** What is drawn on the canvas; its cells are those the filter shows, since the others
+ * inside the shape can't be seen to be chosen. */
 export function useSelection(key: string): Selection {
   const e = entry(key);
   const subscribe = useCallback((l: () => void) => {
     e.listeners.add(l);
     return () => e.listeners.delete(l);
   }, [e]);
-  return useSyncExternalStore(subscribe, () => e.state);
+  const state = useSyncExternalStore(subscribe, () => e.state);
+  const { kept } = useCellFilter(key);
+  return useMemo(() => (kept && state.cells ? { ...state, cells: state.cells.filter((c) => kept.mask[c]) } : state), [state, kept]);
 }
 
 /** The canvas's side of the selection; the same object until the selection changes. */

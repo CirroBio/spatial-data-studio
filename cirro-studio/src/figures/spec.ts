@@ -7,6 +7,7 @@ import type { AsyncReadable } from '@zarrita/storage';
 import * as zarr from 'zarrita';
 import type { DisplaySpec } from '@cirrobio/spatial-viewer';
 import { describeError } from '../cirro/session';
+import type { CellFilter } from '../item/cellFilter';
 import { FIGURES, UNS_ROOT } from '../stack/manifest';
 import { applyEdit } from '../workbench/workbench';
 
@@ -29,7 +30,8 @@ export interface FigureSpec {
   created_at: string;
   created_by: string;
   // A canvas view (exact display: colors, channels, camera) or a chart over a result.
-  view: { kind: 'canvas'; display: DisplaySpec } | { kind: 'chart'; chart: ChartSpec };
+  // A canvas view kept while cells were filtered has the filter too.
+  view: { kind: 'canvas'; display: DisplaySpec; filter?: CellFilter } | { kind: 'chart'; chart: ChartSpec };
   // The physical size it was laid out for, in mm.
   width_mm: number;
 }
