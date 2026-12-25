@@ -67,6 +67,7 @@ export {
 export { colorByLabel, parseColorBy, type ColorBy, type ColorBySlot } from './canvas/colorBy';
 export { isolateOnClick, isolatedCategoriesOf, withIsolatedCategories } from './canvas/isolate';
 export { ZOOM_LIMITS, ZOOM_STEP } from './canvas/viewFit';
+export { applyAffineXy, worldToPixelAffine, type Affine } from './canvas/imageAffine';
 export {
   MAX_VISIBLE_CHANNELS, useImageChannels, type Channel, type ChannelPatch,
 } from './canvas/useImageChannels';
