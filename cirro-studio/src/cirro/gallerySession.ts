@@ -23,7 +23,9 @@ export async function gallerySession(gallery: GalleryHost): Promise<{ session: C
   const { dataService: data, fileService: files } = createGalleryDataSource(gallery);
   const [context, system] = await Promise.all([gallery.context() as Promise<LaunchContext>, data.system.info()]);
   const tenantName = system.tenantInfo.name || context.tenant.name;
+  const signedIn = context.user.loggedIn;
   const session: CirroSession = {
+    signedIn,
     tenant: { id: system.tenantInfo.id, name: tenantName, url: context.tenant.url },
     data,
     files,
@@ -34,9 +36,9 @@ export async function gallerySession(gallery: GalleryHost): Promise<{ session: C
     tenantId: system.tenantInfo.id,
     sheetsEnabled: Boolean(system.tenantInfo.features?.sheetsEnabled),
     signOut: null,
-    // The gallery refuses users.*, where roles are read: every project counts as writable
-    // until a save is refused.
-    projectAccess: async () => new Map(),
+    // The gallery refuses users.*, where roles are read: a signed-in user's projects all count
+    // as writable until a save is refused. Public data is read-only.
+    projectAccess: async () => new Map(signedIn ? [] : (await data.projects.getProjects()).map((p) => [p.id, 'read'])),
     openProject: (project) => new CirroCollection(session, project.id, project.name, project.access),
     gallery,
   };
