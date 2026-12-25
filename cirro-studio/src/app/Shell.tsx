@@ -15,11 +15,16 @@ const Workspaces = lazy(() => import('../workspaces/Workspaces'));
 const Chevron = () => <svg className="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.6" /></svg>;
 
 // Projects are one list: the user's Cirro projects, when logged in, and the public ones.
-function ProjectPicker({ projects, loggedIn, onSettings }: { projects: CirroProject[] | null; loggedIn: boolean; onSettings?: () => void }) {
+function ProjectPicker({ session, projects, onSettings }: { session: CirroSession | null; projects: CirroProject[] | null; onSettings?: () => void }) {
   const route = useRoute();
   const [filter, setFilter] = useState('');
-  const publicProjects = usePublicProjects().flatMap((p) => (p.status === 'ready' ? [p.project] : []));
-  const cirro = projects ?? [];
+  const listed = usePublicProjects().flatMap((p) => (p.status === 'ready' ? [p.project] : []));
+  // Where the gallery opened the app on public data, the session's projects are public ones,
+  // and this browser's own list may name them too.
+  const visiting = session !== null && !session.signedIn;
+  const cirro = visiting ? [] : projects ?? [];
+  const visited = visiting ? projects ?? [] : [];
+  const publicProjects = [...visited, ...listed.filter((p) => !visited.some((v) => v.id === p.id))];
   const current = cirro.find((p) => p.id === route.project) ?? publicProjects.find((p) => p.id === route.project);
   const matches = (name: string) => name.toLowerCase().includes(filter.toLowerCase());
   const item = (p: { id: string; name: string }, close: () => void) => (
@@ -35,10 +40,10 @@ function ProjectPicker({ projects, loggedIn, onSettings }: { projects: CirroProj
           {cirro.length + publicProjects.length > 8 && (
             <input className="input menu-filter" placeholder="Filter projects" value={filter} autoFocus onChange={(e) => setFilter(e.target.value)} />
           )}
-          {(projects || !loggedIn) && <p className="menu-heading">Your Cirro projects</p>}
+          {!visiting && (projects || !session) && <p className="menu-heading">Your Cirro projects</p>}
           {cirro.filter((p) => matches(p.name)).map((p) => item(p, close))}
-          {projects && !cirro.length && <p className="menu-note muted">None this app can see.</p>}
-          {!loggedIn && <button type="button" className="menu-item" onClick={() => { close(); showSignIn(); }}>Log in to see them…</button>}
+          {!visiting && projects && !cirro.length && <p className="menu-note muted">None this app can see.</p>}
+          {!session && <button type="button" className="menu-item" onClick={() => { close(); showSignIn(); }}>Log in to see them…</button>}
           <p className="menu-heading">Public projects</p>
           {publicProjects.filter((p) => matches(p.name)).map((p) => item(p, close))}
           {!publicProjects.length && <p className="menu-note muted">None listed.</p>}
@@ -50,13 +55,20 @@ function ProjectPicker({ projects, loggedIn, onSettings }: { projects: CirroProj
 }
 
 // What read-only means here, and how to keep work for good.
-function ReadOnlyBadge({ loggedIn, onSignIn }: { loggedIn: boolean; onSignIn: () => void }) {
+function ReadOnlyBadge({ session, onSignIn }: { session: CirroSession | null; onSignIn: () => void }) {
   return (
     <Popover className="shell-access" label={<>Read-only ▾</>}>
       {() => (
         <div className="menu shell-access-panel">
           <p>You can look and run every analysis here. What you save stays in this browser: not on other computers, and nobody else sees it.</p>
-          {loggedIn ? <p className="muted">To keep your work in Cirro, open a project you can add to.</p> : (
+          {session?.signedIn && <p className="muted">To keep your work in Cirro, open a project you can add to.</p>}
+          {session && !session.signedIn && (
+            <p className="muted">
+              Opening another of the gallery's apps clears it. To keep your work in Cirro, sign in to the gallery and open {APP_NAME} in
+              a project you can add to.
+            </p>
+          )}
+          {!session && (
             <>
               <p className="muted">Log in to Cirro to open your own projects, where what you save is kept for your team.</p>
               <button type="button" className="button button-primary" onClick={onSignIn}>Log In (Cirro)</button>
@@ -103,12 +115,13 @@ type Leaving = { next: () => void };
 function AccountMenu({ session, onSettings, onSignIn }: { session: CirroSession | null; onSettings?: () => void; onSignIn: () => void }) {
   const [problem, setProblem] = useState<Leaving & { message: string } | null>(null);
   const [unsaved, setUnsaved] = useState<Leaving & { drafts: number } | null>(null);
-  if (!session) {
+  // The gallery holds the sign-in, so on its public data there is none to offer here.
+  if (!session?.signedIn) {
     return (
       <>
         {onSettings && <button type="button" className="topbar-button" onClick={onSettings}>Settings</button>}
         <a className="topbar-button" href={DOCS_URL} target="_blank" rel="noreferrer" title={ABOUT_TITLE}>About</a>
-        <button type="button" className="button button-primary shell-log-in" onClick={onSignIn}>Log In (Cirro)</button>
+        {!session && <button type="button" className="button button-primary shell-log-in" onClick={onSignIn}>Log In (Cirro)</button>}
       </>
     );
   }
@@ -205,8 +218,8 @@ export function Shell({ session, projects, onSettings, children }: {
           ? <a className="shell-appname" href={homeUrl()} target="_blank" rel="noreferrer" title={`Open ${APP_NAME} in a new tab`}>{APP_NAME}</a>
           : <button type="button" className="shell-appname" onClick={() => navigate({ section: 'home' })}>{APP_NAME}</button>}
         <nav className="shell-breadcrumb" aria-label="Project">
-          {!lone && <ProjectPicker projects={projects} loggedIn={session !== null} onSettings={onSettings} />}
-          {readOnly && <ReadOnlyBadge loggedIn={session !== null} onSignIn={signIn} />}
+          {!lone && <ProjectPicker session={session} projects={projects} onSettings={onSettings} />}
+          {readOnly && <ReadOnlyBadge session={session} onSignIn={signIn} />}
         </nav>
         <span className="shell-spacer" />
         {!lone && <CatalogStatus />}

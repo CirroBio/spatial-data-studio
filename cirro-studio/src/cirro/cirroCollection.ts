@@ -342,7 +342,8 @@ export class CirroCollection implements Collection {
     }
   }
 
-  datasetUrl(datasetId: string): string {
+  datasetUrl(datasetId: string): string | null {
+    if (!this.cirro.signedIn) return null;
     return `${this.cirro.tenant.url}/project/${this.projectOf(datasetId)}/dataset/${datasetId}`;
   }
 
@@ -352,6 +353,7 @@ export class CirroCollection implements Collection {
   }
 
   async pipelines(datasetId: string | null, purpose: PipelinePurpose): Promise<PipelineLink[]> {
+    if (!this.cirro.signedIn) return [];
     const [processes, input] = await Promise.all([this.processMap(), datasetId ? this.reader.detail(this.projectOf(datasetId), datasetId) : null]);
     const launch = datasetId ? `${this.datasetUrl(datasetId)}/pipeline` : `${this.cirro.tenant.url}/project/${this.id}/pipeline`;
     return [...processes.values()]

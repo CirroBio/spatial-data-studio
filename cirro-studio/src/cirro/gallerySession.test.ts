@@ -23,6 +23,7 @@ const ANSWERS: Record<string, unknown> = {
   '/info': {
     tenantInfo: { id: 'tenant-dev', name: 'Cirro Dev', description: '', location: '', contactEmail: '', tenantLogoUrl: '', termsOfServiceUrl: '', privacyPolicyUrl: '', loginProviders: [], features: { sheetsEnabled: true } },
   },
+  '/projects': [{ id: PROJECT, name: 'Pipeline Development', description: '', status: 'COMPLETED', tags: [] }],
   [`/projects/${PROJECT}/datasets/${DATASET}`]: {
     id: DATASET, name: 'Lung', description: '', s3: `s3://project-bucket/datasets/${DATASET}`, processId: 'custom_dataset', projectId: PROJECT,
     sourceDatasetIds: [], sourceDatasets: [], status: 'COMPLETED', tags: [], params: {}, info: {}, createdBy: 'jdoe', createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z',
@@ -64,12 +65,24 @@ describe('gallerySession', () => {
       tenantName: 'Cirro Dev',
       tenantId: 'tenant-dev',
       sheetsEnabled: true,
+      signedIn: true,
       signOut: null,
       gallery,
     });
     // Roles come from users.*, which the gallery refuses: none are asked for.
     expect(await session.projectAccess()).toEqual(new Map());
     expect(requests).toEqual([{ method: 'GET', path: '/info' }]);
+  });
+
+  it('is read-only on public data, where nobody is signed in and nothing has a page in Cirro', async () => {
+    const { gallery } = fakeGallery({ ...CONTEXT, user: { loggedIn: false, name: '' }, tenant: { name: 'Examples', url: '' } });
+    const { session } = await gallerySession(gallery);
+    expect(session.signedIn).toBe(false);
+    const access = await session.projectAccess();
+    expect(access).toEqual(new Map([[PROJECT, 'read']]));
+    const collection = session.openProject({ id: PROJECT, name: 'Examples', access: access.get(PROJECT)! });
+    expect(collection.saveTarget).toBe('this browser');
+    expect(collection.datasetUrl(DATASET)).toBeNull();
   });
 
   it('opens what the launch link names, in another project too', async () => {
