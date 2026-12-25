@@ -1,5 +1,12 @@
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { benjaminiHochberg, erfc, normalSf, roundHalfEven } from './stats';
+import { erfc } from '../vendor/stats/special';
+import { files } from '../vendor/stats/vendor.json';
+import { benjaminiHochberg, normalSf, roundHalfEven } from './stats';
+
+const VENDORED = join(__dirname, '../vendor/stats');
 
 // Reference values from scipy.special.erfc / scipy.stats.norm.sf / statsmodels fdr_bh.
 describe('stats', () => {
@@ -27,5 +34,14 @@ describe('stats', () => {
 
   it('rounds halves to even like numpy', () => {
     expect([0.5, 1.5, 2.5, 12.5, 2.4, 2.6].map(roundHalfEven)).toEqual([0, 2, 2, 12, 2, 3]);
+  });
+});
+
+// The shared package is changed at its source and copied here again, never edited here.
+describe('the copy of @cirrobio/stats', () => {
+  it('is exactly the files vendor.json lists', () => {
+    const copied = readdirSync(VENDORED).filter((file) => file !== 'vendor.json');
+    const hash = (file: string) => createHash('sha256').update(readFileSync(join(VENDORED, file))).digest('hex');
+    expect(Object.fromEntries(copied.map((file) => [file, hash(file)]))).toEqual(files);
   });
 });
