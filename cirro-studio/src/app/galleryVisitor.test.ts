@@ -73,9 +73,10 @@ const signedIn = () => gallery(OWN_PROJECT, { loggedIn: true, name: 'jdoe' }, 'h
 const buttons = () => [...at.querySelectorAll('.shell-topbar > button, .shell-topbar > a')].map((b) => b.textContent);
 const press = (selector: string) => act(() => at.querySelector<HTMLElement>(selector)!.click());
 
-it('opens Add Data for a visitor as a page that says why nothing can be added', async () => {
+it('opens Add Data for a visitor as a page that says why nothing can be added, and how to add their own', async () => {
   await open('add', visitor());
-  expect(at.textContent).toContain('nothing can be added to it');
+  expect(at.querySelector('.page-message')!.textContent).toBe('You can only read this project, so nothing can be added to it. '
+    + 'To add your own data, sign in to the gallery and open Spatial Data Studio in a project you can add to.');
 });
 
 it('offers a visitor nothing that needs an account, and says how to work on their own data', async () => {
