@@ -6,9 +6,10 @@ import type { GeneTest } from '../analysis/rankGenes';
 import { formatCount, plural } from '../app/ui';
 import { DotPlot } from '../charts/DotPlot';
 import type { Paint, Tissue } from '../charts/TissueThumb';
+import { describeFilter, filterMask, type CellFilter } from '../item/cellFilter';
 import { useDisplays } from '../item/displayState';
 import { useColorKey } from '../item/useColorField';
-import { readGroups } from '../tasks/data';
+import { groupsAmong, readGroups } from '../tasks/data';
 import { FORMATS, ResultTable, type Column } from '../tasks/parts';
 import type { Workbench } from '../workbench/workbench';
 import { cellsNotIndependent, DownloadCsv, FullTable, GENE_SET_SIZE, GroupCard, NO_COLOR, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue } from './parts';
@@ -20,6 +21,8 @@ export type MarkersSummary = {
   sizes: number[];
   genes_tested: number;
   cutoffs: { padj: number; logfc: number };
+  // The filter the tested cells were in.
+  filter?: CellFilter;
 };
 
 const SHOWN_MARKERS = 5;
@@ -33,8 +36,8 @@ const TABLE_COLUMNS: Column<GeneTest>[] = [
 // The table shows a group at a time; its file holds every group's, one after another.
 const CSV_COLUMNS: Column<GeneTest & { group: string }>[] = [{ key: 'group', label: 'Group' }, ...TABLE_COLUMNS];
 
-function MarkersCard({ wb, handle, column, label, size, total, color, tests, significant, tissue, member, unit }: {
-  wb: Workbench; handle: ReportProps['handle']; column: string; label: string; size: number; total: number; color: string;
+function MarkersCard({ wb, handle, column, within, label, size, total, color, tests, significant, tissue, member, unit }: {
+  wb: Workbench; handle: ReportProps['handle']; column: string; within: string; label: string; size: number; total: number; color: string;
   tests: GeneTest[]; significant: GeneTest[]; tissue: Tissue | null; member: ((c: number) => boolean) | null;
   unit: string;
 }) {
@@ -78,7 +81,7 @@ function MarkersCard({ wb, handle, column, label, size, total, color, tests, sig
       <div className="group-card-actions">
         {set.length > 0 && (
           <ScoreGenes wb={wb} handle={handle} genes={set} name={`${column}_${label}_markers`}
-            note={`score of the top ${set.length} markers of ${column} ${label}`} label={`Score its top ${set.length} markers`} />
+            note={`score of the top ${set.length} markers of ${column} ${label}${within}`} label={`Score its top ${set.length} markers`} />
         )}
         {gene && <button type="button" className="link-button" onClick={() => showOnTissue(wb.key, `X:${gene}`)}>Show {gene} on the tissue</button>}
       </div>
@@ -87,7 +90,7 @@ function MarkersCard({ wb, handle, column, label, size, total, color, tests, sig
 }
 
 export default function MarkersReport({ result, table, wb, handle, unit, width }: ReportProps) {
-  const { groups, sizes, genes_tested: genesTested, cutoffs } = result.meta.summary as unknown as MarkersSummary;
+  const { groups, sizes, genes_tested: genesTested, cutoffs, filter } = result.meta.summary as unknown as MarkersSummary;
   const column = String(result.meta.parameters.groupby);
   const field = `obs:${column}`;
   const displays = useDisplays(wb.key, wb.handle);
@@ -95,21 +98,21 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
   const { key } = useColorKey(field, wb.dataVersions[field] ?? 0, displays.spatial?.encoding.category_colors?.[field]);
   const colorOf = (label: string) => (key?.kind === 'categorical' ? key.items.find((i) => i.label === label)?.color : undefined) ?? NO_COLOR;
 
-  // The column as it is now, for where each group's cells are.
+  // The column as it is now, for where each group's cells are, and the filter's cells.
   const version = wb.dataVersions[field] ?? 0;
-  const [codes, setCodes] = useState<{ codes: Int32Array; categories: string[] } | null>(null);
+  const [codes, setCodes] = useState<{ codes: Int32Array; categories: string[]; among: Uint8Array | null } | null>(null);
   const [stale, setStale] = useState(false);
   useEffect(() => {
     let live = true;
-    readGroups(handle, column).then((g) => {
+    Promise.all([readGroups(handle, column), filterMask(handle, filter ?? [])]).then(([read, among]) => {
       if (!live) return;
-      setCodes(g);
-      setStale(g.categories.join('\u0000') !== groups.join('\u0000'));
+      setCodes({ ...read, among });
+      setStale((among ? groupsAmong(read, among) : read).categories.join('\u0000') !== groups.join('\u0000'));
     }, () => live && setStale(true));
     return () => {
       live = false;
     };
-  }, [handle, column, groups, version]);
+  }, [handle, column, groups, version, filter]);
 
   const byGroup = useMemo(() => {
     const tests = geneTestsOf(table, table.columns.gene as string[]);
@@ -179,13 +182,13 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
           : <p className="muted">No group has a gene that passes the cutoffs.</p>}
       </Section>
       <Section title="The groups"
-        note={stale ? `${column} has changed since this ran; the maps show it as it is now, where they can.` : `Pick a gene to see it on the thumbnail. A group's gene set is its top ${GENE_SET_SIZE} markers; scoring one adds a column you can color the tissue by.`}>
+        note={stale ? `${filter ? `${column} or the filter's columns have` : `${column} has`} changed since this ran; the maps show it as it is now, where they can.` : `Pick a gene to see it on the thumbnail. A group's gene set is its top ${GENE_SET_SIZE} markers; scoring one adds a column you can color the tissue by.`}>
         <div className="group-cards">
           {groups.map((g, i) => {
             const code = at?.get(g);
-            const member = codes && code !== undefined ? (c: number) => codes.codes[c] === code : null;
+            const member = codes && code !== undefined ? (c: number) => codes.codes[c] === code && (!codes.among || codes.among[c] === 1) : null;
             return (
-              <MarkersCard key={g} wb={wb} handle={handle} column={column} label={g} size={sizes[i]} total={total} color={colorOf(g)}
+              <MarkersCard key={g} wb={wb} handle={handle} column={column} within={filter ? ` (${describeFilter(filter)})` : ''} label={g} size={sizes[i]} total={total} color={colorOf(g)}
                 tests={byGroup[i]} significant={significant[i]} tissue={tissue} member={member} unit={unit} />
             );
           })}

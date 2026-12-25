@@ -16,7 +16,7 @@ A column of a store's table with one value per cell: a grouping, such as cluster
 types or the areas you labelled, a number, such as a quality metric, or free text, such
 as a note per cell from an imported table. You color the
 cells by an annotation, and an analysis that works on groups takes a grouping of 2 to 100
-groups. In SpatialData it is a column of the table's `obs`.
+groups (Compare groups, up to 1,000). In SpatialData it is a column of the table's `obs`.
 
 ## Cell, spot
 
@@ -61,6 +61,12 @@ A view kept with its colors and framing (the tissue or the cell map), or a chart
 report. A figure is kept inside the version it was made in, or downloaded as SVG, PDF or
 a 300 dpi PNG. Figures are the fourth [stage](#stage).
 [Keep a figure](analyze.md#keep-a-figure).
+
+## Filter
+
+A choice of groups, from one or more [annotations](#annotation), that a cell must be in to
+be shown. It hides cells and removes none, and Marker genes, Compare groups and Composition
+keep to the cells shown. [Show only some cells](look-at-a-section.md#show-only-some-cells).
 
 ## Instrument run
 

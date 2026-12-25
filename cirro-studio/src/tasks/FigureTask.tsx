@@ -11,6 +11,7 @@ import { fileStem, pdfBlob, pngBlob, svgBlob } from '../figures/export';
 import { figureLayout, figureSvg, SIZE_PRESETS, type FigureLegend, type SizePreset } from '../figures/layout';
 import { coordinateUnit, scaleBar, storeReader } from '../figures/scaleBar';
 import { figureContent, keepFigure, removeFigure, type FigureSpec } from '../figures/spec';
+import { describeFilter, restricting, useCellFilter } from '../item/cellFilter';
 import { currentDisplay, useDisplays, useFreshDisplay, viewCanvasOf, worldPerPixelOf } from '../item/displayState';
 import { useColorKey, type ColorKey } from '../item/useColorField';
 import { storeOf } from '../workbench/workbench';
@@ -53,11 +54,16 @@ export default function FigureTask({ wb, name, inset, canvas: slot, figures }: T
   const { key } = useColorKey(
     colorBy, wb.dataVersions[colorBy ?? ''] ?? 0,
     display?.encoding.category_colors?.[colorBy ?? ''], display?.encoding.color_limits?.[colorBy ?? '']);
-  // Until edited, the title and caption follow what the tissue is colored by.
+  // A filter that can't be applied hides nothing, so the figure doesn't have it.
+  const { filter: chosen, ready, problem: filterProblem } = useCellFilter(wb.key);
+  const filter = filterProblem ? [] : restricting(chosen);
+  const filtering = !ready && !filterProblem;
+  const viewOf = (display: DisplaySpec): FigureSpec['view'] => ({ kind: 'canvas', display, ...(filter.length && { filter }) });
+  // Until edited, the title and caption follow what the tissue is colored by, and the filter.
   const [titleEdit, setTitle] = useState<string | null>(null);
   const [captionEdit, setCaption] = useState<string | null>(null);
   const title = titleEdit ?? (colorBy ? `${name}: ${colorByLabel(colorBy)}` : name);
-  const caption = captionEdit ?? (colorBy ? `Cells of ${name} on ${where}, colored by ${colorByLabel(colorBy)}.` : `${name} on ${where}.`);
+  const caption = captionEdit ?? `${colorBy ? `Cells of ${name} on ${where}, colored by ${colorByLabel(colorBy)}.` : `${name} on ${where}.`}${filter.length ? ` Only ${describeFilter(filter)}.` : ''}`;
   const [preset, setPreset] = useState<SizePreset>('single');
   const widthMm = SIZE_PRESETS[preset].widthMm;
   const [keeping, setKeeping] = useState(false);
@@ -72,7 +78,7 @@ export default function FigureTask({ wb, name, inset, canvas: slot, figures }: T
   // The figure that keeping now would make again: the view, camera included, the words
   // and the size. Until one of them changes, there is nothing new to keep.
   const contentNow = (display: DisplaySpec) => figureContent({
-    title: title.trim(), caption: caption.trim(), width_mm: widthMm, view: { kind: 'canvas', display },
+    title: title.trim(), caption: caption.trim(), width_mm: widthMm, view: viewOf(display),
   });
   const keptAs = useFreshDisplay(wb.key, slot, (d) => (d ? kept.get(contentNow(d)) ?? null : null));
   const [downloaded, setDownloaded] = useState<string | null>(null);
@@ -88,7 +94,7 @@ export default function FigureTask({ wb, name, inset, canvas: slot, figures }: T
     try {
       setLastKept(await keepFigure(wb.key, wb.handle!.tableKey, {
         title: title.trim(), caption: caption.trim(), created_by: session?.displayName ?? '',
-        view: { kind: 'canvas', display: currentDisplay(wb.key, display) },
+        view: viewOf(currentDisplay(wb.key, display)),
         width_mm: widthMm,
       }));
     } catch (e) {
@@ -165,11 +171,11 @@ export default function FigureTask({ wb, name, inset, canvas: slot, figures }: T
       <div className="button-row">
         <span className="muted">Download</span>
         {(['png', 'pdf', 'svg'] as const).map((f) => (
-          <button key={f} type="button" className="button" disabled={exporting} onClick={() => void exportAs(f)}>{f.toUpperCase()}</button>
+          <button key={f} type="button" className="button" disabled={exporting || filtering} onClick={() => void exportAs(f)}>{f.toUpperCase()}</button>
         ))}
       </div>
       {downloaded && <p className="notice notice-info">Downloaded {downloaded}.</p>}
-      <button type="button" className="button button-primary" disabled={!display || !title.trim() || keeping || keptAs !== null} onClick={() => void keep()}>
+      <button type="button" className="button button-primary" disabled={!display || !title.trim() || keeping || filtering || keptAs !== null} onClick={() => void keep()}>
         {keptAs ? 'Kept with the data' : 'Keep with the data'}
       </button>
       {keptAs && (inDraft(keptAs) ? (

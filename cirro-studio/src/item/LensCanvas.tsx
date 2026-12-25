@@ -12,6 +12,7 @@ import {
 import {
   currentDisplay, setDisplay, setViewCanvas, setWorldPerPixel, showDisplay, takeFit, useDisplays, type Displays,
 } from './displayState';
+import { useCellFilter } from './cellFilter';
 import { regionHost, useSelection } from './selection';
 import { EmbeddingTools, SpatialTools } from './ViewTools';
 
@@ -48,6 +49,13 @@ export function DatasetCanvases({ wbKey, handle, dataVersions, selecting, inset,
   const colorBy = (displays.spatial ?? displays.embedding)?.encoding.color_by ?? null;
   const [isolated, setIsolated] = useState<{ colorBy: string | null; categories: string[] } | null>(null);
   const isolatedCategories = isolated && isolated.colorBy === colorBy ? isolated.categories : NO_CATEGORIES;
+  const { kept } = useCellFilter(wbKey);
+  const hiddenCells = useMemo(() => {
+    if (!kept) return null;
+    const hidden = new Set<number>();
+    kept.mask.forEach((shown, cell) => { if (!shown) hidden.add(cell); });
+    return hidden;
+  }, [kept]);
   const host = useMemo((): CanvasHost => ({
     viewName: handle.source.id,
     fields: handle.fields,
@@ -58,13 +66,13 @@ export function DatasetCanvases({ wbKey, handle, dataVersions, selecting, inset,
     currentSpec: (d: DisplaySpec) => currentDisplay(wbKey, d),
     isolatedCategories,
     onIsolateCategories: (categories) => setIsolated({ colorBy, categories }),
-    hiddenCells: null,
+    hiddenCells,
     cellReadout: true,
     regions: selecting ? regions : undefined,
     onView: ({ worldPerScreenPixel }) => setWorldPerPixel(wbKey, worldPerScreenPixel),
     drawHint: (gesture) => `Selecting cells: ${gesture}`,
     overlayInset: inset,
-  }), [handle, dataVersions, theme, wbKey, regions, selecting, inset, isolatedCategories, colorBy]);
+  }), [handle, dataVersions, theme, wbKey, regions, selecting, inset, isolatedCategories, colorBy, hiddenCells]);
   return (
     <DataSourceProvider source={handle.source}>
       <CanvasHostProvider host={host}>{children}</CanvasHostProvider>

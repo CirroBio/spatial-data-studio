@@ -14,7 +14,9 @@ export function useClickOutside(
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) close();
+      // The event's own path: a menu item that goes away as it is pressed is no longer in
+      // the page by now, but was inside.
+      if (ref.current && !e.composedPath().includes(ref.current)) close();
     };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);

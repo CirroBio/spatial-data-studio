@@ -1,16 +1,18 @@
 // Pieces the task panels share: a job's progress, choosing a column or a group of cells,
 // writing a column into the draft, and a sortable result table.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { buildColorLegend, type CheckpointHandle } from '@cirrobio/spatial-viewer';
+import type { CheckpointHandle } from '@cirrobio/spatial-viewer';
 import { ObsFieldSelect } from '@cirrobio/studio-ui';
-import { formatCount } from '../app/ui';
+import { GroupChecklist, MAX_LISTED_GROUPS } from '../app/GroupChecklist';
+import { formatCount, Popover } from '../app/ui';
 import { describeError } from '../cirro/session';
+import { allGroups, groupMask, listGroups, useCellFilter } from '../item/cellFilter';
 import { updateEncoding, useDisplays } from '../item/displayState';
 import { useSelection } from '../item/selection';
 import { useColorKey } from '../item/useColorField';
 import type { ObsColumn } from '../stack/editor';
 import { applyEdit } from '../workbench/workbench';
-import { readGroups } from './data';
+import { countGroups, readGroups } from './data';
 import type { Job } from './useJob';
 import type { NeighborChoice, SampleChoice } from './useSpatialTask';
 
@@ -110,30 +112,33 @@ export async function writeObsColumn(wbKey: string, handle: CheckpointHandle, na
   updateEncoding(wbKey, 'spatial', { color_by: `obs:${name}` });
 }
 
-/** A group of cells: one category of a column, every cell not in the other group, or the
- * cells selected on the tissue. */
+/** A group of cells: any of the chosen categories of a column, every cell not in the other
+ * group, or the cells selected on the tissue. A result kept before several categories could
+ * be chosen has its one as `category`; read them with `categoriesOf`. */
 export type GroupSpec =
+  | { kind: 'category'; column: string; categories: string[] }
   | { kind: 'category'; column: string; category: string }
   | { kind: 'rest' }
   | { kind: 'selection' };
 
-export const groupLabel = (g: GroupSpec) => (g.kind === 'category' ? g.category : g.kind === 'rest' ? 'the rest' : 'the selected cells');
+const categoriesOf = (g: Extract<GroupSpec, { kind: 'category' }>): string[] => ('categories' in g ? g.categories : [g.category]);
 
-/** Membership for compareGroups: 1 for group A, 2 for group B, 0 for neither. */
-export async function membership(handle: CheckpointHandle, a: GroupSpec, b: GroupSpec, selected: number[] | null): Promise<Uint8Array> {
+export const groupLabel = (g: GroupSpec) => (g.kind === 'category' ? listGroups(categoriesOf(g)) : g.kind === 'rest' ? 'the rest' : 'the selected cells');
+
+/** Every category of a group by name and its column, for a result's parameters. */
+export const groupInFull = (g: GroupSpec) => (g.kind === 'category' ? `${allGroups(categoriesOf(g))} (${g.column})` : groupLabel(g));
+
+/** Membership for compareGroups: 1 for group A, 2 for group B, 0 for neither. A cell in
+ * both is in A. With `among`, a cell it doesn't mark is in neither. */
+export async function membership(
+  handle: CheckpointHandle, a: GroupSpec, b: GroupSpec, selected: number[] | null, among: Uint8Array | null = null,
+): Promise<Uint8Array> {
   const n = handle.fields.n_obs;
   const inGroup = async (g: GroupSpec): Promise<Uint8Array | null> => {
     if (g.kind === 'rest') return null;
+    if (g.kind === 'category') return groupMask(handle, g.column, categoriesOf(g));
     const mask = new Uint8Array(n);
-    if (g.kind === 'selection') {
-      for (const c of selected ?? []) mask[c] = 1;
-      return mask;
-    }
-    const obs = await readGroups(handle, g.column);
-    const code = obs.categories.indexOf(g.category);
-    // -1 is also the code of the cells in no group.
-    if (code < 0) throw new Error(`“${g.column}” no longer has a group “${g.category}”. Choose the group again.`);
-    for (let i = 0; i < n; i++) if (obs.codes[i] === code) mask[i] = 1;
+    for (const c of selected ?? []) mask[c] = 1;
     return mask;
   };
   const [aMask, bMask] = await Promise.all([inGroup(a), inGroup(b)]);
@@ -141,18 +146,22 @@ export async function membership(handle: CheckpointHandle, a: GroupSpec, b: Grou
   const bIsRest = !bMask && aMask !== null;
   const out = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
+    if (among && !among[i]) continue;
     if (aMask?.[i]) out[i] = 1;
     else if (bIsRest || bMask?.[i]) out[i] = 2;
   }
   return out;
 }
 
-export function GroupPicker({ handle, wbKey, value, onChange, label, allowRest }: {
+export function GroupPicker({ handle, wbKey, value, onChange, label, allowRest, filtered = false }: {
   handle: CheckpointHandle; wbKey: string; value: GroupSpec | null; onChange: (g: GroupSpec | null) => void; label: string; allowRest: boolean;
+  // Whether the analysis uses only the cells in the filter, so the groups are counted in it.
+  filtered?: boolean;
 }) {
   const selection = useSelection(wbKey);
+  const { kept } = useCellFilter(wbKey);
   const [column, setColumn] = useState(value?.kind === 'category' ? value.column : '');
-  const [categories, setCategories] = useState<string[]>([]);
+  const [groups, setGroups] = useState<{ codes: Int32Array; categories: string[] } | null>(null);
   // How many groups the chosen column has, when that is too many to list.
   const [tooMany, setTooMany] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -162,19 +171,17 @@ export function GroupPicker({ handle, wbKey, value, onChange, label, allowRest }
   const chooseColumn = async (c: string) => {
     wanted.current = c;
     setColumn(c);
-    setCategories([]);
+    setGroups(null);
     setTooMany(null);
     setProblem(null);
     // A group of the old column is not one of the new column's.
     if (value?.kind === 'category') onChange(null);
     if (!c) return;
     try {
-      const groups = await readGroups(handle, c);
+      const read = await readGroups(handle, c);
       if (wanted.current !== c) return;
-      // Past the tissue's cap on colors, a column names cells (IDs, barcodes) rather than
-      // grouping them.
-      if (buildColorLegend(groups, undefined)?.kind === 'too-many-categories') setTooMany(groups.categories.length);
-      else setCategories(groups.categories);
+      if (read.categories.length > MAX_LISTED_GROUPS) setTooMany(read.categories.length);
+      else setGroups(read);
     } catch (e) {
       if (wanted.current === c) setProblem(describeError(e));
     }
@@ -184,7 +191,11 @@ export function GroupPicker({ handle, wbKey, value, onChange, label, allowRest }
   useEffect(() => {
     if (colored && !column && !value) void chooseColumn(colored);
   }, [colored]);
-  const current = value?.kind === 'category' ? `c:${value.category}` : value?.kind ?? '';
+  const among = filtered ? kept?.mask : null;
+  const listed = useMemo(() => groups && countGroups(groups, among), [groups, among]);
+  const chosen = value?.kind === 'category' ? categoriesOf(value) : [];
+  const selectedCells = `Selected cells (${formatCount(selection.cells?.length ?? 0)})`;
+  const says = !value ? 'Choose…' : value.kind === 'selection' ? selectedCells : value.kind === 'rest' ? 'All other cells' : groupLabel(value);
   return (
     <fieldset className="group-picker">
       <legend>{label}</legend>
@@ -194,20 +205,27 @@ export function GroupPicker({ handle, wbKey, value, onChange, label, allowRest }
           <ObsFieldSelect fields={columns} value={column} onChange={(c) => void chooseColumn(c)}
             placeholder={`Cells selected on the tissue${allowRest ? ', or the rest' : ''}`} />
         </label>
-        <select className="select" value={current} aria-label={`${label}: group`}
-          onChange={(e) => {
-            const v = e.target.value;
-            // The column picker has no empty choice: picking the selected cells is what
-            // clears it.
-            if (v === 'selection') void chooseColumn('');
-            if (v === 'selection' || v === 'rest') onChange({ kind: v });
-            else if (v.startsWith('c:')) onChange({ kind: 'category', column, category: v.slice(2) });
-          }}>
-          <option value="" disabled>Choose…</option>
-          <option value="selection">Selected cells ({formatCount(selection.cells?.length ?? 0)})</option>
-          {allowRest && <option value="rest">All other cells</option>}
-          {categories.map((c) => <option key={c} value={`c:${c}`}>{c}</option>)}
-        </select>
+        <Popover align="right" label={<><span className="visually-hidden">{label}: group</span><span className="group-picker-says">{says}</span> ▾</>}>
+          {(close) => {
+            const pick = (kind: 'selection' | 'rest') => {
+              // The column picker has no empty choice: picking the selected cells is what
+              // clears it.
+              if (kind === 'selection') void chooseColumn('');
+              onChange({ kind });
+              close();
+            };
+            return (
+              <div className="menu">
+                <button type="button" className="menu-item" aria-pressed={value?.kind === 'selection'} onClick={() => pick('selection')}>{selectedCells}</button>
+                {allowRest && <button type="button" className="menu-item" aria-pressed={value?.kind === 'rest'} onClick={() => pick('rest')}>All other cells</button>}
+                {listed && (
+                  <GroupChecklist groups={listed} chosen={chosen} label={column}
+                    onChange={(categories) => onChange(categories.length ? { kind: 'category', column, categories } : null)} />
+                )}
+              </div>
+            );
+          }}
+        </Popover>
       </div>
       {tooMany !== null && <p className="muted">“{column}” has {formatCount(tooMany)} groups, too many to compare.</p>}
       {problem && <p className="notice notice-danger">{problem}</p>}

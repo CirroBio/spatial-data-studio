@@ -306,6 +306,24 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
   pointer-events: auto; flex: 1 1 200px; max-width: 300px; padding: 3px; border: 1px solid var(--sds-color-border); border-radius: var(--sds-radius-md);
   background: color-mix(in srgb, var(--sds-color-surface-raised) 90%, transparent); box-shadow: var(--sds-shadow-raised);
 }
+/* How many cells the filter keeps, in the accent while it hides any. Its text takes the
+   backdrop's color, not the page's. */
+.cell-filter {
+  pointer-events: auto; color: var(--sds-color-text); display: flex; align-items: center; border: 1px solid var(--sds-color-border); border-radius: var(--sds-radius-md); font-size: var(--sds-text-xs);
+  background: color-mix(in srgb, var(--sds-color-surface-raised) 90%, transparent); box-shadow: var(--sds-shadow-raised);
+}
+.cell-filter-on { border-color: var(--sds-color-accent); }
+.cell-filter-on > .popover > .topbar-button { color: var(--sds-color-accent); font-weight: var(--sds-weight-semibold); }
+/* The panel's own columns scroll, so the column picker's menu can hang over them. */
+.cell-filter > .popover > .popover-panel { overflow: visible; max-height: none; width: 300px; padding: var(--sds-space-3); }
+.cell-filter-panel { display: grid; gap: var(--sds-space-3); }
+.cell-filter-panel p { margin: 0; }
+.cell-filter-columns { display: grid; gap: var(--sds-space-3); max-height: 50dvh; overflow: auto; }
+/* Two columns' groups in view at once. */
+.cell-filter-column .checklist-groups { max-height: 110px; }
+.cell-filter-column { display: grid; gap: var(--sds-space-2); border-top: 1px solid var(--sds-color-border); padding-top: var(--sds-space-2); }
+.cell-filter-column header { display: flex; align-items: center; justify-content: space-between; }
+.cell-filter-column h3 { margin: 0; font-size: var(--sds-text-sm); }
 .view-labelled { display: flex; align-items: center; gap: 6px; font-size: var(--sds-text-xs); color: var(--sds-color-text-muted); }
 .view-labelled > span { padding-left: 4px; white-space: nowrap; }
 .view-labelled > div { flex: 1; min-width: 0; }
@@ -576,6 +594,15 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 .group-picker { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; }
 .group-picker legend { font-size: var(--sds-text-sm); color: var(--sds-color-text-muted); padding: 0; }
 .group-picker-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sds-space-2); }
+.group-picker .topbar-button {
+  width: 100%; justify-content: space-between; border: 1px solid var(--sds-color-field-border); background: var(--sds-color-surface-raised); font-size: var(--sds-text-sm);
+}
+.group-picker-says { overflow: hidden; text-overflow: ellipsis; }
+.group-picker .menu-item[aria-pressed="true"] { background: var(--sds-color-surface); font-weight: var(--sds-weight-semibold); }
+.group-picker .checklist { padding: var(--sds-space-2) var(--sds-space-3); }
+.checklist { display: grid; gap: var(--sds-space-2); font-size: var(--sds-text-sm); }
+.checklist-groups { display: grid; gap: 4px; max-height: 200px; overflow: auto; }
+.checklist-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 /* A control's name for screen readers where the layout has no room to show it. */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .marker-summary { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: var(--sds-text-sm); max-height: 180px; overflow: auto; }

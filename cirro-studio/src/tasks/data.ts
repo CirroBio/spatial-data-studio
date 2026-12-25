@@ -29,6 +29,26 @@ export async function readGroups(handle: CheckpointHandle, column: string): Prom
   return obs;
 }
 
+/** Each group and how many cells it holds, only those marked in `among` when it is given. */
+export function countGroups({ codes, categories }: { codes: Int32Array; categories: string[] }, among?: Uint8Array | null): { label: string; count: number }[] {
+  const counts = new Array<number>(categories.length).fill(0);
+  codes.forEach((code, cell) => { if (code >= 0 && (!among || among[cell])) counts[code] += 1; });
+  return categories.map((label, i) => ({ label, count: counts[i] }));
+}
+
+// A test of a single cell against the others calls any gene seen only in it a marker.
+const MIN_GROUP = 2;
+
+/** The groups with enough cells marked in `among` to test, and only those cells in them. */
+export function groupsAmong({ codes, categories }: { codes: Int32Array; categories: string[] }, among: Uint8Array): { codes: Int32Array; categories: string[] } {
+  const present = countGroups({ codes, categories }, among).flatMap((g, code) => (g.count >= MIN_GROUP ? [code] : []));
+  const renumbered = new Map(present.map((code, i) => [code, i]));
+  return {
+    codes: codes.map((code, cell) => (among[cell] ? renumbered.get(code) ?? -1 : -1)),
+    categories: present.map((code) => categories[code]),
+  };
+}
+
 /** Cell positions as interleaved x, y, in the coordinates the tissue canvas draws. */
 export async function readCoords(handle: CheckpointHandle, field: string): Promise<Float32Array> {
   const table = await handle.source.getFieldData(field);

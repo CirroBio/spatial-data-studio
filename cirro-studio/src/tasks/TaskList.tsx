@@ -36,6 +36,8 @@ export interface TaskDef extends Listed {
   panel: LazyExoticComponent<(p: TaskProps) => ReactElement>;
   // The report a run keeps, for an analysis.
   report?: ReportKind;
+  // Uses only the cells in the filter; other analyses use every cell.
+  filtered?: true;
   // How many neighbors of each cell it looks at, unless another number is chosen for all.
   neighbors?: number;
 }
@@ -47,8 +49,8 @@ export const TASKS: TaskDef[] = [
   { id: 'score', group: 'annotate', label: 'Score a gene set', about: 'One value per cell for a list of genes', needs: 'genes', panel: lazy(() => import('./ScoreTask')) },
   { id: 'quality', group: 'quality', label: 'Local quality check', about: 'Cells unlike the cells around them', needs: 'genes', panel: lazy(() => import('./QualityTask')), report: 'quality' },
   { id: 'cluster', group: 'types', label: 'Find clusters', about: 'Group cells by expression, and map them', needs: 'genes', panel: lazy(() => import('./ClusterTask')), report: 'clusters' },
-  { id: 'markers', group: 'types', label: 'Marker genes', about: 'What sets each group apart', needs: 'genes', panel: lazy(() => import('./MarkersTask')), report: 'markers' },
-  { id: 'compare', group: 'types', label: 'Compare groups', about: 'The genes that differ between two groups', needs: 'genes', panel: lazy(() => import('./CompareTask')), report: 'compare' },
+  { id: 'markers', group: 'types', label: 'Marker genes', about: 'What sets each group apart', needs: 'genes', panel: lazy(() => import('./MarkersTask')), report: 'markers', filtered: true },
+  { id: 'compare', group: 'types', label: 'Compare groups', about: 'The genes that differ between two groups', needs: 'genes', panel: lazy(() => import('./CompareTask')), report: 'compare', filtered: true },
   { id: 'domains', group: 'organization', label: 'Spatial domains', about: 'Areas alike in expression and close together', needs: 'genes', panel: lazy(() => import('./DomainsTask')), report: 'domains', neighbors: SPATIAL_NEIGHBOURS },
   { id: 'niches', group: 'organization', label: 'Cellular niches', about: 'The same mix of groups around each cell', needs: 'cells', panel: lazy(() => import('./NichesTask')), report: 'niches', neighbors: NICHE_NEIGHBOURS },
   { id: 'neighborhoods', group: 'near', label: 'Neighborhood enrichment', about: 'Which groups sit side by side', needs: 'cells', panel: lazy(() => import('./NeighborhoodsTask')), report: 'neighborhoods', neighbors: SPATIAL_NEIGHBOURS },

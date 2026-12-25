@@ -15,13 +15,15 @@ export interface CrossTable {
   counts: Float64Array;
 }
 
-/** Count every cell that has a group in both columns; a cell missing either is left out. */
+/** Count every cell that has a group in both columns; a cell missing either is left out.
+ * With `among`, only the cells it marks are looked at. */
 export function crossTabulate(
-  rowCodes: ArrayLike<number>, rowLabels: string[], colCodes: ArrayLike<number>, colLabels: string[],
+  rowCodes: ArrayLike<number>, rowLabels: string[], colCodes: ArrayLike<number>, colLabels: string[], among?: ArrayLike<number> | null,
 ): CrossTable & { leftOut: number } {
   const full = new Float64Array(rowLabels.length * colLabels.length);
   let leftOut = 0;
   for (let c = 0; c < rowCodes.length; c++) {
+    if (among && !among[c]) continue;
     const r = rowCodes[c];
     const k = colCodes[c];
     if (r < 0 || k < 0) leftOut++;

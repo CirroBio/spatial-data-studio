@@ -12,6 +12,7 @@ import { NO_COLOR, openReport } from '../reports/parts';
 import { keepResult, storableNames, type KeptTable } from '../reports/store';
 import { useSize } from '../lib/useSize';
 import type { Workbench } from '../workbench/workbench';
+import { filterRecord, useCellFilter } from './cellFilter';
 import { useColorKey, type ColorKey } from './useColorField';
 
 const MAX_BARS = 24;
@@ -23,13 +24,16 @@ const MAX_CHART_W = 720;
 export function Composition({ field, overrides, across, wb, unit }: {
   field: string | null; overrides?: Record<string, string>; across: string | null; wb: Workbench; unit: string;
 }) {
-  const { key, loading, error } = useColorKey(field, wb.dataVersions[field ?? ''] ?? 0, overrides);
+  const { kept, ready, problem: filterProblem } = useCellFilter(wb.key);
+  const { key, loading, error } = useColorKey(field, wb.dataVersions[field ?? ''] ?? 0, overrides, undefined, kept?.mask);
   const ref = useRef<HTMLDivElement>(null);
   const { width, height } = useSize(ref);
   // The measured box is always mounted: useSize measures what is there when it first runs.
   const note = !field ? 'Choose a group to color by, and its composition shows here.'
     : error ? `“${colorByLabel(field)}” couldn't be read: ${error}`
-    : !key && loading ? 'Reading…'
+    : filterProblem ? `The filter can't be applied: ${filterProblem}`
+    : !ready || (!key && loading) ? 'Reading…'
+    : kept?.count === 0 ? `No ${unit} is in the filter.`
     : key?.kind === 'too-many-categories' ? `“${colorByLabel(field)}” has ${formatCount(key.count)} groups, too many to color (limit ${key.limit}).`
     // A numeric field with no values at all has no key either.
     : key?.kind !== 'categorical' ? `“${colorByLabel(field)}” holds values, not groups. Color by a group to see its composition.`
@@ -39,7 +43,8 @@ export function Composition({ field, overrides, across, wb, unit }: {
     return <div className="sheet sheet-fill"><div className="composition" ref={ref}><p className="lens-empty muted">{note}</p></div></div>;
   }
   if (across) return <CompositionAcross colorKey={key} across={across} wb={wb} unit={unit} />;
-  const items = [...key.items].sort((a, b) => b.count - a.count).slice(0, MAX_BARS);
+  // Groups with no cell in the filter are not part of what it shows.
+  const items = key.items.filter((i) => !kept || i.count > 0).sort((a, b) => b.count - a.count).slice(0, MAX_BARS);
   const total = key.items.reduce((s, i) => s + i.count, 0) || 1;
   const chartW = Math.min(MAX_CHART_W, width - 2 * PAD);
   const barH = Math.min(22, (height - 2 * PAD) / Math.max(items.length, 1));
@@ -93,17 +98,19 @@ function CompositionAcross({ colorKey, across, wb, unit }: {
 }) {
   const handle = wb.handle!;
   const { session } = useStudio();
+  const { filter, kept } = useCellFilter(wb.key);
+  const filtered = filterRecord(filter, unit);
   const column = colorKey.field.slice('obs:'.length);
   const acrossField = `obs:${across}`;
   const counted = useGroups(colorKey.field, wb.dataVersions[colorKey.field] ?? 0);
   const split = useGroups(acrossField, wb.dataVersions[acrossField] ?? 0);
   const cross = useMemo(() => (counted && 'codes' in counted && split && 'codes' in split
-    ? crossTabulate(split.codes, split.categories, counted.codes, counted.categories) : null), [counted, split]);
+    ? crossTabulate(split.codes, split.categories, counted.codes, counted.categories, kept?.mask) : null), [counted, split, kept]);
   const colors = useMemo(() => {
     const byLabel = new Map(colorKey.items.map((i) => [i.label, i.color]));
     return cross?.columns.map((g) => byLabel.get(g) ?? NO_COLOR) ?? [];
   }, [colorKey, cross]);
-  const about = `How the ${unit}s of each ${across} group divide among the ${column} groups, against the overall mix.`;
+  const about = `How the ${unit}s of each ${across} group divide among the ${column} groups, against the overall mix.${filtered.about}`;
   const ref = useRef<HTMLDivElement>(null);
   const { width } = useSize(ref);
   const [keeping, setKeeping] = useState(false);
@@ -120,16 +127,16 @@ function CompositionAcross({ colorKey, across, wb, unit }: {
         index: cross.rows,
         columns: Object.fromEntries(names.map((name, j) => [name, Float64Array.from(cross.rows, (_, i) => m[i * names.length + j])])),
       });
-      const summary: CompositionSummary = { column, across, groups: cross.columns, columns: names, left_out: cross.leftOut };
-      const kept = await keepResult(wb.key, handle.tableKey, { table: frame(cross.counts), enrichment: frame(tests.enrichment), pval_adj: frame(tests.padj) }, {
+      const summary: CompositionSummary = { column, across, groups: cross.columns, columns: names, left_out: cross.leftOut, ...filtered.summary };
+      const report = await keepResult(wb.key, handle.tableKey, { table: frame(cross.counts), enrichment: frame(tests.enrichment), pval_adj: frame(tests.padj) }, {
         kind: 'composition',
-        title: `${column} across ${across}`,
+        title: `${column} across ${across}${filtered.title}`,
         method: 'Chi-square test of each pair against the rest (2 × 2, no continuity correction), Benjamini–Hochberg adjusted',
         about,
-        parameters: { groupby: column, across, min_expected: MIN_EXPECTED },
+        parameters: { groupby: column, across, min_expected: MIN_EXPECTED, ...filtered.parameters },
         summary,
       }, session?.displayName ?? '');
-      openReport(kept.id);
+      openReport(report.id);
     } catch (e) {
       setProblem(describeError(e));
       setKeeping(false);

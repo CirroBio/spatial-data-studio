@@ -45,6 +45,12 @@ export default function ObsFieldSelect({
     setQuery('');
   }
 
+  function openMenu() {
+    if (open) return;
+    setOpen(true);
+    setQuery(creatable ? value : '');
+  }
+
   // creatable: the typed text IS the value (a new obs column name), committed on
   // each keystroke. select-only: typing filters; the value changes on selection.
   function onInput(text: string) {
@@ -63,7 +69,9 @@ export default function ObsFieldSelect({
         type="text"
         value={open ? query : value}
         placeholder={value || placeholder}
-        onFocus={() => { setOpen(true); setQuery(creatable ? value : ''); }}
+        onFocus={openMenu}
+        // Choosing leaves the focus here, so the next click brings no focus event.
+        onClick={openMenu}
         onChange={(e) => onInput(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === 'Escape') setOpen(false);

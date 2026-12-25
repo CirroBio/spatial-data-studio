@@ -87,9 +87,10 @@ and numbers to `float32` precision, a missing value empty. Gene expression is no
 - **Marker genes**: each group of a column against all the others. The report shows
   every group's strongest markers in one dot plot, then a card per group: its size,
   where its cells are, and what marks it.
-- **Compare groups**: a Wilcoxon test of every gene between two groups. A group can be a
-  category of any column or the cells you selected on the tissue. A column with more
-  than 100 groups, such as one of cell IDs, can't be compared. The report shows the
+- **Compare groups**: a Wilcoxon test of every gene between two groups. A group can be one
+  or more categories of any column, or the cells you selected on the tissue; a cell in both
+  groups counts in the first. A column with more than 1,000 groups, such as one of cell
+  IDs, can't be compared. The report shows the
   volcano beside maps of where the two groups are, and each side's strongest genes.
 
 ### Tissue organization
@@ -205,6 +206,23 @@ An `X` stored dense (not as a sparse matrix) with more than about 134 million no
 values, estimated from a sample of it.
 
 </details>
+
+### Analyze only some cells
+
+While [cells are filtered](look-at-a-section.md#show-only-some-cells), **Marker genes** and
+**Compare groups** test only the cells shown, and *All other cells* means the others shown.
+To compare one cell type between cores of a tissue microarray:
+
+1. Under **Filter cells**, choose the cell type.
+2. Open **Compare groups**, choose the column of cores for both **Group** and **Against**,
+   and tick the cores on each side. The number beside each core is how many cells of that
+   type it has.
+
+The task says which cells it will use, and the report's title and heading say which it
+used. **Composition** counts only the cells shown too. The analyses of clusters, neighbors,
+distances, quality and spatial patterns use every cell, whatever is shown, and say so:
+leaving cells out would change which cells are neighbors. Marker genes leaves out a group
+with a single cell in the filter, and the report names it.
 
 ### Judge a gene test
 
@@ -399,9 +417,9 @@ many.
 
 ## Follow a change with distance
 
-**Distance to a region or cell type** measures from a group of cells: a category of any
-column, or cells you select on the tissue, such as those along a tumor's edge. It follows
-the rest of the cells, or one other group. The distance from each cell's center to the
+**Distance to a region or cell type** measures from a group of cells: one or more categories
+of any column, or cells you select on the tissue, such as those along a tumor's edge. It follows
+the rest of the cells, or another group. The distance from each cell's center to the
 nearest cell of the first group is added as a column of values, *distance_to_* and the
 group's name, which you can color the tissue by.
 
@@ -441,6 +459,10 @@ Once a view is kept, the button reads **Kept with the data** until you pan or zo
 how the view is drawn, or change the title, caption or size, so the same figure can't be
 kept twice. While the figure is only in the unsaved changes, **Take it out**, in the note
 under the button, takes it back out and leaves the rest of the changes as they are.
+
+A figure kept while [cells are filtered](look-at-a-section.md#show-only-some-cells) shows
+the same cells when it is opened, and opening any kept view sets the filter to the figure's
+own.
 
 A kept figure is saved with the version, listed under the **Figures** tab and on the
 map's Figures stage, and opens framed as it was. An open chart figure has **Download**

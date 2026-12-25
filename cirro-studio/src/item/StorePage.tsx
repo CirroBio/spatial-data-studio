@@ -30,6 +30,8 @@ import { DraftBar } from './DraftBar';
 import { Facts, kinOf } from './Facts';
 import { History } from './History';
 import { DatasetCanvases, EmbeddingLens, SpatialLens } from './LensCanvas';
+import { setCellFilter, useApplyFilter } from './cellFilter';
+import { FilterControl } from './FilterControl';
 import { settleEmbedding, showDisplay, updateEncoding, useDisplays } from './displayState';
 import { useSelection } from './selection';
 import { ViewTabs, type ViewDef } from './ViewTabs';
@@ -98,6 +100,7 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
   const top = useMemo(() => ({ datasetId: item.datasetId, path: item.path, kind: item.kind }), [item.datasetId, item.path, item.kind]);
   const wb = useWorkbench(collection, top);
   const displays = useDisplays(wb.key, wb.handle);
+  useApplyFilter(wb.key, wb.handle, wb.dataVersions);
   const task = route.section === 'task' ? route.params.get(TASK_PARAM) : null;
   const taskDef = TASKS.find((t) => t.id === task) ?? null;
   const selecting = useSelection(wb.key).armed;
@@ -195,6 +198,11 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
   const lens = [...views, ...reportViews, ...figureViews].some((v) => v.id === asked && !v.problem) ? asked! : 'tissue';
   const figureOpen = figures.find((f) => `figure:${f.id}` === lens) ?? null;
   const reportOpen = reports.find((r) => `${REPORT_LENS}${r.id}` === lens) ?? null;
+  const showFigure = (view: FigureSpec['view']) => {
+    if (view.kind !== 'canvas') return;
+    showDisplay(wb.key, view.display);
+    setCellFilter(wb.key, view.filter ?? []);
+  };
   // A canvas figure opens on its saved view however it is reached (its tab, the map, a
   // link, back or forward). Once per opening: the figures are re-read on every draft
   // edit, and while the figure is open its view is the user's to change.
@@ -203,11 +211,11 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
     const id = figureOpen?.id ?? null;
     if (id === figureShown.current) return;
     figureShown.current = id;
-    if (figureOpen?.view.kind === 'canvas') showDisplay(wb.key, figureOpen.view.display);
+    if (figureOpen) showFigure(figureOpen.view);
   }, [wb.key, figureOpen]);
   // Choosing the open figure again returns it to its saved view.
   const chooseLens = (id: string) => {
-    if (figureOpen?.view.kind === 'canvas' && id === `figure:${figureOpen.id}`) showDisplay(wb.key, figureOpen.view.display);
+    if (figureOpen && id === `figure:${figureOpen.id}`) showFigure(figureOpen.view);
     navigate({ [LENS_PARAM]: id === 'tissue' ? null : id }, { replace: true });
   };
   // A figure lens shows its saved view; the canvas behind it is the one it was saved from.
@@ -297,6 +305,7 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
                 <ViewTabs views={views} reports={reportViews} figures={figureViews} current={lens} onChoose={chooseLens} />
                 {(onCanvas || lens === 'composition') && (
                   <div className="view-side">
+                    {hasCells && <FilterControl wb={wb} handle={wb.handle} unit={unit} />}
                     {/* What colors the cells (and so what the composition counts), in reach on the
                         view: the most common change there is. */}
                     {fields && displays[canvasSlot] && (

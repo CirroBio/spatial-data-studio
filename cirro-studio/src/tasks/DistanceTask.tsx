@@ -7,13 +7,14 @@ import { DISTANCE_BANDS } from '../analysis/defaults';
 import { distanceBands } from '../analysis/distance';
 import { describeError } from '../cirro/session';
 import { coordinateUnit, storeReader } from '../figures/scaleBar';
+import { useCellFilter } from '../item/cellFilter';
 import { useArmedSelection, useSelection } from '../item/selection';
 import type { DistanceSummary } from '../reports/DistanceReport';
 import { bandNames, openReport } from '../reports/parts';
 import { keepResult, type KeptTable } from '../reports/store';
 import { storeOf } from '../workbench/workbench';
 import { freeName, readCoords, readExpression, readGroups, readSamples } from './data';
-import { ColumnSelect, GroupPicker, groupLabel, JobStatus, membership, SampleSelect, writeObsColumn, type GroupSpec } from './parts';
+import { ColumnSelect, GroupPicker, groupInFull, groupLabel, JobStatus, membership, SampleSelect, writeObsColumn, type GroupSpec } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
 import { useSamples, useSpatialTask } from './useSpatialTask';
@@ -22,7 +23,7 @@ import { useSamples, useSpatialTask } from './useSpatialTask';
 const MAX_GROUPS = 100;
 
 /** A group by its column as well, since a cluster's own name is often only a number. */
-const named = (g: GroupSpec) => (g.kind === 'category' ? `${g.category} (${g.column})` : groupLabel(g));
+const named = (g: GroupSpec) => (g.kind === 'category' ? `${groupLabel(g)} (${g.column})` : groupLabel(g));
 
 function median(values: number[]): number {
   return values.length ? values.sort((a, b) => a - b)[(values.length - 1) >> 1] : NaN;
@@ -31,6 +32,7 @@ function median(values: number[]): number {
 export default function DistanceTask({ wb, unit }: TaskProps) {
   const { handle, session, coords } = useSpatialTask(wb);
   const selection = useSelection(wb.key);
+  const { kept } = useCellFilter(wb.key);
   const samples = useSamples(wb, coords);
   const [from, setFrom] = useState<GroupSpec | null>(null);
   const [follow, setFollow] = useState<GroupSpec | null>({ kind: 'rest' });
@@ -103,17 +105,17 @@ export default function DistanceTask({ wb, unit }: TaskProps) {
         distance_column: name, unit: distanceUnit, group_column: groups ? column : null, coords, samples: within?.summary,
       };
       await writeObsColumn(wb.key, handle, name, { kind: 'numeric', values: distance }, `distance to the nearest of ${summary.from}`);
-      const kept = await keepResult(wb.key, handle.tableKey, {
+      const report = await keepResult(wb.key, handle.tableKey, {
         table: { index: bands, columns: { upper: Float64Array.from(edges), size: sizes } }, ...tables,
       }, {
         kind: 'distance',
         title: `Distance to ${summary.from}`,
         method: `Distance to the nearest ${unit}${within ? ` within each ${within.summary.column}` : ''}; Spearman's correlation of each gene with it`,
         about: `How far each ${unit} is from the nearest of ${named(from)}, and how ${named(follow)} change going away from it.`,
-        parameters: { from: named(from), follow: named(follow), bands: bands.length, key_added: name, ...(within && { library_key: within.summary.column }) },
+        parameters: { from: groupInFull(from), follow: groupInFull(follow), bands: bands.length, key_added: name, ...(within && { library_key: within.summary.column }) },
         summary,
       }, session?.displayName ?? '');
-      openReport(kept.id);
+      openReport(report.id);
     } catch (e) {
       setProblem(describeError(e));
     }
@@ -128,6 +130,9 @@ export default function DistanceTask({ wb, unit }: TaskProps) {
       <GroupPicker handle={handle} wbKey={wb.key} value={follow} onChange={setFollow} label={`${unit[0].toUpperCase()}${unit.slice(1)}s to follow`} allowRest />
       {(from?.kind === 'selection' || follow?.kind === 'selection') && !selection.cells?.length && (
         <p className="muted">Click around {unit}s on the tissue to select them, or pick groups from a column.</p>
+      )}
+      {(from?.kind === 'selection' || follow?.kind === 'selection') && kept && (
+        <p className="muted">The selected {unit}s are only those shown: the ones the filter hides are not among them.</p>
       )}
       <ColumnSelect handle={handle} wbKey={wb.key} value={column} onChange={setColumn} label="Groups to count at each distance" />
       <SampleSelect handle={handle} samples={samples} />

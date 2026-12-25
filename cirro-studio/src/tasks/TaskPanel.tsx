@@ -1,7 +1,9 @@
 // An open task, in the tasks drawer, with the reports its earlier runs left.
 import { Suspense } from 'react';
 import { stepBack, TASK_PARAM } from '../app/route';
+import { formatCount } from '../app/ui';
 import type { FigureSpec } from '../figures/spec';
+import { describeFilter, restricting, setCellFilter, useCellFilter } from '../item/cellFilter';
 import { ReportLinks } from '../reports/parts';
 import type { KeptResult } from '../reports/store';
 import type { Workbench } from '../workbench/workbench';
@@ -23,6 +25,20 @@ export interface TaskProps {
   figures: FigureSpec[];
 }
 
+/** While cells are filtered, whether an analysis keeps to them. */
+function FilterNote({ wb, unit, filtered }: { wb: Workbench; unit: string; filtered: boolean }) {
+  const { filter, kept, problem } = useCellFilter(wb.key);
+  if (!restricting(filter).length) return null;
+  if (!filtered) return <p className="notice notice-info">This uses every {unit}, not only the ones in the filter.</p>;
+  if (problem) return <p className="notice notice-danger">The filter can't be applied: {problem}</p>;
+  return (
+    <p className="notice notice-info">
+      Only the {kept && `${formatCount(kept.count)} `}{unit}s in the filter ({describeFilter(filter)}).{' '}
+      <button type="button" className="link-button" onClick={() => setCellFilter(wb.key, [])}>Use every {unit}</button>
+    </p>
+  );
+}
+
 export default function TaskPanel({ task, wb, name, inset, unit, canvas, startOn, figures, reports }: { task: TaskDef; reports: KeptResult[] } & TaskProps) {
   const Panel = task.panel;
   // A task opened by its URL never passed the list's check that it can run here.
@@ -36,6 +52,7 @@ export default function TaskPanel({ task, wb, name, inset, unit, canvas, startOn
       </header>
       {taskRuns(task, hasCells, fields.has_x) ? (
         <Suspense fallback={<p className="muted">Loading…</p>}>
+          {task.report && <FilterNote wb={wb} unit={unit} filtered={task.filtered === true} />}
           <Panel wb={wb} name={name} inset={inset} unit={unit} canvas={canvas} startOn={startOn} figures={figures} />
         </Suspense>
       ) : <Unavailable tasks={[task]} hasCells={hasCells} />}
