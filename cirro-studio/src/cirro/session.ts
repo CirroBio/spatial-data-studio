@@ -10,6 +10,9 @@ import type { GalleryClient } from './cirro-gallery.js';
 export type GalleryCalls = Pick<GalleryClient, 'createDataset' | 'openWorkspace'>;
 
 export interface CirroSession {
+  // False where the gallery opens the app on public data: the session reads a publication, so
+  // every project is read-only, there is no user, and the tenant's `url` is ''.
+  signedIn: boolean;
   tenant: Tenant;
   data: DataService;
   // One per session: it caches file credentials until they expire.
