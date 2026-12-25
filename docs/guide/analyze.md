@@ -221,7 +221,8 @@ To compare one cell type between cores of a tissue microarray:
 The task says which cells it will use, and the report's title and heading say which it
 used. **Composition** counts only the cells shown too. The analyses of clusters, neighbors,
 distances, quality and spatial patterns use every cell, whatever is shown, and say so:
-leaving cells out would change which cells are neighbors.
+leaving cells out would change which cells are neighbors. Marker genes leaves out a group
+with a single cell in the filter, and the report names it.
 
 ### Judge a gene test
 
@@ -416,9 +417,9 @@ many.
 
 ## Follow a change with distance
 
-**Distance to a region or cell type** measures from a group of cells: a category of any
-column, or cells you select on the tissue, such as those along a tumor's edge. It follows
-the rest of the cells, or one other group. The distance from each cell's center to the
+**Distance to a region or cell type** measures from a group of cells: one or more categories
+of any column, or cells you select on the tissue, such as those along a tumor's edge. It follows
+the rest of the cells, or another group. The distance from each cell's center to the
 nearest cell of the first group is added as a column of values, *distance_to_* and the
 group's name, which you can color the tissue by.
 

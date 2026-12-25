@@ -6,7 +6,7 @@ import { ObsFieldSelect } from '@cirrobio/studio-ui';
 import { GroupChecklist, MAX_LISTED_GROUPS } from '../app/GroupChecklist';
 import { formatCount, Popover } from '../app/ui';
 import { describeError } from '../cirro/session';
-import { groupMask, listGroups, useCellFilter } from '../item/cellFilter';
+import { allGroups, groupMask, listGroups, useCellFilter } from '../item/cellFilter';
 import { updateEncoding, useDisplays } from '../item/displayState';
 import { useSelection } from '../item/selection';
 import { useColorKey } from '../item/useColorField';
@@ -116,26 +116,29 @@ export async function writeObsColumn(wbKey: string, handle: CheckpointHandle, na
  * group, or the cells selected on the tissue. A result kept before several categories could
  * be chosen has its one as `category`; read them with `categoriesOf`. */
 export type GroupSpec =
-  | { kind: 'category'; column: string; categories: string[]; category?: undefined }
-  | { kind: 'category'; column: string; category: string; categories?: undefined }
+  | { kind: 'category'; column: string; categories: string[] }
+  | { kind: 'category'; column: string; category: string }
   | { kind: 'rest' }
   | { kind: 'selection' };
 
-const categoriesOf = (g: Extract<GroupSpec, { kind: 'category' }>): string[] => g.categories ?? [g.category];
+const categoriesOf = (g: Extract<GroupSpec, { kind: 'category' }>): string[] => ('categories' in g ? g.categories : [g.category]);
 
 export const groupLabel = (g: GroupSpec) => (g.kind === 'category' ? listGroups(categoriesOf(g)) : g.kind === 'rest' ? 'the rest' : 'the selected cells');
+
+/** Every category of a group by name and its column, for a result's parameters. */
+export const groupInFull = (g: GroupSpec) => (g.kind === 'category' ? `${allGroups(categoriesOf(g))} (${g.column})` : groupLabel(g));
 
 /** Membership for compareGroups: 1 for group A, 2 for group B, 0 for neither. A cell in
  * both is in A. With `among`, a cell it doesn't mark is in neither. */
 export async function membership(
-  handle: CheckpointHandle, a: GroupSpec, b: GroupSpec, selected: ArrayLike<number> | null, among: Uint8Array | null = null,
+  handle: CheckpointHandle, a: GroupSpec, b: GroupSpec, selected: number[] | null, among: Uint8Array | null = null,
 ): Promise<Uint8Array> {
   const n = handle.fields.n_obs;
   const inGroup = async (g: GroupSpec): Promise<Uint8Array | null> => {
     if (g.kind === 'rest') return null;
     if (g.kind === 'category') return groupMask(handle, g.column, categoriesOf(g));
     const mask = new Uint8Array(n);
-    for (const c of Array.from(selected ?? [])) mask[c] = 1;
+    for (const c of selected ?? []) mask[c] = 1;
     return mask;
   };
   const [aMask, bMask] = await Promise.all([inGroup(a), inGroup(b)]);

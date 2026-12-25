@@ -1,11 +1,11 @@
 // Marker genes: each group of a column against all the other cells (Wilcoxon, as scanpy's
-// rank_genes_groups), every group in one pass over the matrix, among the cells in the filter. The run is kept with the
-// data and opens as its report.
+// rank_genes_groups), every group in one pass over the matrix, among the
+// cells in the filter. The run is kept with the data and opens as its report.
 import { useState } from 'react';
 import { useStudio } from '../app/studio';
 import { SIGNIFICANCE } from '../charts/Volcano';
 import { describeError } from '../cirro/session';
-import { filterMask, filterRecord, useCellFilter } from '../item/cellFilter';
+import { allGroups, filterMask, filterRecord, useCellFilter } from '../item/cellFilter';
 import type { MarkersSummary } from '../reports/MarkersReport';
 import { openReport } from '../reports/parts';
 import { geneTestColumns, keepResult } from '../reports/store';
@@ -33,16 +33,18 @@ export default function MarkersTask({ wb, unit, startOn }: TaskProps) {
         const groups = among ? groupsAmong(read, among) : read;
         const n = groups.categories.length;
         if (n > MAX_GROUPS) throw new Error(`“${column}” has ${n} groups; that looks like an identifier column.`);
-        if (n < 2) throw new Error(`“${column}” has ${n ? 'only one group' : 'no groups'}${among ? ' in the filter' : ''}, so there is nothing to set it apart from. Choose a column that divides the ${unit}s.`);
-        return { obs: groups, expression: await readExpression(wb.key, handle, job.prepareProgress) };
+        if (n < 2) throw new Error(`“${column}” has ${n ? 'only one group' : 'no groups'}${among ? ` of two or more ${unit}s in the filter` : ''}, so there is nothing to set it apart from. Choose a column that divides the ${unit}s.`);
+        const single = among ? countGroups(read, among).filter((g) => g.count === 1).map((g) => g.label) : [];
+        const leftOut = single.length ? ` Left out, with one ${unit} each in the filter: ${allGroups(single)}.` : '';
+        return { obs: groups, leftOut, expression: await readExpression(wb.key, handle, job.prepareProgress) };
       };
-      const { obs, expression } = await job.prepare('Reading the expression matrix', readInputs());
+      const { obs, leftOut, expression } = await job.prepare('Reading the expression matrix', readInputs());
       const tests = await job.testGenes('markersForAll', expression, { codes: obs.codes, nGroups: obs.categories.length });
       if (!tests) return;
       const sizes = countGroups(obs).map((g) => g.count);
       // Long format, one row per group and gene: the shape scanpy's rank_genes_groups_df gives.
       const rows = tests.flatMap((ts, g) => ts.map((t) => ({ group: obs.categories[g], t })));
-      const filtered = filterRecord(filter);
+      const filtered = filterRecord(filter, unit);
       const summary: MarkersSummary = { groups: obs.categories, sizes, genes_tested: expression.genes.length, cutoffs: { padj: SIGNIFICANCE.padj, logfc: SIGNIFICANCE.logfc }, ...filtered.summary };
       const kept = await keepResult(wb.key, handle.tableKey, {
         table: {
@@ -53,7 +55,7 @@ export default function MarkersTask({ wb, unit, startOn }: TaskProps) {
         kind: 'markers',
         title: `Marker genes of ${column}${filtered.title}`,
         method: 'Wilcoxon rank-sum test, tie-corrected, Benjamini–Hochberg adjusted',
-        about: `Each ${column} group against every other ${unit}.${filtered.about}`,
+        about: `Each ${column} group against every other ${unit}.${filtered.about}${leftOut}`,
         parameters: { groupby: column, reference: 'rest', ...filtered.parameters },
         summary,
       }, session?.displayName ?? '');

@@ -57,11 +57,18 @@ export function pointWorldRadius(positions: ScatterPositions, pointSize: number)
 // (drawn first with depth writes off), so the depth is purely intra-scatter.
 const MERGE_DEPTH_SCALE = 0.49;
 
+// A point of alpha 0 (a hidden cell, or one with no value) is put outside the clip space, so
+// it isn't drawn: painted transparent, it would still write its depth and cut the visible
+// points it overlaps. The test is on the point's own color, since the depth pre-pass draws
+// every point at opacity 0.
+const dropHidden = (colorAttribute: string) => `if (${colorAttribute}.a == 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`;
+
 class OverlapDepthExtension extends LayerExtension {
   static extensionName = 'OverlapDepthExtension';
   getShaders() {
     return {
       inject: {
+        'vs:#main-end': dropHidden('instanceFillColors'),
         'fs:#main-end': `gl_FragDepth = clamp(length(unitPosition), 0.0, 1.0) * ${MERGE_DEPTH_SCALE.toFixed(2)};`,
       },
     };
@@ -69,6 +76,15 @@ class OverlapDepthExtension extends LayerExtension {
 }
 
 const overlapDepth = new OverlapDepthExtension();
+
+class HiddenPointsExtension extends LayerExtension {
+  static extensionName = 'HiddenPointsExtension';
+  getShaders() {
+    return { inject: { 'vs:#main-end': dropHidden('instanceColors') } };
+  }
+}
+
+const hiddenPoints = new HiddenPointsExtension();
 
 interface SpotData { length: number; attributes: Record<string, BinaryAttribute> }
 const spotDataByColors = new WeakMap<Uint8Array, { positions: ScatterPositions; data: SpotData }>();
@@ -124,6 +140,7 @@ export function buildSpotLayer(
       pointSize: Math.max(1, pointSize),
       opacity,
       modelMatrix,
+      extensions: [hiddenPoints],
       updateTriggers: { getColor: colors, getPosition: positions.positions },
     })];
   }

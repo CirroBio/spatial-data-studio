@@ -24,14 +24,15 @@ const MAX_CHART_W = 720;
 export function Composition({ field, overrides, across, wb, unit }: {
   field: string | null; overrides?: Record<string, string>; across: string | null; wb: Workbench; unit: string;
 }) {
-  const { kept } = useCellFilter(wb.key);
+  const { kept, ready, problem: filterProblem } = useCellFilter(wb.key);
   const { key, loading, error } = useColorKey(field, wb.dataVersions[field ?? ''] ?? 0, overrides, undefined, kept?.mask);
   const ref = useRef<HTMLDivElement>(null);
   const { width, height } = useSize(ref);
   // The measured box is always mounted: useSize measures what is there when it first runs.
   const note = !field ? 'Choose a group to color by, and its composition shows here.'
     : error ? `“${colorByLabel(field)}” couldn't be read: ${error}`
-    : !key && loading ? 'Reading…'
+    : filterProblem ? `The filter can't be applied: ${filterProblem}`
+    : !ready || (!key && loading) ? 'Reading…'
     : kept?.count === 0 ? `No ${unit} is in the filter.`
     : key?.kind === 'too-many-categories' ? `“${colorByLabel(field)}” has ${formatCount(key.count)} groups, too many to color (limit ${key.limit}).`
     // A numeric field with no values at all has no key either.
@@ -98,7 +99,7 @@ function CompositionAcross({ colorKey, across, wb, unit }: {
   const handle = wb.handle!;
   const { session } = useStudio();
   const { filter, kept } = useCellFilter(wb.key);
-  const filtered = filterRecord(filter);
+  const filtered = filterRecord(filter, unit);
   const column = colorKey.field.slice('obs:'.length);
   const acrossField = `obs:${across}`;
   const counted = useGroups(colorKey.field, wb.dataVersions[colorKey.field] ?? 0);
@@ -127,7 +128,7 @@ function CompositionAcross({ colorKey, across, wb, unit }: {
         columns: Object.fromEntries(names.map((name, j) => [name, Float64Array.from(cross.rows, (_, i) => m[i * names.length + j])])),
       });
       const summary: CompositionSummary = { column, across, groups: cross.columns, columns: names, left_out: cross.leftOut, ...filtered.summary };
-      const kept = await keepResult(wb.key, handle.tableKey, { table: frame(cross.counts), enrichment: frame(tests.enrichment), pval_adj: frame(tests.padj) }, {
+      const report = await keepResult(wb.key, handle.tableKey, { table: frame(cross.counts), enrichment: frame(tests.enrichment), pval_adj: frame(tests.padj) }, {
         kind: 'composition',
         title: `${column} across ${across}${filtered.title}`,
         method: 'Chi-square test of each pair against the rest (2 × 2, no continuity correction), Benjamini–Hochberg adjusted',
@@ -135,7 +136,7 @@ function CompositionAcross({ colorKey, across, wb, unit }: {
         parameters: { groupby: column, across, min_expected: MIN_EXPECTED, ...filtered.parameters },
         summary,
       }, session?.displayName ?? '');
-      openReport(kept.id);
+      openReport(report.id);
     } catch (e) {
       setProblem(describeError(e));
       setKeeping(false);

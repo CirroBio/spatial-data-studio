@@ -54,7 +54,10 @@ export default function FigureTask({ wb, name, inset, canvas: slot, figures }: T
   const { key } = useColorKey(
     colorBy, wb.dataVersions[colorBy ?? ''] ?? 0,
     display?.encoding.category_colors?.[colorBy ?? ''], display?.encoding.color_limits?.[colorBy ?? '']);
-  const filter = restricting(useCellFilter(wb.key).filter);
+  // A filter that can't be applied hides nothing, so the figure doesn't have it.
+  const { filter: chosen, ready, problem: filterProblem } = useCellFilter(wb.key);
+  const filter = filterProblem ? [] : restricting(chosen);
+  const filtering = !ready && !filterProblem;
   const viewOf = (display: DisplaySpec): FigureSpec['view'] => ({ kind: 'canvas', display, ...(filter.length && { filter }) });
   // Until edited, the title and caption follow what the tissue is colored by, and the filter.
   const [titleEdit, setTitle] = useState<string | null>(null);
@@ -168,11 +171,11 @@ export default function FigureTask({ wb, name, inset, canvas: slot, figures }: T
       <div className="button-row">
         <span className="muted">Download</span>
         {(['png', 'pdf', 'svg'] as const).map((f) => (
-          <button key={f} type="button" className="button" disabled={exporting} onClick={() => void exportAs(f)}>{f.toUpperCase()}</button>
+          <button key={f} type="button" className="button" disabled={exporting || filtering} onClick={() => void exportAs(f)}>{f.toUpperCase()}</button>
         ))}
       </div>
       {downloaded && <p className="notice notice-info">Downloaded {downloaded}.</p>}
-      <button type="button" className="button button-primary" disabled={!display || !title.trim() || keeping || keptAs !== null} onClick={() => void keep()}>
+      <button type="button" className="button button-primary" disabled={!display || !title.trim() || keeping || filtering || keptAs !== null} onClick={() => void keep()}>
         {keptAs ? 'Kept with the data' : 'Keep with the data'}
       </button>
       {keptAs && (inDraft(keptAs) ? (

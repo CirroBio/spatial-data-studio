@@ -142,7 +142,7 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
               )}
               {set.length > 0 && (
                 <ScoreGenes wb={wb} handle={handle} genes={set} name={`${side.label}_higher`}
-                  note={`score of the top ${set.length} genes higher in ${side.label} than ${i === 0 ? b.label : a.label}`}
+                  note={`score of the top ${set.length} genes higher in ${side.label} than ${i === 0 ? b.label : a.label}${filter ? ` (${describeFilter(filter)})` : ''}`}
                   label={`Score the top ${set.length} as a gene set`} />
               )}
             </Section>

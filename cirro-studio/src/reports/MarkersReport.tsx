@@ -6,7 +6,7 @@ import type { GeneTest } from '../analysis/rankGenes';
 import { formatCount, plural } from '../app/ui';
 import { DotPlot } from '../charts/DotPlot';
 import type { Paint, Tissue } from '../charts/TissueThumb';
-import { filterMask, type CellFilter } from '../item/cellFilter';
+import { describeFilter, filterMask, type CellFilter } from '../item/cellFilter';
 import { useDisplays } from '../item/displayState';
 import { useColorKey } from '../item/useColorField';
 import { groupsAmong, readGroups } from '../tasks/data';
@@ -36,8 +36,8 @@ const TABLE_COLUMNS: Column<GeneTest>[] = [
 // The table shows a group at a time; its file holds every group's, one after another.
 const CSV_COLUMNS: Column<GeneTest & { group: string }>[] = [{ key: 'group', label: 'Group' }, ...TABLE_COLUMNS];
 
-function MarkersCard({ wb, handle, column, label, size, total, color, tests, significant, tissue, member, unit }: {
-  wb: Workbench; handle: ReportProps['handle']; column: string; label: string; size: number; total: number; color: string;
+function MarkersCard({ wb, handle, column, within, label, size, total, color, tests, significant, tissue, member, unit }: {
+  wb: Workbench; handle: ReportProps['handle']; column: string; within: string; label: string; size: number; total: number; color: string;
   tests: GeneTest[]; significant: GeneTest[]; tissue: Tissue | null; member: ((c: number) => boolean) | null;
   unit: string;
 }) {
@@ -81,7 +81,7 @@ function MarkersCard({ wb, handle, column, label, size, total, color, tests, sig
       <div className="group-card-actions">
         {set.length > 0 && (
           <ScoreGenes wb={wb} handle={handle} genes={set} name={`${column}_${label}_markers`}
-            note={`score of the top ${set.length} markers of ${column} ${label}`} label={`Score its top ${set.length} markers`} />
+            note={`score of the top ${set.length} markers of ${column} ${label}${within}`} label={`Score its top ${set.length} markers`} />
         )}
         {gene && <button type="button" className="link-button" onClick={() => showOnTissue(wb.key, `X:${gene}`)}>Show {gene} on the tissue</button>}
       </div>
@@ -182,13 +182,13 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
           : <p className="muted">No group has a gene that passes the cutoffs.</p>}
       </Section>
       <Section title="The groups"
-        note={stale ? `${column} has changed since this ran; the maps show it as it is now, where they can.` : `Pick a gene to see it on the thumbnail. A group's gene set is its top ${GENE_SET_SIZE} markers; scoring one adds a column you can color the tissue by.`}>
+        note={stale ? `${filter ? `${column} or the filter's columns have` : `${column} has`} changed since this ran; the maps show it as it is now, where they can.` : `Pick a gene to see it on the thumbnail. A group's gene set is its top ${GENE_SET_SIZE} markers; scoring one adds a column you can color the tissue by.`}>
         <div className="group-cards">
           {groups.map((g, i) => {
             const code = at?.get(g);
             const member = codes && code !== undefined ? (c: number) => codes.codes[c] === code && (!codes.among || codes.among[c] === 1) : null;
             return (
-              <MarkersCard key={g} wb={wb} handle={handle} column={column} label={g} size={sizes[i]} total={total} color={colorOf(g)}
+              <MarkersCard key={g} wb={wb} handle={handle} column={column} within={filter ? ` (${describeFilter(filter)})` : ''} label={g} size={sizes[i]} total={total} color={colorOf(g)}
                 tests={byGroup[i]} significant={significant[i]} tissue={tissue} member={member} unit={unit} />
             );
           })}

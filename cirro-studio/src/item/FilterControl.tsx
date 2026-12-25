@@ -50,7 +50,7 @@ export function FilterControl({ wb, handle, unit }: { wb: Workbench; handle: Che
   const label = problem ? 'Filter: not applied' : kept ? `${formatCount(kept.count)} of ${formatCount(total)} ${unit}s` : `Filter ${unit}s`;
   return (
     <div className={on ? 'cell-filter cell-filter-on' : 'cell-filter'} title={on ? describeFilter(filter) : undefined}>
-      <Popover align="right" label={<>{label} ▾</>}>
+      <Popover align="right" label={<>{kept && !problem && <span className="visually-hidden">Filter: </span>}{label} ▾</>}>
         {() => (
           <div className="cell-filter-panel">
             <p className="muted">Show only the {unit}s in the groups you choose. A {unit} has to be in a chosen group of every column.</p>

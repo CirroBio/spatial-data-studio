@@ -36,9 +36,12 @@ export function countGroups({ codes, categories }: { codes: Int32Array; categori
   return categories.map((label, i) => ({ label, count: counts[i] }));
 }
 
-/** The groups with cells marked in `among`, and only those cells in them. */
+// A test of a single cell against the others calls any gene seen only in it a marker.
+const MIN_GROUP = 2;
+
+/** The groups with enough cells marked in `among` to test, and only those cells in them. */
 export function groupsAmong({ codes, categories }: { codes: Int32Array; categories: string[] }, among: Uint8Array): { codes: Int32Array; categories: string[] } {
-  const present = countGroups({ codes, categories }, among).flatMap((g, code) => (g.count ? [code] : []));
+  const present = countGroups({ codes, categories }, among).flatMap((g, code) => (g.count >= MIN_GROUP ? [code] : []));
   const renumbered = new Map(present.map((code, i) => [code, i]));
   return {
     codes: codes.map((code, cell) => (among[cell] ? renumbered.get(code) ?? -1 : -1)),

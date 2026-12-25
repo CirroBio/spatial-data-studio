@@ -65,6 +65,26 @@ describe('a dataset\'s filter', () => {
     expect(seen.state).toMatchObject({ kept: null, problem: expect.stringContaining('gone') });
   });
 
+  it('is not ready while a change to it is worked out, though the cells before it are still shown', async () => {
+    const seen = open('changing');
+    await act(async () => setCellFilter('changing', B_IN_A));
+    const before = seen.state.kept;
+    expect(seen.state.ready).toBe(true);
+    act(() => setCellFilter('changing', [{ column: 'core', categories: ['C3'] }]));
+    expect(seen.state).toMatchObject({ ready: false, kept: before });
+    await act(async () => undefined);
+    expect(seen.state).toMatchObject({ ready: true, kept: { count: 2 } });
+  });
+
+  it('keeps the same cells as a column with no group chosen is added', async () => {
+    const seen = open('added');
+    await act(async () => setCellFilter('added', [{ column: 'core', categories: ['A1'] }]));
+    const before = seen.state.kept;
+    await act(async () => setCellFilter('added', [{ column: 'core', categories: ['A1'] }, { column: 'type', categories: [] }]));
+    expect(seen.state.ready).toBe(true);
+    expect(seen.state.kept).toBe(before);
+  });
+
   it('leaves the cells it hides out of a drawn selection', async () => {
     const seen = open('drawn');
     await act(async () => {
@@ -84,10 +104,10 @@ describe('a dataset\'s filter', () => {
 });
 
 describe('groupsAmong', () => {
-  it('leaves out the groups with no cell in the filter, and the cells outside it', () => {
-    const { categories, codes } = groupsAmong(COLUMNS.core, Uint8Array.of(0, 0, 1, 0, 1, 0));
+  it('leaves out the groups with fewer than two cells in the filter, and the cells outside it', () => {
+    const { categories, codes } = groupsAmong(COLUMNS.core, Uint8Array.of(0, 1, 1, 1, 1, 1));
     expect(categories).toEqual(['A2', 'C3']);
-    expect([...codes]).toEqual([-1, -1, 0, -1, 1, -1]);
+    expect([...codes]).toEqual([-1, -1, 0, 0, 1, 1]);
   });
 });
 
@@ -97,7 +117,13 @@ describe('describing a filter', () => {
       .toBe('core: A1, A2, A3 and 2 more');
   });
 
+  it('names every group in a result\'s parameters', () => {
+    const record = filterRecord([{ column: 'core', categories: ['A1', 'A2', 'A3', 'A4', 'A5'] }], 'spot');
+    expect(record.parameters).toEqual({ filter: 'core: A1, A2, A3, A4, A5' });
+    expect(record.about).toBe(' Only spots in the filter were used: core: A1, A2, A3 and 2 more.');
+  });
+
   it('adds nothing to a result made on every cell', () => {
-    expect(filterRecord([])).toEqual({ title: '', about: '', parameters: {}, summary: {} });
+    expect(filterRecord([], 'cell')).toEqual({ title: '', about: '', parameters: {}, summary: {} });
   });
 });
