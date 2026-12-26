@@ -786,47 +786,6 @@ def wait_job(client, sid, job_id, timeout=180):
     raise TimeoutError(f"job {job_id} did not finish")
 
 
-def run_work_dir_flow():
-    """A server clears the working files of one that was killed, never of one that runs, and
-    its own when it stops."""
-    import signal
-    import subprocess
-    import tempfile
-    from pathlib import Path
-    from app.workdir import own_work_dir
-
-    server = ("import time; from app.config import config; from app.workdir import own_work_dir\n"
-              "with own_work_dir():\n (config.WORK_DIR / 'x.zarr').mkdir(); print(config.WORK_DIR, flush=True); time.sleep(600)")
-    with tempfile.TemporaryDirectory() as base:
-        def start():
-            process = subprocess.Popen([sys.executable, "-c", server], stdout=subprocess.PIPE, text=True,
-                                       cwd=os.path.dirname(os.path.abspath(__file__)), env={**os.environ, "SDS_WORK_DIR": base})
-            return process, Path(process.stdout.readline().strip())
-
-        (killed, left), (running, used) = start(), start()
-        other = Path(base, "tmpother.zarr")  # not a server's
-        other.mkdir()
-        try:
-            killed.send_signal(signal.SIGKILL)
-            killed.wait()
-            assert (left / "x.zarr").is_dir() and left != used
-            before, config.WORK_DIR = config.WORK_DIR, Path(base)
-            try:
-                with own_work_dir():
-                    own = config.WORK_DIR
-                    assert not left.exists(), "a killed server's working files were left"
-                    assert (used / "x.zarr").is_dir(), "a running server's working files were removed"
-                    assert own.parent == Path(base) and os.environ["SDS_WORK_DIR"] == str(own)
-                assert config.WORK_DIR == Path(base) and not own.exists(), "the server left its own working files"
-            finally:
-                config.WORK_DIR = before
-            assert other.is_dir()
-        finally:
-            running.kill()
-            running.wait()
-    print("[ok] a server clears the working files of one that was killed, not of one that runs, and its own")
-
-
 def fetch_arrow(client, sid, field):
     resp = client.get(f"/api/sessions/{sid}/data/{field}")
     assert resp.status_code == 200, f"{field}: {resp.text}"
@@ -1616,6 +1575,47 @@ def wait_for_gate(gate, timeout=60):
     while not os.path.exists(gate):
         assert time.time() < deadline, "the job never reached its worker"
         time.sleep(0.05)
+
+
+def run_work_dir_flow():
+    """A server clears the working files of one that was killed, never of one that runs, and
+    its own when it stops."""
+    import signal
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    from app.workdir import own_work_dir
+
+    server = ("import time; from app.config import config; from app.workdir import own_work_dir\n"
+              "with own_work_dir():\n (config.WORK_DIR / 'x.zarr').mkdir(); print(config.WORK_DIR, flush=True); time.sleep(600)")
+    with tempfile.TemporaryDirectory() as base:
+        def start():
+            process = subprocess.Popen([sys.executable, "-c", server], stdout=subprocess.PIPE, text=True,
+                                       cwd=os.path.dirname(os.path.abspath(__file__)), env={**os.environ, "SDS_WORK_DIR": base})
+            return process, Path(process.stdout.readline().strip())
+
+        (killed, left), (running, used) = start(), start()
+        other = Path(base, "tmpother.zarr")  # not a server's
+        other.mkdir()
+        try:
+            killed.send_signal(signal.SIGKILL)
+            killed.wait()
+            assert (left / "x.zarr").is_dir() and left != used
+            before, config.WORK_DIR = config.WORK_DIR, Path(base)
+            try:
+                with own_work_dir():
+                    own = config.WORK_DIR
+                    assert not left.exists(), "a killed server's working files were left"
+                    assert (used / "x.zarr").is_dir(), "a running server's working files were removed"
+                    assert own.parent == Path(base) and os.environ["SDS_WORK_DIR"] == str(own)
+                assert config.WORK_DIR == Path(base) and not own.exists(), "the server left its own working files"
+            finally:
+                config.WORK_DIR = before
+            assert other.is_dir()
+        finally:
+            running.kill()
+            running.wait()
+    print("[ok] a server clears the working files of one that was killed, not of one that runs, and its own")
 
 
 def run_killed_worker_flow(client):
