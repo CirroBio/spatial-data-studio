@@ -1,28 +1,34 @@
 // A chart figure drawn from the result it was saved over: a volcano from a comparison,
 // a heatmap from neighborhood enrichment, stacked bars from a composition.
-import { useEffect, useRef, useState } from 'react';
-import type { AsyncReadable } from '@zarrita/storage';
-import { downloadBlob } from '@cirrobio/spatial-viewer';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { downloadBlob, type CheckpointHandle } from '@cirrobio/spatial-viewer';
 import { Heatmap } from '../charts/Heatmap';
 import { StackedBars } from '../charts/StackedBars';
 import { Volcano } from '../charts/Volcano';
 import { describeError } from '../cirro/session';
 import { useSize } from '../lib/useSize';
-import { effectOf } from '../reports/effect';
+import { useEffectSize } from '../reports/effect';
 import { geneTestsOf, matrixOf, readDataFrame, type DataFrame } from '../reports/store';
+import { storeOf } from '../workbench/workbench';
 import { fileStem, pngBlob, standaloneSvg, svgBlob } from './export';
 import type { ChartSpec, FigureSpec } from './spec';
 
-function Chart({ chart, df, marks, width }: { chart: ChartSpec; df: DataFrame; marks: DataFrame | null; width: number }) {
-  if (chart.type === 'volcano') {
-    const effect = effectOf(geneTestsOf(df), { cutoffs: chart, scale: chart.scale });
-    return (
-      <>
-        {effect.fault && <p className="notice notice-warning">{effect.fault} Then save the figure again.</p>}
-        <Volcano points={effect.tests} cutoffs={{ ...chart, logfc: effect.cutoff }} axis={effect} width={width} height={Math.round(width * 0.72)} />
-      </>
-    );
-  }
+function VolcanoFigure({ chart, df, width, wbKey, handle }: {
+  chart: Extract<ChartSpec, { type: 'volcano' }>; df: DataFrame; width: number; wbKey: string; handle: CheckpointHandle;
+}) {
+  const effect = useEffectSize(wbKey, handle, useMemo(() => geneTestsOf(df), [df]), { cutoffs: chart, scale: chart.scale });
+  return (
+    <>
+      {effect.fault && <p className="notice notice-warning">{effect.fault} Then save the figure again.</p>}
+      <Volcano points={effect.tests} cutoffs={{ ...chart, logfc: effect.cutoff }} axis={effect} width={width} height={Math.round(width * 0.72)} />
+    </>
+  );
+}
+
+function Chart({ chart, df, marks, width, wbKey, handle }: {
+  chart: ChartSpec; df: DataFrame; marks: DataFrame | null; width: number; wbKey: string; handle: CheckpointHandle;
+}) {
+  if (chart.type === 'volcano') return <VolcanoFigure chart={chart} df={df} width={width} wbKey={wbKey} handle={handle} />;
   if (chart.type === 'heatmap') {
     // A square table of groups against the same groups (neighborhood enrichment) names
     // its columns by its index, and draws them in the index's order: `Object.keys` puts
@@ -46,7 +52,7 @@ function Chart({ chart, df, marks, width }: { chart: ChartSpec; df: DataFrame; m
   return <p className="muted">This figure's chart type isn't drawn by this version of the app.</p>;
 }
 
-export function ChartFigure({ spec, store, table }: { spec: FigureSpec; store: Required<AsyncReadable>; table: string }) {
+export function ChartFigure({ spec, wbKey, handle }: { spec: FigureSpec; wbKey: string; handle: CheckpointHandle }) {
   const [tables, setTables] = useState<{ df: DataFrame; marks: DataFrame | null } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const ref = useRef<HTMLDivElement>(null);
@@ -57,12 +63,14 @@ export function ChartFigure({ spec, store, table }: { spec: FigureSpec; store: R
   useEffect(() => {
     if (!resultPath) return;
     let live = true;
+    const store = storeOf(wbKey);
+    const table = handle.tableKey;
     Promise.all([readDataFrame(store, table, resultPath), marksPath ? readDataFrame(store, table, marksPath) : null])
       .then(([df, marks]) => live && setTables({ df, marks }), (e: unknown) => live && setProblem(describeError(e)));
     return () => {
       live = false;
     };
-  }, [store, table, resultPath, marksPath]);
+  }, [wbKey, handle, resultPath, marksPath]);
   const [exporting, setExporting] = useState(false);
   // The chart as it is drawn here, at the width the figure was kept at. No PDF: the PDF
   // writer loses the labels' halos and with them the labels, and the SVG is the vector copy.
@@ -99,7 +107,7 @@ export function ChartFigure({ spec, store, table }: { spec: FigureSpec; store: R
         )}
       </header>
       {problem && <p className="notice notice-danger">{problem}</p>}
-      {chart && tables && width > 0 && <Chart chart={chart} df={tables.df} marks={tables.marks} width={Math.min(width, 720)} />}
+      {chart && tables && width > 0 && <Chart chart={chart} df={tables.df} marks={tables.marks} width={Math.min(width, 720)} wbKey={wbKey} handle={handle} />}
     </div>
   );
 }

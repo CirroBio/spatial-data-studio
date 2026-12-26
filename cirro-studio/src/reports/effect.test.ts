@@ -99,6 +99,15 @@ describe('a result an earlier version kept', () => {
     expect(gene(effect.tests, 0).logfc).toBeCloseTo(Math.log2(inside / outside), 4);
   });
 
+  it('is known by the dataset\'s values where its means don\'t tell', async () => {
+    const tests = await kept(intensity);
+    expect(effectOf(tests, { cutoffs }).fault).toBeNull();
+    const effect = effectOf(tests, { cutoffs }, widenRange(NO_RANGE, cscFromDense(intensity)));
+    expect(effect.fault).toMatch(/far too large/);
+    const [inside, outside] = means(intensity, 0, 0);
+    expect(gene(effect.tests, 0).logfc).toBeCloseTo(Math.log2(inside / outside), 4);
+  });
+
   it('is left as it was when its means could be of logged values', async () => {
     const tests = await kept(intensity.map((row) => row.map((v) => Math.log1p(v))));
     expect(effectOf(tests, { cutoffs })).toMatchObject({ tests, fault: null, label: 'log2FC', cutoff: 1 });

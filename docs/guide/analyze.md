@@ -269,7 +269,7 @@ makes it.
 
 **Marker genes** and **Compare groups** count every cell as independent. Neighboring cells
 are alike, and one section is one sample however many cells it has, so with many cells
-even small differences get a tiny p-value. Judge a gene by its fold change and by the share
+even small differences get a tiny p-value. Judge a gene by the size of its difference and by the share
 of cells that express it, and compare several samples before saying that a condition
 changes it: in Python, by summing each sample's counts first (a *pseudobulk* test). The
 markers of clusters found from the same genes are also sure to differ, because the genes

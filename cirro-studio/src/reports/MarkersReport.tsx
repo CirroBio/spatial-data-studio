@@ -113,7 +113,7 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
   }, [handle, column, groups, version, filter]);
 
   const kept = useMemo(() => geneTestsOf(table, table.columns.gene as string[]), [table]);
-  const effect = useEffectSize(wb, handle, kept, result.meta.summary as unknown as MarkersSummary);
+  const effect = useEffectSize(wb.key, handle, kept, result.meta.summary as unknown as MarkersSummary);
   const { tests } = effect;
   const columns = useMemo(() => tableColumns(effect), [effect]);
   // The table shows a group at a time; its file holds every group's, one after another.

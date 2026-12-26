@@ -39,7 +39,7 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
   const displays = useDisplays(wb.key, wb.handle);
   const tissue = useTissue(wb, displays.spatial?.encoding.coords ?? 'obsm:spatial');
   const kept = useMemo(() => geneTestsOf(table), [table]);
-  const effect = useEffectSize(wb, handle, kept, result.meta.summary as CompareSummary);
+  const effect = useEffectSize(wb.key, handle, kept, result.meta.summary as CompareSummary);
   const { tests } = effect;
   const higher = useMemo(() => {
     const passing = tests.filter((t) => t.padj < cutoffs.padj && Math.abs(t.logfc) >= effect.cutoff);
