@@ -202,6 +202,22 @@ key_added
 
         return run_compute(session, mutate)
 
+    def earlier_fault(self, adata, params: dict) -> bool:
+        if not params.get("shrink", True):
+            return False
+        tested, ref = ((params.get(p) or "").strip() for p in ("tested_level", "ref_level"))
+        levels = _condition_levels(adata, params["condition_key"])
+        if not tested and not ref and len(levels) == 2:
+            ref, tested = sorted(levels)
+        return not {tested, ref} <= set(levels) or levels[0] != ref
+
+
+def _condition_levels(adata, condition_key: str) -> list[str]:
+    """The condition's levels in the column's order, by name for text; none without the column."""
+    if condition_key not in adata.obs.columns:
+        return []
+    return list(map(str, adata.obs[condition_key].astype("category").cat.categories))
+
 
 def _wrong_way_round(adata, stored: dict) -> str | None:
     """Failure message for a result saved before revision 2 whose fold changes are not
@@ -211,9 +227,7 @@ def _wrong_way_round(adata, stored: dict) -> str | None:
         return None
     condition_key, tested, ref = map(str, stored["contrast"])
     run_again = "Its p-values are right. Run 'Pseudobulk DE (DESeq2)' again."
-    levels = []
-    if condition_key in adata.obs.columns:
-        levels = list(map(str, adata.obs[condition_key].astype("category").cat.categories))
+    levels = _condition_levels(adata, condition_key)
     if not {tested, ref} <= set(levels):
         return ("this result was saved by an earlier version, which could give fold changes against the wrong "
                 f"condition, and '{condition_key}' doesn't say whether these are. {run_again}")

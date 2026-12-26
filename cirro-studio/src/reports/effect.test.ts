@@ -134,7 +134,7 @@ describe('what the tested values are', () => {
   const counts = matrix(intensity.map((row) => row.map(Math.round)));
 
   /** A test over `m`, then what the task settles on; `answer` is the button pressed if it asks. */
-  async function settled(m: ExpressionMatrix, answer?: string): Promise<{ scale: ValueScale; asked: boolean; again: ValueScale }> {
+  async function settled(m: ExpressionMatrix, answer?: string): Promise<{ scale: ValueScale; asked: boolean; question: string; again: ValueScale }> {
     const blocks = heldBlocks(m);
     await markers(blocks);
     const box = document.createElement('div');
@@ -150,11 +150,12 @@ describe('what the tested values are', () => {
       void ask.settle(blocks).then((s) => { scale = s; });
     });
     const asked = scale === null;
+    const question = box.textContent!;
     if (asked) await act(async () => [...box.querySelectorAll('button')].find((b) => b.textContent === answer)!.click());
     expect(box.querySelector('button')).toBeNull();
     const again = await ask!.settle(blocks);
     act(() => root.unmount());
-    return { scale: scale!, asked, again };
+    return { scale: scale!, asked, question, again };
   }
 
   it('is plain for counts, scaled values and large ones', async () => {
@@ -186,14 +187,25 @@ describe('what the tested values are', () => {
     expect(gene(onScale(tests[0], scale), 0).logfc).toBeCloseTo(2, 0);
     // Neither does a record of a natural log hold for them.
     uns = ['log1p'];
-    expect(await settled(matrix(bright), 'Log2')).toMatchObject({ asked: true });
+    const again = await settled(matrix(bright), 'Log2');
+    expect(again.asked).toBe(true);
+    expect(again.question).toContain('records a natural log, but its highest values are too large for one');
+    expect(again.question).not.toContain('doesn\'t say');
+  });
+
+  it('is asked when the store records a log to another base', async () => {
+    uns = ['log1p'];
+    base = '10';
+    const { asked, question } = await settled(logNormalize(counts), 'Not sure');
+    expect(asked).toBe(true);
+    expect(question).toContain('records a log-transform that is neither natural log nor log2');
   });
 
   it('is asked, once, when the store doesn\'t say', async () => {
     const dim = matrix(intensity.map((row) => row.map((v) => v / 10)));
-    expect(await settled(dim, 'Not log-transformed')).toEqual({ scale: 'linear', asked: true, again: 'linear' });
-    expect(await settled(logNormalize(counts), 'Natural log')).toEqual({ scale: 'log', asked: true, again: 'log' });
-    expect(await settled(dim, 'Not sure')).toEqual({ scale: 'difference', asked: true, again: 'difference' });
+    expect(await settled(dim, 'Not log-transformed')).toMatchObject({ scale: 'linear', asked: true, again: 'linear', question: expect.stringContaining('doesn\'t say') });
+    expect(await settled(logNormalize(counts), 'Natural log')).toMatchObject({ scale: 'log', asked: true, again: 'log' });
+    expect(await settled(dim, 'Not sure')).toMatchObject({ scale: 'difference', asked: true, again: 'difference' });
   });
 
   it('is settled over every block of genes, not the first', async () => {

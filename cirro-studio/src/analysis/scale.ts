@@ -9,6 +9,8 @@ import type { GeneTest } from './rankGenes';
  * meaning. */
 export type ValueScale = Logged | 'linear' | 'difference';
 export type Logged = 'log' | 'log2';
+/** The log a dataset records: `other` is to a base the fold changes here don't allow for. */
+export type RecordedLog = Logged | 'other';
 
 // The log of a million: no log-transformed count or intensity is above it.
 const MAX_LOG: Record<Logged, number> = { log: Math.log1p(1e6), log2: Math.log2(1 + 1e6) };
@@ -27,10 +29,10 @@ export function widenRange({ lowest, highest }: ValueRange, { data }: Pick<Expre
 
 /** What values in that range must be, given the log their dataset records, if it does; null
  * when they could be more than one. */
-export function scaleOf({ lowest, highest }: ValueRange, recorded: Logged | null): ValueScale | null {
+export function scaleOf({ lowest, highest }: ValueRange, recorded: RecordedLog | null): ValueScale | null {
   if (lowest < 0) return 'difference';
   if (highest > MAX_LOG.log2) return 'linear';
-  return recorded && highest <= MAX_LOG[recorded] ? recorded : null;
+  return recorded && recorded !== 'other' && highest <= MAX_LOG[recorded] ? recorded : null;
 }
 
 // Keeps a gene that one side has none of from an infinite fold change, as scanpy does.

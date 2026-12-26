@@ -45,12 +45,17 @@ export function computeFault(h: HistEntry, levels: ConditionLevels): string | nu
   return h.status === 'completed' && isEarlier(h) ? FAULTS[keyOf(h)]?.(h, levels) ?? null : null;
 }
 
+// Where each step keeps its result when `key_added` is left blank.
+const DEFAULT_KEY: Record<string, string> = {
+  [PSEUDOBULK]: 'pseudobulk_de', 'custom.milo_differential_abundance': 'milo', 'custom.region_feature_kruskal': 'region_kruskal',
+};
+
 /** The same for a figure drawn from such a step's result, which it names by `key_added`. */
 export function plotFault(plot: PlotEntry, { compute_history }: AppState, levels: ConditionLevels): string | null {
   if (plot.status !== 'drawn' || !keyOf(plot).endsWith('_plot')) return null;
   const computeKey = keyOf(plot).slice(0, -'_plot'.length);
-  const isDrawn = (key: unknown) => key == null || plot.params.key_added == null || key === plot.params.key_added;
-  const runs = compute_history.filter((h) => keyOf(h) === computeKey && isDrawn(h.params.key_added) && h.status === 'completed');
+  const resultKey = ({ params }: HistEntry | PlotEntry) => params.key_added || DEFAULT_KEY[computeKey];
+  const runs = compute_history.filter((h) => keyOf(h) === computeKey && resultKey(h) === resultKey(plot) && h.status === 'completed');
   if (isEarlier(plot)) return runs.map((h) => computeFault(h, levels)).find((fault) => fault !== null) ?? null;
   // The pseudobulk plot step doesn't draw a result whose fold changes are wrong.
   return computeKey === PSEUDOBULK || !runs.length ? null : computeFault(runs[runs.length - 1], levels);

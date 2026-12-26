@@ -67,6 +67,7 @@ describe('plotFault', () => {
   it('says of a figure what is wrong with the result it was drawn from', () => {
     expect(plotFault(drawn(), history(wrong), BY_NAME)).toMatch(/are reversed/);
     expect(plotFault(drawn({ params: {} }), history(wrong), BY_NAME)).toMatch(/are reversed/);
+    expect(plotFault(drawn({ params: { key_added: '' } }), history(wrong), BY_NAME)).toMatch(/are reversed/);
     expect(plotFault(drawn({ params: { key_added: 'other' } }), history(wrong), BY_NAME)).toBeNull();
     expect(plotFault(drawn({ status: 'invalidated' }), history(wrong), BY_NAME)).toBeNull();
   });

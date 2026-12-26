@@ -12,7 +12,7 @@ import {
   IDENTITY, autoDisplays, cellIndexOf, deriveSidecar, elementTransforms, invert,
   multiply, reconcileImage, transformToAffine, UnrenderableStoreError, type Affine3, type Contents,
 } from './plainSpatialData';
-import { openCheckpoint, openCheckpointStore, uniformScale } from './checkpointSource';
+import { levelsAsPandas, openCheckpoint, openCheckpointStore, uniformScale } from './checkpointSource';
 
 const PX_PER_UM = 4.7;
 const xy = (name: string) => ({ name, axes: [{ name: 'x' }, { name: 'y' }] });
@@ -49,8 +49,8 @@ function setStrings(store: Map<string, Uint8Array>, path: string, values: string
 
 /** A minimal consolidated Zarr v3 SpatialData store, in memory. Without a table it is an
  *  image that has not been segmented yet: no tables group at all. With `sidecar`, a store
- *  the app saved. */
-async function plainStore({ withTable = true, sidecar, geneIndex = '_index' }: { withTable?: boolean; sidecar?: Record<string, unknown>; geneIndex?: string } = {}) {
+ *  the app saved. `text` adds text columns, a null making one AnnData's nullable kind. */
+async function plainStore({ withTable = true, sidecar, geneIndex = '_index', text = {} }: { withTable?: boolean; sidecar?: Record<string, unknown>; geneIndex?: string; text?: Record<string, (string | null)[]> } = {}) {
   const store = new Map<string, Uint8Array>();
   const root = zarr.root(store);
   await zarr.create(root, { attributes: { spatialdata_attrs: { version: '0.2' } } });
@@ -68,6 +68,17 @@ async function plainStore({ withTable = true, sidecar, geneIndex = '_index' }: {
     const codes = await zarr.create(root.resolve('tables/table/obs/cluster/codes'), { shape: [2], chunkShape: [2], dtype: 'int8' });
     await zarr.set(codes, null, { data: new Int8Array([1, 0]), shape: [2], stride: [1] });
     setStrings(store, 'tables/table/obs/barcode', ['AAAC', 'AAAG']);
+    for (const [name, values] of Object.entries(text)) {
+      const path = `tables/table/obs/${name}`;
+      if (!values.includes(null)) {
+        setStrings(store, path, values as string[]);
+        continue;
+      }
+      await zarr.create(root.resolve(path), { attributes: { 'encoding-type': 'nullable-string-array' } });
+      setStrings(store, `${path}/values`, values.map((v) => v ?? ''));
+      const mask = await zarr.create(root.resolve(`${path}/mask`), { shape: [values.length], chunkShape: [values.length], dtype: 'bool' });
+      await zarr.set(mask, null, { data: new zarr.BoolArray(values.map((v) => v === null)), shape: [values.length], stride: [1] });
+    }
     await zarr.create(root.resolve('tables/table/var'), { attributes: { 'column-order': [], _index: geneIndex } });
     setStrings(store, `tables/table/var/${geneIndex}`, ['ACTA2', 'EPCAM']);
     const spots = await zarr.create(root.resolve('tables/table/obsm/spatial'), { shape: [2, 2], chunkShape: [2, 2], dtype: 'float64' });
@@ -347,6 +358,27 @@ describe('openCheckpointStore', () => {
     expect(await handle.countGroups('cell_id')).toBeNull();
     expect(await handle.countGroups('barcode')).toBeNull();
     expect(keys()).toEqual([]);
+  });
+
+  it("gives a text column's levels by name, as pandas has them, and draws them in row order", async () => {
+    const text = {
+      case_control: ['control', 'case', 'control'], treated_control: ['treated', 'control', 'treated'],
+      capital: ['case', 'Control', 'case'], blank: ['WT', '', 'KO'], missing: ['WT', null, 'KO'],
+    };
+    const { source } = await openCheckpointStore((await plainStore({ text })).raw, 'text');
+    const read = async (name: string) => {
+      const table = await source.getFieldData(`obs:${name}`);
+      return { drawn: JSON.parse(table.schema.metadata.get('categories')!), levels: levelsAsPandas(table) };
+    };
+    // The levels are `pd.Series(values).astype("category").cat.categories`.
+    expect(await read('case_control')).toEqual({ drawn: ['control', 'case'], levels: ['case', 'control'] });
+    expect(await read('treated_control')).toEqual({ drawn: ['treated', 'control'], levels: ['control', 'treated'] });
+    expect(await read('capital')).toEqual({ drawn: ['case', 'Control'], levels: ['Control', 'case'] });
+    expect(await read('blank')).toEqual({ drawn: ['WT', '', 'KO'], levels: ['', 'KO', 'WT'] });
+    expect(await read('missing')).toEqual({ drawn: ['WT', 'NaN', 'KO'], levels: ['KO', 'WT'] });
+    // A categorical has an order of its own, and a number none.
+    expect((await read('cluster')).levels).toEqual(['tumor', 'stroma', 'immune']);
+    expect(levelsAsPandas(await source.getFieldData('obs:cell_id'))).toBeNull();
   });
 
   it('reads gene names once the coordinates have landed, and once for everyone who asks', async () => {

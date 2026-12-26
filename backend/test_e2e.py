@@ -449,17 +449,33 @@ def run_pseudobulk_acceptance_flow(client):
         plot = MANAGER.get(sid).app_state["plots"][-1]
         assert wait_job(client, sid, plot["id"])["status"] == "drawn"
         assert not any(warned(tool) for tool in ("get_session", "list_jobs", "list_plots"))
-        del plot["library_versions"]["custom.pseudobulk_deseq2_plot"]
+        # An earlier version ran it with shrinkage, against the condition's first level, which
+        # is right while that is the reference.
+        cells = MANAGER.get(sid).active_table().obs
+        by_name, reversed_order = (cells["condition"].astype("category").cat.reorder_categories(order)
+                                   for order in (["control", "treated"], ["treated", "control"]))
+        run = MANAGER.get(sid).app_state["compute_history"][-1]
+        del plot["library_versions"]["custom.pseudobulk_deseq2_plot"], run["library_versions"]["custom.pseudobulk_deseq2"]
+        cells["condition"] = by_name
+        assert not any(warned(tool) for tool in ("get_session", "list_jobs", "list_plots"))
+        cells["condition"] = reversed_order
+        run["params"]["shrink"] = False
+        assert not any(warned(tool) for tool in ("get_session", "list_jobs", "list_plots"))
+        run["params"]["shrink"] = True
+        # The plot reads the default key when it names none.
+        plot["params"] = {**plot["params"], "key_added": None}
         assert all(warned(tool) for tool in ("get_session", "list_jobs", "list_plots"))
         assert warned("get_job", job_id=plot["id"]) and warned("view_plot", plot_id=plot["id"])
+        cells["condition"] = by_name
         assert client.post(f"/api/sessions/{sid}/plots/{plot['id']}/redraw").status_code == 200
         assert wait_job(client, sid, plot["id"])["status"] == "drawn"
         assert plot["library_versions"]["custom.pseudobulk_deseq2_plot"] == "2", plot["library_versions"]
         assert not warned("view_plot", plot_id=plot["id"])
-        # Unless what it draws is an earlier version's result.
-        del MANAGER.get(sid).app_state["compute_history"][-1]["library_versions"]["custom.pseudobulk_deseq2"]
+        cells["condition"] = reversed_order
         assert warned("view_plot", plot_id=plot["id"])
-        print("[ok] the assistant is warned of what an earlier version ran or drew, and of nothing else")
+        cells["condition"] = by_name
+        run["library_versions"]["custom.pseudobulk_deseq2"] = "2"
+        print("[ok] the assistant is warned of an earlier version's result where it is wrong, and only there")
 
         stored = MANAGER.get(sid).active_table().uns["pseudobulk_de"]
         assert list(stored["contrast"]) == ["condition", "treated", "control"], stored["contrast"]
@@ -916,6 +932,11 @@ def wait_job(client, sid, job_id, timeout=180):
             return js
         time.sleep(0.5)
     raise TimeoutError(f"job {job_id} did not finish")
+
+
+def job_log(client, sid, job_id):
+    """What a job left to read, the reason when it failed: its status alone doesn't say."""
+    return client.get(f"/api/sessions/{sid}/jobs/{job_id}/log").text
 
 
 def fetch_arrow(client, sid, field):
@@ -3202,7 +3223,7 @@ def run_filter_reshape_flow(client):
     out = os.path.join(str(config.DATA_DIR), "filter_reshape_session.zarr.zip")
     sv = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()
     js = wait_job(client, sid, sv["job_id"])
-    assert js["status"] == "completed", f"save after filter failed: {js.get('error')}"
+    assert js["status"] == "completed", f"save after filter failed: {job_log(client, sid, js['job_id'])}"
     print(f"[ok] saved filtered session (write validation passed)")
     assert client.delete(f"/api/sessions/{sid}").status_code == 200
 
@@ -3881,7 +3902,7 @@ def run_filter_rank_genes_save_flow(client):
         sv = client.post(f"/api/sessions/{sid}/save", json={"path": path}).json()
         js = wait_job(client, sid, sv["job_id"])
         assert js["status"] == "completed", \
-            f"save after filter_rank_genes_groups failed: {js.get('error')}"
+            f"save after filter_rank_genes_groups failed: {job_log(client, sid, js['job_id'])}"
 
     sid = new_session(client, DATA)  # visium_hne carries obs['leiden']
     rank_and_filter(sid)
@@ -4307,7 +4328,7 @@ def run_cosmx_empty_fov_save_flow(client):
         out = os.path.join(staging, "empty_fov.zarr.zip")
         sv = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()
         js = wait_job(client, sid, sv["job_id"])
-        assert js["status"] == "completed", f"save with an emptied FOV failed: {js.get('error')}"
+        assert js["status"] == "completed", f"save with an emptied FOV failed: {job_log(client, sid, js['job_id'])}"
         reopened = new_session(client, out)
         back = MANAGER.get(reopened)
         assert set(transform.region_names(back.active_table())) == kept
