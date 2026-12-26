@@ -973,7 +973,7 @@ class Session:
         (`save_request.require_save_path`), before mutating anything."""
         include, levels = payload.get("include"), payload.get("levels")
         slots = payload.get("slots")
-        with self.lock.reading():
+        with self.manager.checkpoint_write(), self.lock.reading():
             written = self._write_checkpoint(payload["path"], payload.get("hash_name", False),
                                              include=include, levels=levels, slots=slots,
                                              figures=self.figures_to_persist(payload.get("figures")))

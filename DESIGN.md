@@ -2364,9 +2364,13 @@ corollary: this one process is a single point of failure.
 - **RAM-backed working set (`WORK_DIR`).** The live session working set — the unpacked
   `.zarr.zip` extract dir and the per-session normalized raster caches — lives under
   `WORK_DIR` (`SDS_WORK_DIR`, default the system temp dir), in a folder of the server's own
-  (`app/workdir.py`). The server holds a lock on that folder while it runs and removes it
-  when it stops. A crash or a kill leaves the folder without its lock, and the next server to
-  start there removes it, never one whose server is still running. Point it at a tmpfs mount and
+  (`app/workdir.py`). The server locks a marker file in that folder while it runs, and removes
+  the folder when it stops, after any checkpoint write in progress. A crash or a kill leaves
+  the folder without its lock, and the next server to start there removes it. Locks may not
+  reach another machine that shares the folder (one mounted into Docker's virtual machine, a
+  network drive), so the folder's name carries the running kernel's boot id and a server
+  clears only its own kernel's. What it can't be sure of it leaves: folders with no marker,
+  those from before the machine restarted, and those of a server that got no lock. Point it at a tmpfs mount and
   set `SDS_WORK_DIR_IN_RAM=1` to hold that working set in RAM, so tile/chunk reads are
   served from memory instead of disk. tmpfs pages count against the cgroup limit but not
   process RSS, so the admission math adds the current `WORK_DIR` usage to the app's

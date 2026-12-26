@@ -58,6 +58,8 @@ async def lifespan(app: FastAPI):
             finally:
                 sampler.cancel()
                 PREWARM.stop()
+                # A save reads the working files that own_work_dir is about to remove.
+                await in_executor(get_manager().stop)
 
 
 def _submit_prewarm_tasks():

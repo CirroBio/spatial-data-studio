@@ -2,6 +2,7 @@
 80% boundary check (§11.3), lasso subset → child session (§8), and the resource
 sampler (§11.3). One shared process; one worker thread per session.
 """
+import contextlib
 import copy
 import os
 import threading
@@ -34,6 +35,8 @@ class SessionManager:
     def __init__(self, registry):
         self.registry = registry
         self.sessions: dict[str, Session] = {}
+        self._writes = 0  # checkpoints being written, see checkpoint_write
+        self._writes_changed = threading.Condition()
         self._creating = threading.Lock()
         self._proc = psutil.Process()
         # Cache of Process handles for the CPU rollup (see _cpu_pct): the API process
@@ -332,6 +335,27 @@ class SessionManager:
         self.close(parent.id, save=False, reason="subset")
         return child
 
+    # ---- stop -------------------------------------------------------------
+    @contextlib.contextmanager
+    def checkpoint_write(self):
+        """Held around each checkpoint write, which reads the working files, so that `stop`
+        can wait for it."""
+        with self._writes_changed:
+            self._writes += 1
+        try:
+            yield
+        finally:
+            with self._writes_changed:
+                self._writes -= 1
+                self._writes_changed.notify_all()
+
+    def stop(self) -> None:
+        """Take no more jobs, and return once no checkpoint is being written."""
+        for sess in list(self.sessions.values()):
+            sess.shutdown()
+        with self._writes_changed:
+            self._writes_changed.wait_for(lambda: not self._writes)
+
     # ---- close / evict ----------------------------------------------------
     def close(self, sid: str, save: bool = False, reason: str = "closed"):
         sess = self.sessions.pop(sid, None)
@@ -344,7 +368,7 @@ class SessionManager:
         # write lock.
         sess.shutdown()
         try:
-            with sess.lock.writing():
+            with self.checkpoint_write(), sess.lock.writing():
                 # A session whose load is still in flight or errored has no object worth
                 # saving (none yet, or one half-adopted when the failure struck) even
                 # though store_path is set, and the on-disk checkpoint is already its
