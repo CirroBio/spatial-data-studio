@@ -3,13 +3,13 @@
 // group, the tissue they draw thumbnails of, and the actions that reach back into the data
 // (color the tissue, score a gene set) or keep a chart as a figure.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { downloadBlob, type CheckpointHandle, type ExpressionMatrix } from '@cirrobio/spatial-viewer';
+import { downloadBlob, worldToPixelAffine, type Affine, type CheckpointHandle, type ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { geneIndex } from '../analysis/matrix';
 import { LENS_PARAM, navigate } from '../app/route';
 import { formatCount, formatDate, plural, RemoveButton } from '../app/ui';
-import { TissueThumb, tissueOf, type Paint, type Tissue } from '../charts/TissueThumb';
+import { asSeen, TissueThumb, tissueOf, type Paint, type Tissue } from '../charts/TissueThumb';
 import { describeError } from '../cirro/session';
-import { showEmbedding, updateEncoding } from '../item/displayState';
+import { showEmbedding, updateEncoding, useDisplays } from '../item/displayState';
 import { freeName, readCoords, readGenes, readMatrix, type SamplesSummary } from '../tasks/data';
 import { JobStatus, writeObsColumn, type Column } from '../tasks/parts';
 import { useJob } from '../tasks/useJob';
@@ -218,10 +218,11 @@ export function showOnTissue(wbKey: string, colorBy: string) {
 // Cell positions, read once per dataset and field.
 const tissues = new Map<string, Promise<Tissue>>();
 
-/** The section the thumbnails draw, null until read. */
+/** The section the thumbnails draw, turned as the tissue view shows it; null until read. */
 export function useTissue(wb: Workbench, coords: string): Tissue | null {
-  const [tissue, setTissue] = useState<Tissue | null>(null);
+  const [read, setRead] = useState<{ tissue: Tissue; worldToImage: Affine | null } | null>(null);
   const handle = wb.handle;
+  const { image_layer: image, invert_x, invert_y } = useDisplays(wb.key, handle).spatial?.encoding ?? {};
   useEffect(() => {
     if (!handle) return;
     const key = `${wb.key}|${coords}`;
@@ -231,14 +232,16 @@ export function useTissue(wb: Workbench, coords: string): Tissue | null {
       tissues.set(key, pending);
       pending.catch(() => tissues.delete(key));
     }
+    // The canvas draws the cells in the frame of its image, or in their own when that can't be read.
+    const alignment = image ? handle.source.getImageInfo(image).then((info) => worldToPixelAffine(info.pixel_to_world), () => null) : null;
     let live = true;
     // A section that can't be read leaves the reports without thumbnails.
-    pending.then((t) => live && setTissue(t), () => undefined);
+    Promise.all([pending, alignment]).then(([tissue, worldToImage]) => live && setRead({ tissue, worldToImage }), () => undefined);
     return () => {
       live = false;
     };
-  }, [wb.key, handle, coords]);
-  return tissue;
+  }, [wb.key, handle, coords, image]);
+  return useMemo(() => read && asSeen(read.tissue, { invert_x, invert_y }, read.worldToImage), [read, invert_x, invert_y]);
 }
 
 /** One gene's expression in every cell, log1p of what is stored. */

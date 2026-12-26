@@ -3,10 +3,11 @@
 // section in grey, the group in its color) or how strongly a gene is expressed (the
 // canvas's viridis, over the bins that hold cells).
 import { useEffect, useRef } from 'react';
-import { VIRIDIS_CSS_STOPS } from '@cirrobio/spatial-viewer';
+import { applyAffineXy, VIRIDIS_CSS_STOPS, type Affine, type DisplayEncoding } from '@cirrobio/spatial-viewer';
 
 export interface Tissue {
-  // Interleaved x, y, as the tissue canvas draws them (y down).
+  // Interleaved x, y. A thumbnail draws x across and y down; `asSeen` turns the store's
+  // positions to match the tissue view.
   xy: Float32Array;
   bounds: [number, number, number, number];
 }
@@ -43,6 +44,17 @@ export function tissueOf(xy: Float32Array): Tissue {
   const tissue = { bounds: [x0, y0, x1, y1] } as Tissue;
   Object.defineProperty(tissue, 'xy', { value: xy, enumerable: false });
   return tissue;
+}
+
+/** The section turned as the tissue view shows it: in the frame of the image under it
+ * (`worldToImage`, null without one), y up unless the display inverts it. */
+export function asSeen(tissue: Tissue, { invert_x, invert_y }: Pick<DisplayEncoding, 'invert_x' | 'invert_y'>, worldToImage: Affine | null): Tissue {
+  const [a, b, c, d, e, f] = worldToImage ?? [1, 0, 0, 0, 1, 0];
+  const across = invert_x ? -1 : 1;
+  const down = invert_y ? 1 : -1;
+  const xy = tissue.xy.slice();
+  applyAffineXy([across * a, across * b, across * c, down * d, down * e, down * f], xy, xy.subarray(1), 2);
+  return tissueOf(xy);
 }
 
 const hexRgb = (hex: string) => {

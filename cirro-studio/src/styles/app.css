@@ -337,6 +337,14 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 /* Narrower than its tabs, the strip takes a second row rather than running past the frame,
    where its last tabs could not be reached (a scrolling strip would clip its menus). */
 .view-tabs { position: relative; z-index: 1; flex-wrap: wrap; min-width: 0; }
+/* Beside a drawer on a narrow window the bar can be narrower than the tools. They keep to a
+   row under the tabs, so they can run on below the closed drawers' own tabs, and break
+   into rows rather than run past the frame. */
+@media (max-width: 860px) {
+  .view-side { flex: 0 0 calc(100% + var(--tab-left) + var(--tab-right)); margin: 0 calc(-1 * var(--tab-right)) 0 calc(-1 * var(--tab-left)); }
+  .view-side > * { min-width: 0; }
+  .view-tools { flex-wrap: wrap; }
+}
 .view-tab, .view-tab-menu .topbar-button {
   font: inherit; font-weight: var(--sds-weight-medium); white-space: nowrap; padding: 4px var(--sds-space-3); border: 0; border-radius: 0;
   background: none; color: var(--sds-color-text-muted); cursor: pointer; transition: color 0.15s ease, background-color 0.15s ease;

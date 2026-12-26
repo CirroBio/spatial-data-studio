@@ -161,7 +161,10 @@ export function ViewFrame({ drawers, left, right, bar, main, sheet = false, barR
   barRoom?: number;
 }) {
   const insetRight = right ? drawers.inset.right : 0;
+  // How far the bar stops short of each edge for a closed drawer's tab.
+  const tabRoom = (side: Side) => (!drawers.open[side] && (side === 'left' || right) ? TAB_ROOM - GAP : 0);
   const style = {
+    '--tab-left': `${tabRoom('left')}px`, '--tab-right': `${tabRoom('right')}px`,
     '--drawer-left': `${drawers.widths.left}px`, '--drawer-right': `${drawers.widths.right}px`, '--drawer-gap': `${GAP}px`,
     '--inset-left': `${drawers.inset.left}px`, '--inset-right': `${insetRight}px`,
     '--bar-left': `${drawers.open.left ? drawers.inset.left + GAP : TAB_ROOM}px`,

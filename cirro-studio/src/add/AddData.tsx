@@ -4,6 +4,7 @@
 // project. The page writes the upload command for this Cirro and project, and links each
 // pipeline to Cirro's own form for it, where its input, options and cost are chosen.
 import { useEffect, useRef, useState } from 'react';
+import { APP_NAME } from '../app/appInfo';
 import { stageOf } from '../app/library';
 import { stepBack } from '../app/route';
 import { useStudio } from '../app/studio';
@@ -51,7 +52,10 @@ export default function AddData() {
   const { session, collection } = useStudio();
   const back = () => stepBack({ section: 'home' });
   if (!session || collection.access === 'read') {
-    return <div className="page-message"><p>You can only read this project, so nothing can be added to it. Choose a project you can add to.</p></div>;
+    let instead = 'Choose a project you can add to.';
+    if (!session) instead = 'To add your own data, log in to Cirro and choose a project you can add to.';
+    else if (!session.signedIn) instead = `To add your own data, sign in to the gallery and open ${APP_NAME} in a project you can add to.`;
+    return <div className="page-message"><p>You can only read this project, so nothing can be added to it. {instead}</p></div>;
   }
   const figures = stageOf('figures');
   return (

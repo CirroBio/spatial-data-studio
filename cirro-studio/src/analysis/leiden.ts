@@ -5,6 +5,7 @@
 // LeidenAlgorithm), where modularity is CPM with node weight = strength and resolution
 // γ / 2m. Several graphs over the same nodes are clustered at once by the sum of their
 // modularities (a multiplex partition, as leidenalg's and SpatialLeiden's).
+// The license of networkanalysis is in public/THIRD_PARTY_LICENSES.txt.
 import { relabelBySize } from './labels';
 import { silent, type Progress } from './progress';
 import { mulberry32, shuffle, type Random } from './random';

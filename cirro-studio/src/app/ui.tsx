@@ -1,5 +1,5 @@
 // Small shared pieces of UI: number formats, the popover, and the stage icons.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useClickOutside } from '@cirrobio/studio-ui';
 import type { StageId } from './library';
 
@@ -21,13 +21,32 @@ export function formatDate(iso: string): string {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-/** A button that opens a panel below it; Esc or a click outside closes it. */
+// The least room between an open panel and the window's sides.
+const PANEL_MARGIN = 12;
+
+/** A button that opens a panel below it, moved over where it would run past a side of the
+ * window; Esc or a click outside closes it. */
 export function Popover({ label, children, align = 'left', className = '' }: {
   label: ReactNode; children: (close: () => void) => ReactNode; align?: 'left' | 'right'; className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   useClickOutside(ref, () => setOpen(false), open);
+  // On every render, since a label that changes moves the panel with its button.
+  useLayoutEffect(() => {
+    if (!open) return;
+    const keepInWindow = () => {
+      const { style } = panel.current!;
+      style.translate = 'none';
+      const { left, right } = panel.current!.getBoundingClientRect();
+      const past = Math.min(0, document.documentElement.clientWidth - PANEL_MARGIN - right);
+      style.translate = `${Math.max(past, PANEL_MARGIN - left)}px`;
+    };
+    keepInWindow();
+    window.addEventListener('resize', keepInWindow);
+    return () => window.removeEventListener('resize', keepInWindow);
+  });
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -44,7 +63,7 @@ export function Popover({ label, children, align = 'left', className = '' }: {
       <button type="button" className="topbar-button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
         {label}
       </button>
-      {open && <div className={`popover-panel popover-${align}`}>{children(() => setOpen(false))}</div>}
+      {open && <div ref={panel} className={`popover-panel popover-${align}`}>{children(() => setOpen(false))}</div>}
     </div>
   );
 }

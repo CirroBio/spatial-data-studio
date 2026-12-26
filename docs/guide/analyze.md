@@ -286,8 +286,9 @@ column.
 The **Reports** menu over the view and the task drawer list every report kept here, and
 **Remove…** takes one out. A report draws only on what was kept and on data the app
 never changes, so it reads the same whenever it is opened. Picking a gene in a report
-maps it on a thumbnail of the tissue, and from there on the tissue itself; a report's
-chart can be saved as a figure.
+maps it on a thumbnail of the tissue, and from there on the tissue itself. The thumbnails
+are the same way round as the tissue view, and turn over with it when its axes are inverted
+in **Display**. A report's chart can be saved as a figure.
 
 ![A marker-gene report on the Xenium lung example: a dot plot of each cluster's strongest marker genes, beside the Marker genes task in the left drawer, with the unsaved changes listed along the bottom.](../images/web-app-report.jpg)
 
