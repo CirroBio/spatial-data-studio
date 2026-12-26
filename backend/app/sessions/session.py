@@ -1052,10 +1052,11 @@ class Session:
         multi-GB zip), then flip the saved-state bookkeeping and publish the job's
         terminal event. The callers have already checked the target path
         (`save_request.require_save_path`), before mutating anything."""
+        with self.lock.reading():
+            figures, warning = self.figures_to_persist(payload.get("figures"))
         include, levels = payload.get("include"), payload.get("levels")
         slots = payload.get("slots")
         with self.lock.reading():
-            figures, warning = self.figures_to_persist(payload.get("figures"))
             written = self._write_checkpoint(payload["path"], payload.get("hash_name", False),
                                              include=include, levels=levels, slots=slots,
                                              figures=figures)
