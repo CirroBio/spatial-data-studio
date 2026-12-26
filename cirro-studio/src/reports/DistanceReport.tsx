@@ -128,7 +128,7 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
     return { genes: shown.map((r) => r.gene), values };
   }, [means, rising, falling, rows, bands]);
   const [picked, setPicked] = useState<string | null>(null);
-  const values = usePickedGene(wb, picked);
+  const pickedGene = usePickedGene(wb, picked);
 
   const units = `${unit}s`;
   const heatW = Math.min(width - 2, HEAT_LABELS_W + bands.length * HEAT_CELL + 10);
@@ -163,10 +163,10 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
                 <figcaption className="muted">Distance to {from}, near to far</figcaption>
               </figure>
             )}
-            {values && picked && (
+            {pickedGene && picked && (
               <figure className="group-card-thumb">
-                <TissueThumb tissue={tissue} paint={{ kind: 'values', values }} width={THUMB_W} label={`${picked}, log1p`} />
-                <figcaption className="muted">{picked}, log1p · <button type="button" className="link-button" onClick={() => showOnTissue(wb.key, `X:${picked}`)}>Show on the tissue</button></figcaption>
+                <TissueThumb tissue={tissue} paint={{ kind: 'values', values: pickedGene.values }} width={THUMB_W} label={pickedGene.caption} />
+                <figcaption className="muted">{pickedGene.caption} · <button type="button" className="link-button" onClick={() => showOnTissue(wb.key, `X:${picked}`)}>Show on the tissue</button></figcaption>
               </figure>
             )}
           </div>

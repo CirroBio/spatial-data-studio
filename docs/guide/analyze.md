@@ -93,6 +93,9 @@ and numbers to `float32` precision, a missing value empty. Gene expression is no
   IDs, can't be compared. The report shows the
   volcano beside maps of where the two groups are, and each side's strongest genes.
 
+Both tests need to know what the values are to say how large a difference is; see
+[Fold changes, or differences in mean](#fold-changes-or-differences-in-mean).
+
 ### Tissue organization
 
 - **Spatial domains**: divides the tissue into regions by expression and location
@@ -223,6 +226,44 @@ used. **Composition** counts only the cells shown too. The analyses of clusters,
 distances, quality and spatial patterns use every cell, whatever is shown, and say so:
 leaving cells out would change which cells are neighbors. Marker genes leaves out a group
 with a single cell in the filter, and the report names it.
+
+### Fold changes, or differences in mean
+
+**Marker genes** and **Compare groups** rank cells the same way whatever the values are.
+How much higher a gene is depends on what they are:
+
+- **Counts** are normalized and log-transformed first, and the report gives log2 fold
+  changes.
+- **Log-transformed values** give log2 fold changes as they are.
+- **Values that were never log-transformed**, such as protein intensities, also give log2
+  fold changes: the ratio of the two means.
+- **Scaled values**, where each gene was set to a mean of zero and some values are below
+  it, have no fold change. The report gives the difference in mean instead, and calls a
+  gene higher in a group when its adjusted p passes and its mean is higher. There is no
+  cutoff on the size of the difference, so read down from the strongest.
+
+Counts, scaled values and large values are plain from the numbers. When they could be
+either, and the dataset has no record of a log-transform, the task asks you after the test.
+*Not sure* gives the difference in mean. The answer holds until you open another dataset,
+and the report says which it was.
+
+Versions up to 1.21.0 took every value that was not a count as log-transformed. On scaled
+values their reports found no markers, and on values that were never log-transformed their
+fold changes are far too large. Such a report, or a volcano saved from it, says so when
+you open it, and shows the difference in mean or the corrected fold change. One whose
+values could be either says that too. The table kept with the data and any file you
+downloaded still hold the old numbers: run the analysis again, and remove the old report.
+
+<details>
+<summary>How the values are told apart</summary>
+
+Values are counts when they are whole numbers that reach above 1, scaled when any is below
+zero, and not log-transformed when any is above 13.8, the natural log of a million. For
+the rest, the app looks for scanpy's record of a log-transform, `uns["log1p"]`. A
+log-transform is taken to be the natural log of 1 plus the value, as scanpy's `log1p`
+makes it.
+
+</details>
 
 ### Judge a gene test
 

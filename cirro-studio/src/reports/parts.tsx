@@ -4,7 +4,7 @@
 // (color the tissue, score a gene set) or keep a chart as a figure.
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { downloadBlob, worldToPixelAffine, type Affine, type CheckpointHandle, type ExpressionMatrix } from '@cirrobio/spatial-viewer';
-import { geneIndex } from '../analysis/matrix';
+import { geneIndex, mapValues } from '../analysis/matrix';
 import { LENS_PARAM, navigate } from '../app/route';
 import { formatCount, formatDate, plural, RemoveButton } from '../app/ui';
 import { asSeen, TissueThumb, tissueOf, type Paint, type Tissue } from '../charts/TissueThumb';
@@ -244,13 +244,12 @@ export function useTissue(wb: Workbench, coords: string): Tissue | null {
   return useMemo(() => read && asSeen(read.tissue, { invert_x, invert_y }, read.worldToImage), [read, invert_x, invert_y]);
 }
 
-/** One gene's expression in every cell, log1p of what is stored. */
-export function geneValues(matrix: ExpressionMatrix, gene: string): Float32Array | null {
+/** One gene's expression in every cell as a map shows it (`mapValues`), and what to call it. */
+export function geneValues(matrix: ExpressionMatrix, gene: string): { values: Float32Array; logged: boolean; caption: string } | null {
   const [g] = geneIndex(matrix, [gene]);
   if (g < 0) return null;
-  const values = new Float32Array(matrix.nCells);
-  for (let p = matrix.indptr[g]; p < matrix.indptr[g + 1]; p++) values[matrix.indices[p]] = Math.log1p(matrix.data[p]);
-  return values;
+  const { values, logged } = mapValues(matrix, g);
+  return { values, logged, caption: logged ? `${gene}, log1p` : gene };
 }
 
 /** A matrix that holds at least `genes`, null until read (or if the store has none). Keep
@@ -271,7 +270,7 @@ export function useGenes(wb: Workbench, genes: string[]): ExpressionMatrix | nul
 }
 
 /** One gene's values as `geneValues` gives them, null while none is picked or it is read. */
-export function usePickedGene(wb: Workbench, gene: string | null): Float32Array | null {
+export function usePickedGene(wb: Workbench, gene: string | null) {
   const matrix = useGenes(wb, useMemo(() => (gene ? [gene] : []), [gene]));
   return useMemo(() => (gene && matrix ? geneValues(matrix, gene) : null), [gene, matrix]);
 }

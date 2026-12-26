@@ -8,23 +8,20 @@ import { StackedBars } from '../charts/StackedBars';
 import { Volcano } from '../charts/Volcano';
 import { describeError } from '../cirro/session';
 import { useSize } from '../lib/useSize';
-import { GENE_TEST_COLUMN, matrixOf, readDataFrame, type DataFrame } from '../reports/store';
+import { effectOf } from '../reports/effect';
+import { geneTestsOf, matrixOf, readDataFrame, type DataFrame } from '../reports/store';
 import { fileStem, pngBlob, standaloneSvg, svgBlob } from './export';
 import type { ChartSpec, FigureSpec } from './spec';
 
-const num = (df: DataFrame, column: string) => {
-  const c = df.columns[column];
-  if (!c || Array.isArray(c)) throw new Error(`The result has no numeric column “${column}”.`);
-  return c as ArrayLike<number>;
-};
-
 function Chart({ chart, df, marks, width }: { chart: ChartSpec; df: DataFrame; marks: DataFrame | null; width: number }) {
   if (chart.type === 'volcano') {
-    const logfc = num(df, GENE_TEST_COLUMN.logfc);
-    const padj = num(df, GENE_TEST_COLUMN.padj);
-    const score = num(df, GENE_TEST_COLUMN.score);
-    const points = df.index.map((gene, i) => ({ gene, logfc: logfc[i], padj: padj[i], score: score[i] }));
-    return <Volcano points={points} cutoffs={chart} width={width} height={Math.round(width * 0.72)} />;
+    const effect = effectOf(geneTestsOf(df), { cutoffs: chart, scale: chart.scale });
+    return (
+      <>
+        {effect.fault && <p className="notice notice-warning">{effect.fault} Then save the figure again.</p>}
+        <Volcano points={effect.tests} cutoffs={{ ...chart, logfc: effect.cutoff }} axis={effect} width={width} height={Math.round(width * 0.72)} />
+      </>
+    );
   }
   if (chart.type === 'heatmap') {
     // A square table of groups against the same groups (neighborhood enrichment) names

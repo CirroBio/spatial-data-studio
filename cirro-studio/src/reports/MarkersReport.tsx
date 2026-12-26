@@ -13,14 +13,13 @@ import { groupsAmong, readGroups } from '../tasks/data';
 import { FORMATS, ResultTable, type Column } from '../tasks/parts';
 import type { Workbench } from '../workbench/workbench';
 import { cellsNotIndependent, DownloadCsv, FullTable, GENE_SET_SIZE, GroupCard, NO_COLOR, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue } from './parts';
+import { useEffectSize, type Effect, type GeneTestSummary } from './effect';
 import type { ReportProps } from './ReportView';
 import { geneTestsOf } from './store';
 
-export type MarkersSummary = {
+export type MarkersSummary = GeneTestSummary & {
   groups: string[];
   sizes: number[];
-  genes_tested: number;
-  cutoffs: { padj: number; logfc: number };
   // The filter the tested cells were in.
   filter?: CellFilter;
 };
@@ -28,22 +27,21 @@ export type MarkersSummary = {
 const SHOWN_MARKERS = 5;
 // More columns than this and the dot plot stops being read at a glance.
 const MAX_DOT_GENES = 80;
-const TABLE_COLUMNS: Column<GeneTest>[] = [
+const tableColumns = ({ label, detects }: Effect): Column<GeneTest>[] => [
   { key: 'gene', label: 'Gene' }, { key: 'score', label: 'Score', format: FORMATS.num },
-  { key: 'logfc', label: 'log2FC', format: FORMATS.num }, { key: 'padj', label: 'Adj. p', format: FORMATS.p },
-  { key: 'fracA', label: 'In group', format: FORMATS.pct }, { key: 'fracB', label: 'Others', format: FORMATS.pct },
+  { key: 'logfc', label, format: FORMATS.num }, { key: 'padj', label: 'Adj. p', format: FORMATS.p },
+  { key: 'fracA', label: detects ? 'In group' : 'Above zero in group', format: FORMATS.pct },
+  { key: 'fracB', label: detects ? 'Others' : 'Above zero in others', format: FORMATS.pct },
 ];
-// The table shows a group at a time; its file holds every group's, one after another.
-const CSV_COLUMNS: Column<GeneTest & { group: string }>[] = [{ key: 'group', label: 'Group' }, ...TABLE_COLUMNS];
 
-function MarkersCard({ wb, handle, column, within, label, size, total, color, tests, significant, tissue, member, unit }: {
+function MarkersCard({ wb, handle, column, within, label, size, total, color, tests, significant, effect, tissue, member, unit }: {
   wb: Workbench; handle: ReportProps['handle']; column: string; within: string; label: string; size: number; total: number; color: string;
-  tests: GeneTest[]; significant: GeneTest[]; tissue: Tissue | null; member: ((c: number) => boolean) | null;
+  tests: GeneTest[]; significant: GeneTest[]; effect: Effect; tissue: Tissue | null; member: ((c: number) => boolean) | null;
   unit: string;
 }) {
   const [gene, setGene] = useState<string | null>(null);
-  const values = usePickedGene(wb, gene);
-  const paint = useMemo((): Paint | null => (values ? { kind: 'values', values } : member ? { kind: 'group', member, color } : null), [values, member, color]);
+  const picked = usePickedGene(wb, gene);
+  const paint = useMemo((): Paint | null => (picked ? { kind: 'values', values: picked.values } : member ? { kind: 'group', member, color } : null), [picked, member, color]);
   // Ranks and means can disagree: a gene can rank high in a group while its mean there is
   // lower. Short of markers, the nearest are the genes that are at least higher here.
   const nearest = significant.length ? significant : tests.filter((t) => t.logfc > 0);
@@ -52,17 +50,17 @@ function MarkersCard({ wb, handle, column, within, label, size, total, color, te
   const shown = nearest.slice(0, SHOWN_MARKERS);
   return (
     <GroupCard label={label} color={color} size={size} share={`${((100 * size) / Math.max(total, 1)).toFixed(1)}%`} unit={unit}
-      tissue={tissue} paint={paint} thumbLabel={values ? `${gene} on the tissue` : undefined} caption={values ? `${gene}, log1p` : undefined}
+      tissue={tissue} paint={paint} thumbLabel={picked ? `${gene} on the tissue` : undefined} caption={picked?.caption}
       detail={(
         <table className="marker-mini">
-          <thead><tr><th>Gene</th><th>log2FC</th><th>Here · others</th></tr></thead>
+          <thead><tr><th>Gene</th><th>{effect.label}</th><th>{effect.detects ? 'Here · others' : 'Above zero: here · others'}</th></tr></thead>
           <tbody>
             {shown.map((t) => (
               <tr key={t.gene} aria-selected={gene === t.gene}>
                 <td><button type="button" className="link-button" onClick={() => setGene(gene === t.gene ? null : t.gene)}>{t.gene}</button></td>
                 <td>{FORMATS.num(t.logfc)}</td>
                 <td>
-                  <span className="frac-bars" title={`In ${pct(t.fracA)} of this group's ${unit}s and ${pct(t.fracB)} of the others`}>
+                  <span className="frac-bars" title={`${effect.detects ? 'In' : 'Above zero in'} ${pct(t.fracA)} of this group's ${unit}s and ${pct(t.fracB)} of the others`}>
                     <span style={{ width: `${100 * t.fracA}%`, background: color }} />
                     <span style={{ width: `${100 * t.fracB}%` }} />
                   </span>
@@ -75,8 +73,8 @@ function MarkersCard({ wb, handle, column, within, label, size, total, color, te
       )}>
       <p className="group-card-text">
         {significant.length
-          ? <>{plural(significant.length, ['gene is', 'genes are'])} higher here. The strongest, <strong>{top.gene}</strong>, is in {pct(top.fracA)} of its {unit}s and {pct(top.fracB)} of the others.</>
-          : <>No gene stands out here at these cutoffs{top ? <>; the closest is <strong>{top.gene}</strong> (log2FC {FORMATS.num(top.logfc)})</> : null}.</>}
+          ? <>{plural(significant.length, ['gene is', 'genes are'])} higher here. The strongest, <strong>{top.gene}</strong>, is {effect.detects ? '' : 'above zero '}in {pct(top.fracA)} of its {unit}s and {pct(top.fracB)} of the others.</>
+          : <>No gene stands out here at these cutoffs{top ? <>; the closest is <strong>{top.gene}</strong> ({effect.label === 'Difference' ? 'difference' : effect.label} {FORMATS.num(top.logfc)})</> : null}.</>}
       </p>
       <div className="group-card-actions">
         {set.length > 0 && (
@@ -114,16 +112,21 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
     };
   }, [handle, column, groups, version, filter]);
 
+  const kept = useMemo(() => geneTestsOf(table, table.columns.gene as string[]), [table]);
+  const effect = useEffectSize(wb, handle, kept, result.meta.summary as unknown as MarkersSummary);
+  const { tests } = effect;
+  const columns = useMemo(() => tableColumns(effect), [effect]);
+  // The table shows a group at a time; its file holds every group's, one after another.
+  const csvColumns = useMemo((): Column<GeneTest & { group: string }>[] => [{ key: 'group', label: 'Group' }, ...columns], [columns]);
   const byGroup = useMemo(() => {
-    const tests = geneTestsOf(table, table.columns.gene as string[]);
     const of = groups.map(() => [] as GeneTest[]);
     const at = new Map(groups.map((g, i) => [g, i]));
     (table.columns.group as string[]).forEach((g, r) => of[at.get(g)!].push(tests[r]));
     return of;
-  }, [table, groups]);
+  }, [table, tests, groups]);
   const significant = useMemo(
-    () => byGroup.map((tests) => tests.filter((t) => t.padj < cutoffs.padj && t.logfc >= cutoffs.logfc)),
-    [byGroup, cutoffs.padj, cutoffs.logfc],
+    () => byGroup.map((tests) => tests.filter((t) => t.padj < cutoffs.padj && t.logfc >= effect.cutoff)),
+    [byGroup, cutoffs.padj, effect.cutoff],
   );
   const distinct = new Set(significant.flatMap((s) => s.map((t) => t.gene)));
   const total = sizes.reduce((a, b) => a + b, 0);
@@ -160,19 +163,20 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
 
   return (
     <div className="report-body">
+      {effect.fault && <p className="notice notice-warning">{effect.fault}</p>}
       <Stats stats={[
         { label: 'Groups', value: groups.length, note: `in ${column}` },
         { label: `${unit[0].toUpperCase()}${unit.slice(1)}s`, value: total },
         { label: 'Genes tested', value: genesTested },
-        { label: 'Marker genes', value: distinct.size, note: `adj. p < ${cutoffs.padj}, log2FC ≥ ${cutoffs.logfc}` },
+        { label: 'Marker genes', value: distinct.size, note: effect.passes },
         { label: 'Groups with markers', value: `${significant.filter((s) => s.length).length} of ${groups.length}` },
       ]} />
       <Section title="Markers at a glance"
-        note={`Each group's strongest markers. A dot's size is the share of the group's ${unit}s that express the gene; its color, the group's mean expression of it, from the gene's lowest group to its highest. ${cellsNotIndependent(unit)}`}
+        note={`Each group's strongest markers. A dot's size is the share of the group's ${unit}s ${effect.detects ? 'that express the gene' : 'above zero for the gene'}; its color, the group's mean expression of it, from the gene's lowest group to its highest. ${cellsNotIndependent(unit)}`}
         actions={(
           <>
             {/* The full table is far below the group cards, so its download is offered up here too. */}
-            <DownloadCsv name={`markers ${column}`} rows={allRows} columns={CSV_COLUMNS} />
+            <DownloadCsv name={`markers ${column}`} rows={allRows} columns={csvColumns} />
             <button type="button" className="button button-small" onClick={() => showOnTissue(wb.key, field)}>Color the tissue by {column}</button>
           </>
         )}>
@@ -189,12 +193,12 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
             const member = codes && code !== undefined ? (c: number) => codes.codes[c] === code && (!codes.among || codes.among[c] === 1) : null;
             return (
               <MarkersCard key={g} wb={wb} handle={handle} column={column} within={filter ? ` (${describeFilter(filter)})` : ''} label={g} size={sizes[i]} total={total} color={colorOf(g)}
-                tests={byGroup[i]} significant={significant[i]} tissue={tissue} member={member} unit={unit} />
+                tests={byGroup[i]} significant={significant[i]} effect={effect} tissue={tissue} member={member} unit={unit} />
             );
           })}
         </div>
       </Section>
-      <Section title="All results" actions={<DownloadCsv name={`markers ${column}`} rows={allRows} columns={CSV_COLUMNS} />}>
+      <Section title="All results" actions={<DownloadCsv name={`markers ${column}`} rows={allRows} columns={csvColumns} />}>
         <FullTable count={table.index.length}>
           <label className="field field-inline">
             <span>Group</span>
@@ -202,7 +206,7 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
               {groups.map((g, i) => <option key={g} value={i}>{g} ({formatCount(byGroup[i].length)})</option>)}
             </select>
           </label>
-          <ResultTable rows={groupRows} rowKey={(t) => t.gene} onPick={(t) => showOnTissue(wb.key, `X:${t.gene}`)} columns={TABLE_COLUMNS} />
+          <ResultTable rows={groupRows} rowKey={(t) => t.gene} onPick={(t) => showOnTissue(wb.key, `X:${t.gene}`)} columns={columns} />
         </FullTable>
       </Section>
     </div>

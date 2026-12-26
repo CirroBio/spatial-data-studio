@@ -46,11 +46,11 @@ const TABLE_COLUMNS: Column<MoranRow>[] = [
   { key: 'pattern', label: 'Pattern', format: (p) => (p < 0 ? '—' : String(p + 1)) },
 ];
 
-/** Each cell's mean of the genes' log1p expression. */
+/** Each cell's mean of the genes' expression, as maps show it. */
 function meanValues(matrix: ExpressionMatrix, genes: string[]): Float32Array {
   const mean = new Float32Array(matrix.nCells);
   for (const gene of genes) {
-    const values = geneValues(matrix, gene);
+    const values = geneValues(matrix, gene)?.values;
     if (values) for (let c = 0; c < mean.length; c++) mean[c] += values[c] / genes.length;
   }
   return mean;
@@ -75,7 +75,7 @@ function PatternCard({ wb, handle, result, pattern, genes, tissue, grid }: {
   const matrix = useGenes(wb, useMemo(() => genes.map((g) => g.gene), [genes]));
   const [gene, setGene] = useState<string | null>(null);
   const mean = useMemo(() => (matrix ? meanValues(matrix, genes.map((g) => g.gene)) : null), [matrix, genes]);
-  const picked = useMemo(() => (gene && matrix ? geneValues(matrix, gene) : null), [gene, matrix]);
+  const picked = useMemo(() => (gene && matrix ? geneValues(matrix, gene)?.values ?? null : null), [gene, matrix]);
   const where = useMemo(() => (mean && tissue ? whereHigh(mean, tissue) : null), [mean, tissue]);
   const [top] = genes;
   const set = genes.slice(0, GENE_SET_SIZE).map((g) => g.gene);
@@ -163,14 +163,14 @@ export default function MoranReport({ result, table, wb, handle, unit, width }: 
   const strongest = useMemo(() => spatial.slice(0, GALLERY), [spatial]);
   const matrix = useGenes(wb, useMemo(() => strongest.map((r) => r.gene), [strongest]));
   const gallery = useMemo(
-    () => strongest.map((r) => ({ row: r, values: matrix ? geneValues(matrix, r.gene) : null })),
+    () => strongest.map((r) => ({ row: r, mapped: matrix && geneValues(matrix, r.gene) })),
     [strongest, matrix],
   );
   const cols = Math.max(2, Math.min(6, Math.floor((width + GALLERY_GAP) / (GALLERY_MIN_W + GALLERY_GAP))));
   const galleryW = Math.floor((width - (cols - 1) * GALLERY_GAP) / cols);
 
   const [picked, setPicked] = useState<string | null>(null);
-  const pickedValues = usePickedGene(wb, picked);
+  const pickedGene = usePickedGene(wb, picked);
   const allI = useMemo(() => Float64Array.from(rows, (r) => r.I), [rows]);
   const weakest = spatial[spatial.length - 1];
   const barsW = width - SIDE_W - 24 >= 320 ? width - SIDE_W - 24 : width;
@@ -189,14 +189,14 @@ export default function MoranReport({ result, table, wb, handle, unit, width }: 
       {problem && <p className="notice notice-danger">{problem}</p>}
       <Section title="The strongest on the tissue"
         note={gallery.length
-          ? `The ${gallery.length} genes with the highest Moran's I, each colored by its mean expression (log1p) in each square of a ${patterns.grid} × ${patterns.grid} grid over the section, from dark for none to yellow for the most. Click one to color the tissue by it.`
+          ? `The ${gallery.length} genes with the highest Moran's I, each colored by its mean expression${gallery[0].mapped?.logged === false ? '' : ' (log1p)'} in each square of a ${patterns.grid} × ${patterns.grid} grid over the section, from dark for ${gallery[0].mapped?.logged === false ? 'the least' : 'none'} to yellow for the most. Click one to color the tissue by it.`
           : 'No gene has a spatial pattern at this cutoff.'}>
         {gallery.length > 0 && (
           <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, ${galleryW}px)`, gap: GALLERY_GAP, alignItems: 'start' }}>
-            {gallery.map(({ row, values }) => (
+            {gallery.map(({ row, mapped }) => (
               <figure key={row.gene} className="group-card-thumb">
                 <button type="button" className="link-button" aria-label={`Color the tissue by ${row.gene}`} onClick={() => showOnTissue(wb.key, `X:${row.gene}`)}>
-                  <GeneThumb tissue={tissue} values={values} grid={patterns.grid} width={galleryW} label={`${row.gene} on the tissue`} />
+                  <GeneThumb tissue={tissue} values={mapped?.values ?? null} grid={patterns.grid} width={galleryW} label={`${row.gene} on the tissue`} />
                 </button>
                 <figcaption><strong>{row.gene}</strong> <span className="muted">I = {FORMATS.num(row.I)}{inPattern(row)}</span></figcaption>
               </figure>
@@ -230,7 +230,7 @@ export default function MoranReport({ result, table, wb, handle, unit, width }: 
             <Histogram values={allI} threshold={weakest?.I} width={SIDE_W} height={170} label="Moran's I across every gene tested" axis="Moran's I" unit={['gene', 'genes']} />
             {picked && (
               <figure className="group-card-thumb">
-                <GeneThumb tissue={tissue} values={pickedValues} grid={patterns.grid} width={180} label={`${picked} on the tissue`} />
+                <GeneThumb tissue={tissue} values={pickedGene?.values ?? null} grid={patterns.grid} width={180} label={`${picked} on the tissue`} />
                 <figcaption>
                   <span className="muted">{picked} · </span>
                   <button type="button" className="link-button" onClick={() => showOnTissue(wb.key, `X:${picked}`)}>Show it on the tissue</button>

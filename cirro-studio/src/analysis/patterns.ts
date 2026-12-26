@@ -1,10 +1,11 @@
 // Gene patterns: genes whose expression is laid out alike on the tissue. Each gene's
-// expression (log1p) is averaged over the cells in each bin of a coarse grid over the
+// expression (`mapValues`) is averaged over the cells in each bin of a coarse grid over the
 // section, the binned maps are correlated, and the genes are clustered by average linkage
 // on 1 − correlation (scipy's `linkage(method='average')` cut by `fcluster(t,
 // criterion='distance')`). There is no randomness: the same genes give the same patterns.
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import type { Tissue } from '../charts/TissueThumb';
+import { mapValues } from './matrix';
 
 // Bins along the section's longer side.
 export const PATTERN_GRID = 40;
@@ -121,10 +122,7 @@ export function spatialPatterns(m: ExpressionMatrix, genes: number[], tissue: Ti
   const maps = new Float64Array(genes.length * nBins);
   genes.forEach((g, r) => {
     const row = maps.subarray(r * nBins, (r + 1) * nBins);
-    for (let p = m.indptr[g]; p < m.indptr[g + 1]; p++) {
-      const b = bin[m.indices[p]];
-      if (b >= 0) row[b] += Math.log1p(m.data[p]);
-    }
+    mapValues(m, g).values.forEach((v, c) => { if (bin[c] >= 0) row[bin[c]] += v; });
     for (let b = 0; b < nBins; b++) row[b] /= cells[b];
   });
   const distance = rowCorrelations(maps, genes.length, nBins).map((r) => 1 - r);

@@ -15,15 +15,14 @@ import { useDisplays } from '../item/displayState';
 import { FORMATS, membership, ResultTable, type Column, type GroupSpec } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
 import { cellsNotIndependent, DownloadCsv, FullTable, GENE_SET_SIZE, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useSaveFigure, useTissue } from './parts';
+import { useEffectSize, type GeneTestSummary } from './effect';
 import type { ReportProps } from './ReportView';
 import { geneTestsOf, readResultTable } from './store';
 
 export type CompareSide = { label: string; size: number; group: GroupSpec };
-export type CompareSummary = {
+export type CompareSummary = GeneTestSummary & {
   a: CompareSide;
   b: CompareSide;
-  genes_tested: number;
-  cutoffs: { padj: number; logfc: number };
   // The filter both sides' cells were in.
   filter?: CellFilter;
 };
@@ -35,20 +34,22 @@ const THUMB_W = 150;
 
 
 export default function CompareReport({ result, table, wb, handle, unit, width }: ReportProps) {
-  const { a, b, genes_tested: genesTested, cutoffs, filter } = result.meta.summary as CompareSummary;
+  const { a, b, genes_tested: genesTested, cutoffs, scale, filter } = result.meta.summary as CompareSummary;
   const { session } = useStudio();
   const displays = useDisplays(wb.key, wb.handle);
   const tissue = useTissue(wb, displays.spatial?.encoding.coords ?? 'obsm:spatial');
-  const tests = useMemo(() => geneTestsOf(table), [table]);
+  const kept = useMemo(() => geneTestsOf(table), [table]);
+  const effect = useEffectSize(wb, handle, kept, result.meta.summary as CompareSummary);
+  const { tests } = effect;
   const higher = useMemo(() => {
-    const passing = tests.filter((t) => t.padj < cutoffs.padj && Math.abs(t.logfc) >= cutoffs.logfc);
+    const passing = tests.filter((t) => t.padj < cutoffs.padj && Math.abs(t.logfc) >= effect.cutoff);
     return [
       passing.filter((t) => t.logfc > 0).sort((x, y) => y.score - x.score),
       passing.filter((t) => t.logfc < 0).sort((x, y) => x.score - y.score),
     ];
-  }, [tests, cutoffs.padj, cutoffs.logfc]);
+  }, [tests, cutoffs.padj, effect.cutoff]);
   const [picked, setPicked] = useState<string | null>(null);
-  const values = usePickedGene(wb, picked);
+  const pickedGene = usePickedGene(wb, picked);
 
   // Which side each cell was on: 1 for the first, 2 for the second. A side drawn on the
   // tissue was kept with the result; a side from a column is read as the column is now.
@@ -70,31 +71,32 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
   const { state: figure, problem, run: saveFigure } = useSaveFigure(async () => {
     await keepFigure(wb.key, handle.tableKey, {
       title: result.meta.title,
-      caption: `Genes compared between ${a.label} (${formatCount(a.size)} ${unit}s) and ${b.label} (${formatCount(b.size)})${filter ? `, ${describeFilter(filter)}` : ''}: Wilcoxon rank-sum, Benjamini–Hochberg adjusted. Dashed lines: adjusted p = ${cutoffs.padj} and |log2 fold change| = ${cutoffs.logfc}.`,
+      caption: `Genes compared between ${a.label} (${formatCount(a.size)} ${unit}s) and ${b.label} (${formatCount(b.size)})${filter ? `, ${describeFilter(filter)}` : ''}: Wilcoxon rank-sum, Benjamini–Hochberg adjusted. Dashed lines: adjusted p = ${cutoffs.padj}${effect.cutoff ? ` and |${effect.title}| = ${effect.cutoff}` : ''}.`,
       created_by: session?.displayName ?? '',
-      view: { kind: 'chart', chart: { type: 'volcano', result: [...result.path, 'table'].join('/'), labels: SIGNIFICANCE.labels, ...cutoffs } },
+      view: { kind: 'chart', chart: { type: 'volcano', result: [...result.path, 'table'].join('/'), labels: SIGNIFICANCE.labels, ...cutoffs, scale } },
       width_mm: SIZE_PRESETS.single.widthMm,
     });
   });
 
   const tableColumns: Column<GeneTest>[] = [
-    { key: 'gene', label: 'Gene' }, { key: 'logfc', label: 'log2FC', format: FORMATS.num },
-    { key: 'padj', label: 'Adj. p', format: FORMATS.p }, { key: 'fracA', label: a.label, format: FORMATS.pct },
-    { key: 'fracB', label: b.label, format: FORMATS.pct },
+    { key: 'gene', label: 'Gene' }, { key: 'logfc', label: effect.label, format: FORMATS.num },
+    { key: 'padj', label: 'Adj. p', format: FORMATS.p }, { key: 'fracA', label: effect.detects ? a.label : `Above zero, ${a.label}`, format: FORMATS.pct },
+    { key: 'fracB', label: effect.detects ? b.label : `Above zero, ${b.label}`, format: FORMATS.pct },
   ];
   const volcanoW = Math.min(640, width - THUMB_W - 40);
   const thumbs: { label: string; paint: Paint | null }[] = [
     { label: `Where ${a.label} is`, paint: sides ? { kind: 'group', member: (c) => sides[c] === 1, color: SIDE_COLORS[0] } : null },
     { label: `Where ${b.label} is`, paint: sides ? { kind: 'group', member: (c) => sides[c] === 2, color: SIDE_COLORS[1] } : null },
-    ...(values ? [{ label: `${picked}, log1p`, paint: { kind: 'values' as const, values } }] : []),
+    ...(pickedGene ? [{ label: pickedGene.caption, paint: { kind: 'values' as const, values: pickedGene.values } }] : []),
   ];
   return (
     <div className="report-body">
+      {effect.fault && <p className="notice notice-warning">{effect.fault}</p>}
       <Stats stats={[
         { label: a.label, value: a.size, note: `${unit}s` },
         { label: b.label, value: b.size, note: `${unit}s` },
         { label: 'Genes tested', value: genesTested },
-        { label: `Higher in ${a.label}`, value: higher[0].length, note: `adj. p < ${cutoffs.padj}, log2FC ≥ ${cutoffs.logfc}` },
+        { label: `Higher in ${a.label}`, value: higher[0].length, note: effect.passes },
         { label: `Higher in ${b.label}`, value: higher[1].length },
       ]} />
       <Section title="Every gene"
@@ -108,7 +110,7 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
         <div className="report-row">
           {volcanoW > 200 && (
             <div className="task-chart" style={{ width: volcanoW }}>
-              <Volcano points={tests} cutoffs={{ ...cutoffs, labels: SIGNIFICANCE.labels }} width={volcanoW - 2} height={Math.round(volcanoW * 0.7)}
+              <Volcano points={tests} cutoffs={{ ...cutoffs, logfc: effect.cutoff, labels: SIGNIFICANCE.labels }} axis={effect} width={volcanoW - 2} height={Math.round(volcanoW * 0.7)}
                 onPick={setPicked} picked={picked} />
             </div>
           )}
@@ -131,7 +133,7 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
           const set = genes.slice(0, GENE_SET_SIZE).map((t) => t.gene);
           return (
             <Section key={side.label + i} title={`Higher in ${side.label}`}
-              note={genes.length ? `${formatCount(genes.length)} genes, strongest first: log2 fold change, and the share of each side's ${unit}s that express it.` : 'No gene passes the cutoffs.'}>
+              note={genes.length ? `${formatCount(genes.length)} genes, strongest first: ${effect.title}, and the share of each side's ${unit}s ${effect.detects ? 'that express it' : 'above zero'}.` : 'No gene passes the cutoffs.'}>
               {genes.length > 0 && (
                 <BarList width={Math.min(460, (width - 24) / 2)} label={`Genes higher in ${side.label}`} picked={picked}
                   onPick={(bar) => setPicked(bar.label)}
