@@ -6,8 +6,8 @@ import asyncio
 import json
 from collections import deque
 
-# Sentinel enqueued to a subscriber that has fallen too far behind: it ends that
-# subscriber's stream so the browser's EventSource reconnects with Last-Event-ID.
+# Sentinel that ends a subscriber's stream, so the browser's EventSource reconnects with
+# Last-Event-ID: enqueued to one that has fallen too far behind, and to all by `close`.
 _CLOSE = object()
 
 # When idle the stream sends nothing, so a reverse proxy or cloud load balancer
@@ -25,6 +25,7 @@ class EventBus:
         self._counter = 0
         self._ring: deque = deque(maxlen=ring_size)  # (id, type, data) for resume
         self._loop: asyncio.AbstractEventLoop | None = None
+        self.closed = False
 
     def bind_loop(self, loop):
         self._loop = loop
@@ -46,12 +47,24 @@ class EventBus:
                 # A subscriber that can't keep up: drop it and end its stream rather
                 # than silently discarding events (which would leave its UI diverged
                 # with no recovery signal). It reconnects and replays from the ring.
-                self._subscribers.discard(q)
-                try:
-                    q.get_nowait()  # free a slot for the sentinel
-                except asyncio.QueueEmpty:
-                    pass
-                q.put_nowait(_CLOSE)
+                self._end_stream(q)
+
+    def _end_stream(self, q: asyncio.Queue):
+        self._subscribers.discard(q)
+        if q.full():
+            q.get_nowait()  # free a slot for the sentinel
+        q.put_nowait(_CLOSE)
+
+    def close(self):
+        """End every stream, and any opened from now on, as the server is about to exit
+        (shutdown.py). Marshalled like `publish`, so events published before it are
+        delivered first."""
+        self._loop.call_soon_threadsafe(self._close_inloop)
+
+    def _close_inloop(self):
+        self.closed = True
+        for q in list(self._subscribers):
+            self._end_stream(q)
 
     def events_since(self, after: int | None) -> tuple[int, list[dict]]:
         """Snapshot of the ring for the polling fallback (`GET /api/events/poll`),
@@ -67,6 +80,8 @@ class EventBus:
         return head, events
 
     async def subscribe(self, last_event_id: int | None = None):
+        if self.closed:
+            return
         q: asyncio.Queue = asyncio.Queue(maxsize=1024)
         self._subscribers.add(q)
         try:

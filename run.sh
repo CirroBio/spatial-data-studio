@@ -72,10 +72,11 @@ if [[ -z "${SDS_WORK_DIR:-}" ]]; then
 fi
 export SDS_WORK_DIR
 
-# --reload is unusable here: the long-lived SSE stream (/api/events) never
-# closes, so the reloader hangs on "Waiting for connections to close" on any
-# backend edit. Restart this script manually after backend changes.
-(cd backend && PYTHONPATH=. "$VENV_BIN/uvicorn" app.main:app --port 8000) &
+# No --reload: sessions live in the backend's memory, so every backend edit would close
+# them all. Restart this script manually after backend changes.
+# exec, so that BACKEND_PID is uvicorn itself: told to stop, it finishes a running save
+# before it exits, and cleanup below has to wait for that.
+(cd backend && export PYTHONPATH=. && exec "$VENV_BIN/uvicorn" app.main:app --port 8000) &
 BACKEND_PID=$!
 
 (cd frontend && npm run dev) &
@@ -84,9 +85,14 @@ FRONTEND_PID=$!
 echo "$BACKEND_PID $FRONTEND_PID" > "$PIDFILE"
 # On exit (normal, Ctrl-C, or stop.sh's TERM to the process group): stop both servers
 # and, if we own the WORK_DIR, delete it so a session's multi-GB temp dirs never leak.
+# A save reads images from there, so the backend has to be gone first, however many
+# signals interrupt the wait for it.
 cleanup() {
   rm -f "$PIDFILE"
   kill -- "-$BACKEND_PID" "-$FRONTEND_PID" 2>/dev/null || true
+  while kill -0 "$BACKEND_PID" 2>/dev/null; do
+    wait "$BACKEND_PID" 2>/dev/null || true
+  done
   if [[ -n "${OWN_WORK_DIR:-}" ]]; then rm -rf "$SDS_WORK_DIR"; fi
 }
 trap cleanup EXIT INT TERM

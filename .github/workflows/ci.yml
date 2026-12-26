@@ -51,6 +51,11 @@ jobs:
           cd backend
           PYTHONPATH=. python test_e2e.py
 
+      - name: Backend shutdown
+        run: |
+          cd backend
+          PYTHONPATH=. python test_shutdown.py
+
   nextflow:
     runs-on: ubuntu-latest
     steps:

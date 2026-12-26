@@ -166,6 +166,9 @@ class _ReadSnapshot:
 # the job's own stays `drawn`, so `invalidated` never reaches a caller of job_status.
 TERMINAL_JOB_STATUSES = frozenset({"completed", "drawn", "failed", "cancelled"})
 
+# The jobs that write a checkpoint, which a server told to stop finishes first.
+_SAVE_KINDS = frozenset({"save", "set_transform"})
+
 _CLOSED_WHILE_LOADING = "the session was closed before it finished loading"
 _CANCELLED_WHILE_LOADING = "the load was cancelled before it finished"
 
@@ -256,6 +259,7 @@ class Session:
         self._book = threading.Lock()
         self._queue: "queue.Queue" = queue.Queue()
         self._jobs = {}                 # job_id -> {kind, descriptor, status}
+        self._dispatching = None        # kind of the job the worker is in, through its last event
         self._failed_logs = {}          # job_id -> log of a failure with no history record (special jobs: save, subset, load, …)
         # Jobs whose compute worker died mid-call (OOM kill, segfault) rather than raising.
         self._worker_killed = set()
@@ -547,6 +551,7 @@ class Session:
     def _dispatch(self, job_id, kind, payload):
         # The job's worker-record status was already claimed "running" under _book in
         # _run (the atomic point vs cancel); here just mirror it to the durable record.
+        self._dispatching = kind
         self._set_status(job_id, kind, "running")
         BUS.publish("job.started", {"session_id": self.id, "job_id": job_id})
         try:
@@ -574,6 +579,7 @@ class Session:
             self._fail(job_id, kind, str(e))
         finally:
             self._prune_jobs()
+            self._dispatching = None
 
     _TERMINAL_JOB_CAP = 200
     _MEMORY_HOLD_BACKOFF_S = 2.0  # pause before retrying a job held at the memory boundary
@@ -1364,6 +1370,12 @@ class Session:
     def queue_view(self) -> list:
         return [{"job_id": jid, "status": j["status"], "kind": j["kind"]}
                 for jid, j in list(self._jobs.items()) if j["status"] in ("queued", "running")]
+
+    def save_pending(self) -> bool:
+        """Whether a checkpoint write is queued or running. It stays true until the job's
+        terminal event is published, which is just after its status turns terminal."""
+        return self._dispatching in _SAVE_KINDS or any(
+            j["kind"] in _SAVE_KINDS for j in self.queue_view())
 
     def shutdown(self):
         self._stop.set()

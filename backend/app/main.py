@@ -21,6 +21,7 @@ from .transport.compression import SelectiveGZipMiddleware
 from .prewarm import PREWARM
 from . import datasets
 from . import deps
+from . import shutdown
 from .deps import (get_session, get_writable_session, claim_lock, get_manager, in_executor,
                    read_locked, bad_request, bind_client_id, CLIENT_ID, search_var_names)
 from .routers import imaging as imaging_router, cirro as cirro_router
@@ -45,6 +46,8 @@ async def lifespan(app: FastAPI):
     BUS.bind_loop(asyncio.get_running_loop())
     _READY = True
     sampler = asyncio.create_task(_resource_loop())
+    server = shutdown.running_server()
+    stream_closer = asyncio.create_task(shutdown.end_streams_on_exit(server)) if server else None
     PREWARM.start()
     _submit_prewarm_tasks()
     # The MCP sub-app (mounted at /api/mcp below) has its own session manager whose
@@ -54,6 +57,9 @@ async def lifespan(app: FastAPI):
         try:
             yield
         finally:
+            await shutdown.finish_saves(server)
+            if stream_closer:
+                stream_closer.cancel()
             sampler.cancel()
             PREWARM.stop()
 

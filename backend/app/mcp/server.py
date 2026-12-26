@@ -134,12 +134,15 @@ def _writable(session_id: str | None = None):
 
 async def _await_job(sess, job_id: str, timeout_s: float) -> str:
     """Poll a job to a terminal status (the assistant has no SSE); refreshes the
-    agent's activity so its presence outlives a long compute."""
+    agent's activity so its presence outlives a long compute. Stops waiting once the
+    server is exiting (BUS.closed), which an open request would hold up."""
     t0 = time.monotonic()
     while time.monotonic() - t0 < timeout_s:
         status = sess.job_status(job_id)
         if status is None or status in TERMINAL_JOB_STATUSES:
             return status or "completed"
+        if BUS.closed:
+            break
         agent.touch()
         await asyncio.sleep(0.4)
     return "running"
@@ -150,6 +153,8 @@ async def _await_queue_drain(sess, timeout_s: float) -> bool:
     while time.monotonic() - t0 < timeout_s:
         if not sess.queue_view():
             return True
+        if BUS.closed:
+            break
         agent.touch()
         await asyncio.sleep(0.5)
     return False
@@ -293,7 +298,8 @@ async def create_session(checkpoint_path: str | None = None, reader: dict | None
     agent.set_active(sess.id)
     if wait:
         t0 = time.monotonic()
-        while sess.status == "loading" and time.monotonic() - t0 < timeout_s:
+        while (sess.status == "loading" and time.monotonic() - t0 < timeout_s
+               and not BUS.closed):
             agent.touch()
             await asyncio.sleep(0.5)
     out = {**_mgr().summary(sess), "active": True}
