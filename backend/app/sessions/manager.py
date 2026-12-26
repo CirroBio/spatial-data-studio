@@ -324,6 +324,7 @@ class SessionManager:
         child.extract_dir = parent.extract_dir
         child.raster_cache_dir = parent.raster_cache_dir
         child.raster_stores = parent.raster_stores
+        child.raster_files = parent.raster_files
         child.raster_cache_mb = parent.raster_cache_mb
         parent.extract_dir = parent.raster_cache_dir = None
         parent.raster_stores = {}

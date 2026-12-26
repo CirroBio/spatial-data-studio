@@ -265,7 +265,9 @@ embedding, layer and neighbor graph — each with its own size and its own check
 analysis whose findings live in the annotations can be shared without the expression
 matrix that dwarfs them. Such a file keeps everything else and stays fully readable; it
 just has no gene expression to color by, and the app says so instead of showing you
-zeros. Reopening a checkpoint brings its plots back as pictures, not just as a list of
+zeros. If the server has lost part of an image it had open, saving stops, says so, and
+leaves the file you were saving over as it was: untick that image to save the rest, or open
+the dataset again. Reopening a checkpoint brings its plots back as pictures, not just as a list of
 what was run.
 
 Save a **snapshot** — a high-quality figure of the current view exported as a vector PDF

@@ -2070,6 +2070,15 @@ session picker's delete) keys off that row's own lock instead.
   to the destination so the final commit is a same-filesystem rename, and the auto-named
   content hash is accumulated during the zip write rather than by re-reading the finished
   archive.
+- **Lost working files:** files can go missing from `WORK_DIR` under an open session, as
+  when macOS clears temp files that nothing has used for three days. zarr reads a chunk
+  with no file as the fill value, which is also how it stores an empty one, so a lost chunk
+  can't be told from a blank one by reading it. The session therefore lists the files of
+  its rasters' arrays (`raster_files`, found through each raster's dask graph) and of
+  `extract_dir` when it opens them. The incremental route is taken only while `extract_dir`
+  is whole. The full route writes tables and shapes from memory, and raises when a raster
+  it writes has lost a file, checked at the start and again before the target is replaced.
+  This covers saves only: a compute or a view of such an image still reads blanks.
 - **Load:** open a `.zarr.zip` (or `.zarr`); hydrate the object and restore UI from
   `attrs` (§5). `attrs["app_state"]` runs through a **schema migration** keyed on
   `schema_version`, which validates its own result against `app_state.schema.json` and

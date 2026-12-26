@@ -350,13 +350,13 @@ def main(argv=None) -> int:
             # save, since the hash is only known once the bytes are.
             written = [save_spatialdata(sess.sdata, str(out_dir / f"{name}.zarr.zip"),
                                         sess.app_state, hash_name=True, figures=figures,
-                                        log_store=log_store)]
+                                        log_store=log_store, raster_files=sess.raster_files)]
             if args.lowres_max_image_mb is not None:
                 lowres_name = args.lowres_name or f"{name}.lowres"
                 written.append(save_spatialdata(
                     sess.sdata, str(out_dir / f"{lowres_name}.zarr.zip"), sess.app_state,
                     hash_name=True, max_image_mb=args.lowres_max_image_mb, figures=figures,
-                    log_store=log_store))
+                    log_store=log_store, raster_files=sess.raster_files))
     finally:
         sess.shutdown()
 

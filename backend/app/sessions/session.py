@@ -231,6 +231,10 @@ class Session:
         self.extract_dir = None  # temp dir if loaded from a .zarr.zip; cleaned on close
         self.raster_cache_dir = None  # temp store of tile-normalized rasters; cleaned on close
         self.raster_stores: dict[str, str] = {}  # element name -> its {i}.zarr store dir in raster_cache_dir
+        # What the folders those rasters are read from held when they were opened, and what
+        # `extract_dir` held, so a save can tell that files have gone (_write_checkpoint).
+        self.raster_files: dict[str, frozenset[str]] = {}
+        self._store_files: frozenset[str] = frozenset()
         self.raster_cache_mb = 0.0  # on-disk size of raster_cache_dir; computed once at load, surfaced in resource_sample
         # Set by manager.close under the write lock. A checkpoint load or read bootstrap
         # computes with no lock held, so close() can run first and find no object; both
@@ -616,6 +620,8 @@ class Session:
         prev_cache = self.raster_cache_dir
         new_cache, new_stores = rasters.normalize_rasters(self.sdata, progress, known_stores=known_stores)
         self.raster_stores = new_stores
+        from ..persistence.store import note_raster_files
+        self.raster_files = note_raster_files(self.sdata, self.raster_files)
         if new_cache is not None:
             self.raster_cache_dir = new_cache
             self.raster_cache_mb = rasters.cache_size_mb(new_cache)
@@ -926,21 +932,32 @@ class Session:
         `figures` is the complete set of rendered plots to end up in the file (see
         `figures_to_persist`) — on both routes, whatever it omits is not in the file.
         Logs travel the same way: the full route carries over the ones the session reads
-        lazily from the store it was loaded from (`get_log`)."""
+        lazily from the store it was loaded from (`get_log`).
+
+        Files can go missing from the store under an open session (a system clears old
+        files from its temp folder). An incremental save would leave them out, so it is
+        taken only while that store is whole. A full one writes tables and shapes from
+        memory, and raises when a raster it reads has lost files."""
         from ..persistence.store import (save_spatialdata, update_checkpoint,
-                                          can_update_incrementally)
+                                          can_update_incrementally, files_under)
         whole = include is None and not levels and not slots
         with self._save_lock:
             if (whole and path.endswith(".zarr.zip") and not self.force_full
-                    and can_update_incrementally(self.sdata, self.extract_dir)):
+                    and can_update_incrementally(self.sdata, self.extract_dir)
+                    and self._store_is_whole()):
                 self._hold_dropped_figures(figures or {})
-                return update_checkpoint(self.sdata, path, self.app_state,
-                                         tables=self.dirty_tables, transforms=self.dirty_transforms,
-                                         hash_name=hash_name, figures=figures)
+                written = update_checkpoint(self.sdata, path, self.app_state,
+                                            tables=self.dirty_tables, transforms=self.dirty_transforms,
+                                            hash_name=hash_name, figures=figures,
+                                            check=self._require_whole_store)
+                self._store_files = self._store_files_kept() | {
+                    f for f in files_under(self.extract_dir) if self._rewritten(f)}
+                return written
             written = save_spatialdata(self.sdata, path, self.app_state, hash_name=hash_name,
                                        include=include, levels=levels, slots=slots,
                                        figures=figures,
-                                       log_store=self.extract_dir or self.store_path)
+                                       log_store=self.extract_dir or self.store_path,
+                                       raster_files=self.raster_files)
             if whole:
                 # A full write leaves the live object backed by the store it was read from
                 # (`_save_zip` writes with update_sdata_path=False), and that store lacks
@@ -949,6 +966,25 @@ class Session:
                 # quietly put the old elements back, so every later save takes this route.
                 self.force_full = True
             return written
+
+    def _rewritten(self, file: str) -> bool:
+        """Whether an incremental save writes this file of the store itself."""
+        folders = ["logs", "viewer/figures", "viewer/shapes"]
+        for key in self.dirty_tables:
+            folders += [f"tables/{key}", f"viewer/tables/{key}"]
+        return file.startswith(tuple(f"{folder}/" for folder in folders))
+
+    def _store_files_kept(self) -> set[str]:
+        return {f for f in self._store_files if not self._rewritten(f)}
+
+    def _store_is_whole(self) -> bool:
+        from ..persistence.store import files_under
+        return self._store_files_kept() <= files_under(self.extract_dir)
+
+    def _require_whole_store(self) -> None:
+        if not self._store_is_whole():
+            raise RuntimeError(f"Nothing was saved: files went missing from {self.extract_dir} "
+                               "during the save. Save again.")
 
     def _hold_dropped_figures(self, keeping: dict[str, dict[str, bytes]]) -> None:
         """Read into memory any drawn plot's figure that the incremental save is about to
@@ -1080,6 +1116,9 @@ class Session:
                 self.sdata = sdata
                 self.app_state = app_state
                 self.extract_dir = extract_dir
+                if extract_dir:
+                    from ..persistence.store import files_under
+                    self._store_files = files_under(extract_dir)
                 # The file's own name (set by a save that renamed the session) beats the
                 # one derived from its filename — the two differ whenever the save used a
                 # different prefix. An explicitly named session keeps the caller's name.

@@ -2262,6 +2262,79 @@ def run_close_save_failure_flow(client):
     print("[ok] close-with-save then succeeded and removed temp dirs, presence and the session")
 
 
+def run_lost_working_files_flow(client, checkpoint_path):
+    """Working files that go missing under an open session, as when a system clears old
+    files from its temp folder, never reach a checkpoint as blanks. A lost image chunk
+    fails a save and a close-with-save before either touches its target, and the rest of
+    the session can still be saved without the image. Lost tables and shapes are written
+    from memory."""
+    import numpy as np
+    import spatialdata as sd
+    from app.deps import MANAGER
+    from app.persistence import store
+    target = os.path.join(str(config.DATA_DIR), "lost_files.sdata.zarr.zip")
+    shutil.copyfile(checkpoint_path, target)
+    good = pathlib.Path(target).read_bytes()
+
+    def save(sid, **body):
+        sv = client.post(f"/api/sessions/{sid}/save", json={"path": target, **body}).json()
+        return wait_job(client, sid, sv["job_id"])["status"]
+
+    def lose(sess, *parts):
+        """Delete the largest file under each of these folders of the unpacked store."""
+        for part in parts:
+            files = [p for p in pathlib.Path(sess.extract_dir, part).rglob("*") if p.is_file()]
+            max(files, key=lambda p: p.stat().st_size).unlink()
+
+    sid = new_session(client, checkpoint_path)
+    sess = MANAGER.get(sid)
+    image = next(iter(sess.sdata.images))
+    lose(sess, f"images/{image}")
+    assert save(sid) == "failed"
+    log = client.get(f"/api/sessions/{sid}/jobs/{list(sess.job_ids())[-1]}/log").json()["log"]
+    assert "Nothing was saved" in log and image in log, log
+    assert pathlib.Path(target).read_bytes() == good, "a failed save changed its target"
+    crop = sd.bounding_box_query(sess.sdata[image], axes=("y", "x"), min_coordinate=[0, 0],
+                                 max_coordinate=[300, 300], target_coordinate_system="global")
+    for name in ("crop.zarr", "crop.zarr.zip"):
+        path = os.path.join(str(config.DATA_DIR), name)
+        try:
+            store.save_spatialdata(sd.SpatialData(images={image: crop}), path, sess.app_state,
+                                   raster_files=sess.raster_files)
+        except RuntimeError as e:
+            assert "Nothing was saved" in str(e), e
+        else:
+            raise AssertionError("an image computed from one with lost files was saved")
+        assert not os.path.exists(path)
+    sess.store_path = target
+    r = client.request("DELETE", f"/api/sessions/{sid}", json={"save": True})
+    assert r.status_code == 409 and "Nothing was saved" in r.json()["detail"], r.text
+    assert pathlib.Path(target).read_bytes() == good, "a failed close-with-save changed its target"
+    assert save(sid, include={"images": []}) == "completed"
+    saved, unpacked, _ = store.read_spatialdata_archive(target)
+    assert not saved.images and saved.tables
+    shutil.rmtree(unpacked)
+    client.delete(f"/api/sessions/{sid}")
+    print("[ok] a lost image chunk fails the save and leaves its target alone")
+
+    sid = new_session(client, checkpoint_path)
+    sess = MANAGER.get(sid)
+    for _ in range(2):
+        assert save(sid) == "completed"
+        assert not sess.force_full, "a whole store was not saved incrementally"
+    table = sess.active_table_key
+    lose(sess, f"tables/{table}/X", *(f"shapes/{s}" for s in sess.sdata.shapes))
+    assert save(sid) == "completed"
+    back, unpacked, _ = store.read_spatialdata_archive(target)
+    assert (back.tables[table].X != sess.active_table().X).nnz == 0
+    for name, shapes in sess.sdata.shapes.items():
+        assert np.array_equal(np.sort(back.shapes[name].index), np.sort(shapes.index))
+    client.delete(f"/api/sessions/{sid}")
+    shutil.rmtree(unpacked)
+    os.remove(target)
+    print("[ok] lost table and shape files are written again from memory")
+
+
 def run_archive_save_back_flow(client, checkpoint_path):
     """A session opened from a `.zarr.tar.gz` can't be saved back into it: nothing
     writes that archive, and the directory-store swap would move it aside and leave a
@@ -5182,6 +5255,7 @@ def main():
         run_content_hash_flow(client)
         run_save_destination_flow(client)
         run_close_save_failure_flow(client)
+        run_lost_working_files_flow(client, out)
         run_archive_save_back_flow(client, out)
         run_loading_lifecycle_flow(client, out)
         run_invalidation_flow(client)
