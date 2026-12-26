@@ -1,10 +1,11 @@
 // A scale bar for spatial figures. Drawn only when the store says what its coordinates
 // measure: a wrong scale bar is worse than none.
+import type { CheckpointHandle } from '@cirrobio/spatial-viewer';
 import type { AsyncReadable } from '@zarrita/storage';
 
-// spatialdata-io readers whose global coordinate system is in microns. Checked on a
-// Xenium store: its morphology image maps 0.2125 µm per pixel at full resolution,
-// Xenium's documented pixel size.
+// spatialdata-io readers that keep the cells' own positions (`obsm/spatial`) in microns:
+// Xenium's x_centroid and y_centroid, MERSCOPE's center_x and center_y. Where they are
+// drawn may be in the image's pixels, which `worldPerSpatialUnit` tells.
 const MICRON_READERS = new Set(['xenium', 'merscope']);
 
 /** The spatialdata-io reader that wrote the store (`xenium`, `visium`, ...): recorded by
@@ -21,8 +22,11 @@ export async function storeReader(store: Required<AsyncReadable>): Promise<strin
   return attrs.spatialdata_io_reader ?? (first?.namespace === 'io' ? first.function ?? null : null);
 }
 
-/** The unit of the store's world coordinates, from the reader that wrote it. */
-export const coordinateUnit = (reader: string | null): 'µm' | null => (reader && MICRON_READERS.has(reader) ? 'µm' : null);
+/** How many microns one unit of the store's drawn coordinates is, from the reader that wrote
+ * it and where it placed the cells. Null when the two don't say. */
+export function micronsPerUnit(reader: string | null, handle: CheckpointHandle): number | null {
+  return reader && MICRON_READERS.has(reader) && handle.worldPerSpatialUnit ? 1 / handle.worldPerSpatialUnit : null;
+}
 
 export interface ScaleBar {
   /** Length of the bar as a fraction of the image's width. */
@@ -31,11 +35,11 @@ export interface ScaleBar {
 }
 
 /** A round length (1, 2 or 5 × 10^n µm) near a fifth of the visible width. */
-export function scaleBar(worldWidth: number): ScaleBar {
-  const target = worldWidth / 5;
+export function scaleBar(microns: number): ScaleBar {
+  const target = microns / 5;
   const magnitude = 10 ** Math.floor(Math.log10(target));
   const step = [5, 2, 1].find((s) => s * magnitude <= target) ?? 1;
   const length = step * magnitude;
   const label = length >= 1000 ? `${length / 1000} mm` : `${length} µm`;
-  return { fraction: length / worldWidth, label };
+  return { fraction: length / microns, label };
 }

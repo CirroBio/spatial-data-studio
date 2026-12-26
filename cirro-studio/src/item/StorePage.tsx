@@ -15,7 +15,7 @@ import { formatCount, RemoveButton, SettingsIcon, tint } from '../app/ui';
 import { describeError } from '../cirro/session';
 import type { StoreItem, VersionItem } from '../data/model';
 import { ChartFigure } from '../figures/ChartFigure';
-import { coordinateUnit, storeReader } from '../figures/scaleBar';
+import { micronsPerUnit, storeReader } from '../figures/scaleBar';
 import { readFigures, removeFigure, type FigureSpec, type Kept, type Unreadable } from '../figures/spec';
 import type { NextStep } from '../reports/nextSteps';
 import { REPORT_LENS } from '../reports/parts';
@@ -278,7 +278,7 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
       canvas = <EmbeddingLens display={displays.embedding} wbKey={wb.key} handle={handle} selecting={selecting} slots={slots}
         onFigure={onFigure} />;
     } else if (displays.spatial) {
-      canvas = <SpatialLens display={displays.spatial} wbKey={wb.key} selecting={selecting} slots={slots} unit={coordinateUnit(reader)}
+      canvas = <SpatialLens display={displays.spatial} wbKey={wb.key} selecting={selecting} slots={slots} microns={micronsPerUnit(reader, handle)}
         onFigure={onFigure} />;
     } else {
       canvas = <p className="view-empty muted">Nothing in this store can be drawn.</p>;

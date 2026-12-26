@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ringsTogether } from './AcrossReport';
+import { keptDistances } from './distanceUnit';
 import { bandNames } from './parts';
 
 describe('bandNames', () => {
@@ -10,6 +11,25 @@ describe('bandNames', () => {
 
   it('keeps bands apart that round alike', () => {
     expect(new Set(bandNames([10.01, 10.02, 10.03], 'µm')).size).toBe(3);
+  });
+});
+
+describe('keptDistances', () => {
+  it('converts pixels an earlier version called microns, and says so', () => {
+    const old = keptDistances({ unit: 'µm' }, 0.108);
+    expect(old).toMatchObject({ unit: 'µm', scale: 0.108 });
+    expect(old.fault).toMatch(/0\.108 µm a pixel/);
+  });
+
+  it('drops a unit the store does not bear out', () => {
+    expect(keptDistances({ unit: 'µm' }, null)).toMatchObject({ unit: null, scale: 1, fault: expect.stringMatching(/without a unit/) });
+  });
+
+  it('leaves alone what was right', () => {
+    const right = { scale: 1, fault: null };
+    expect(keptDistances({ unit: 'µm' }, 1)).toEqual({ unit: 'µm', ...right });
+    expect(keptDistances({ unit: 'µm', microns_per_unit: 0.108 }, 0.108)).toEqual({ unit: 'µm', ...right });
+    expect(keptDistances({ unit: null }, null)).toEqual({ unit: null, ...right });
   });
 });
 

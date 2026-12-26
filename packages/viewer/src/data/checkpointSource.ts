@@ -334,6 +334,12 @@ export interface CheckpointHandle {
   // How many groups a categorical obs column sorts the cells into, from metadata alone;
   // null for any other column, plain text among them, whose groups only its values tell.
   countGroups(column: string): Promise<number | null>;
+  // How many of the canvas's units one unit of `obsm/spatial`, as stored, is drawn as. A
+  // reader that keeps positions in microns may place them among the image's pixels (as
+  // MERSCOPE's does), so what the drawn coordinates measure is known only through this.
+  // Null when no one number says it: no table, positions stitched from several regions, or
+  // an affine that stretches the two axes differently.
+  worldPerSpatialUnit: number | null;
   // The `tables/<key>` the source reads, so a host can point another AnnData reader
   // at the same table.
   tableKey: string;
@@ -720,7 +726,8 @@ export async function openCheckpointStore(
     return childrenOf(contents, path).includes('categories') ? arrayLength(root, `${path}/categories`) : null;
   }
 
-  return { source, appState, figures: sidecar.figures ?? {}, fields, readShapeAnnotations, readCellLabels, countGroups, tableKey: table };
+  const worldPerSpatialUnit = table && worldKey === 'spatial' ? uniformScale(sidecar.coords_transform[table]) : null;
+  return { source, appState, figures: sidecar.figures ?? {}, fields, readShapeAnnotations, readCellLabels, countGroups, worldPerSpatialUnit, tableKey: table };
 }
 
 // The inventory the Color By / obsm pickers read, in the shape `GET /api/sessions/{id}`
@@ -796,6 +803,20 @@ async function arrayLength(root: Root, path: string): Promise<number> {
     if (zarr.isZarritaError(err, 'NotFoundError')) return 0;
     throw err;
   }
+}
+
+// Coefficients within this fraction of the scale are the same: a fitted alignment is not exact.
+const SCALE_TOLERANCE = 0.01;
+
+/** The one factor an affine (`[a, b, c, d, e, f]`) scales every length by, or null when it
+ * scales some directions more than others. */
+export function uniformScale(affine: number[] | undefined): number | null {
+  if (!affine) return 1;
+  const [a, b, , d, e] = affine;
+  const scale = Math.hypot(a, d);
+  const same = (x: number, y: number) => Math.abs(x - y) <= SCALE_TOLERANCE * scale;
+  // The axes stay as long as each other and at a right angle.
+  return scale > 0 && same(Math.hypot(b, e), scale) && same((a * b + d * e) / scale, 0) ? scale : null;
 }
 
 // obsm -> d0/d1(/d2) float32, matching `resolve_field`'s obsm branch. The live route

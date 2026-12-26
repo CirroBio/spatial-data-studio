@@ -64,6 +64,9 @@ export async function readCoords(handle: CheckpointHandle, field: string): Promi
   return xy;
 }
 
+/** Positions in microns, given how many one unit of them is; as they are when that isn't known. */
+export const inMicrons = (xy: Float32Array, microns: number | null) => (microns ? xy.map((v) => v * microns) : xy);
+
 /** The column naming each cell's region when the positions in `coords` are each region's
  * own, with nothing placing one region beside another: a table over several regions, read
  * at `obsm['spatial']` (the stitched positions of one whose regions share a space have a

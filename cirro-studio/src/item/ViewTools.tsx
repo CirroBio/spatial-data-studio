@@ -9,11 +9,11 @@ import { useWorldPerPixel } from './displayState';
 // The bar's longest length on screen; it shows the roundest length that fits.
 const SCALE_MAX_PX = 96;
 
-function ScaleBar({ wbKey }: { wbKey: string }) {
+function ScaleBar({ wbKey, microns }: { wbKey: string; microns: number }) {
   const perPixel = useWorldPerPixel(wbKey);
   if (!perPixel) return null;
   // scaleBar picks a length near a fifth of the width it's given.
-  const bar = scaleBar(5 * SCALE_MAX_PX * perPixel);
+  const bar = scaleBar(5 * SCALE_MAX_PX * perPixel * microns);
   return (
     <span className="view-scale" title="Scale">
       <span className="view-scale-bar" style={{ width: bar.fraction * 5 * SCALE_MAX_PX }} />
@@ -36,13 +36,14 @@ function FigureTool({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-/** `onFigure` opens Save as a figure; none where the store has no cells to run it on. */
-export function SpatialTools({ api, wbKey, unit, onFigure }: {
-  api: SpatialCanvasControls; wbKey: string; unit: 'µm' | null; onFigure: (() => void) | null;
+/** `microns` is how many a unit of the coordinates is, when the store says. `onFigure` opens
+ * Save as a figure; none where the store has no cells to run it on. */
+export function SpatialTools({ api, wbKey, microns, onFigure }: {
+  api: SpatialCanvasControls; wbKey: string; microns: number | null; onFigure: (() => void) | null;
 }) {
   return (
     <div className="view-tools" role="toolbar" aria-label="View">
-      {unit && <ScaleBar wbKey={wbKey} />}
+      {microns && <ScaleBar wbKey={wbKey} microns={microns} />}
       <button type="button" className="view-tool" title="Zoom out" aria-label="Zoom out" onClick={() => api.onZoom(-1)}>−</button>
       <button type="button" className="view-tool" title="Zoom in" aria-label="Zoom in" onClick={() => api.onZoom(1)}>+</button>
       <button type="button" className="view-tool" onClick={api.onFit}>Fit to data</button>

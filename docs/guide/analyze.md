@@ -425,7 +425,7 @@ count with what shuffled labels would give.
 
 **Look as far as** sets the last ring, as a multiple of the usual gap between a cell and its
 nearest; the report gives the distances
-themselves, in microns when the dataset says its coordinates are. It shows:
+themselves, in microns when the dataset gives its scale in them. It shows:
 
 - how far each group keeps together: for a group in separate patches, about their size. One
   marked **or more** is still together at the last ring, so look farther to see how far;
@@ -478,8 +478,8 @@ A gene can fall away only because the cell type that expresses it does. To see a
 the cells you measured from: near them, some of their transcripts are assigned to the wrong
 cell. On Visium a spot holds several cells, so the mix still changes. The report gives no p-values: neighboring
 cells are alike, so a test that counts them as independent would pass nearly every gene.
-Distances are in microns when the dataset says its coordinates are, and otherwise in the
-dataset's own units.
+Distances are in microns when the dataset gives its scale in microns, as Xenium and
+MERSCOPE datasets do, and otherwise in the dataset's own units.
 
 With **Samples** chosen, each distance is to the nearest cell of the same sample. A cell in
 a sample that holds none of the first group has no distance and isn't followed.
@@ -491,7 +491,7 @@ opens in the task drawer; it waits while an analysis runs, since opening it woul
 run. It takes the view open now, the tissue or the cell map, with its colors and framing.
 **Download** saves it as a 300 dpi PNG, a PDF or an SVG of what is between the drawers, one
 column (89 mm), two columns (183 mm) or a 16:9 slide wide, and the task names the file it
-downloaded; a download of the tissue has a scale bar when the data is in microns. **Keep with the data** saves the figure with the version
+downloaded; a download of the tissue has a scale bar when the dataset gives its scale in microns. **Keep with the data** saves the figure with the version
 instead. A long legend takes more columns before the page grows, and a page stops at
 240 mm: groups that still don't fit are left out of the legend, and the task says how many.
 A color of more than 100 groups has no legend. A color by a number has a colorbar over the

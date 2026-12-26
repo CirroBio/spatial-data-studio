@@ -12,7 +12,7 @@ import {
   IDENTITY, autoDisplays, cellIndexOf, deriveSidecar, elementTransforms, invert,
   multiply, reconcileImage, transformToAffine, UnrenderableStoreError, type Affine3, type Contents,
 } from './plainSpatialData';
-import { openCheckpoint, openCheckpointStore } from './checkpointSource';
+import { openCheckpoint, openCheckpointStore, uniformScale } from './checkpointSource';
 
 const PX_PER_UM = 4.7;
 const xy = (name: string) => ({ name, axes: [{ name: 'x' }, { name: 'y' }] });
@@ -48,8 +48,9 @@ function setStrings(store: Map<string, Uint8Array>, path: string, values: string
 }
 
 /** A minimal consolidated Zarr v3 SpatialData store, in memory. Without a table it is an
- *  image that has not been segmented yet: no tables group at all. */
-async function plainStore({ withTable = true } = {}) {
+ *  image that has not been segmented yet: no tables group at all. With `sidecar`, a store
+ *  the app saved. */
+async function plainStore({ withTable = true, sidecar }: { withTable?: boolean; sidecar?: Record<string, unknown> } = {}) {
   const store = new Map<string, Uint8Array>();
   const root = zarr.root(store);
   await zarr.create(root, { attributes: { spatialdata_attrs: { version: '0.2' } } });
@@ -92,6 +93,8 @@ async function plainStore({ withTable = true } = {}) {
   const pixels = await zarr.create(root.resolve('images/dapi/s0'), { shape: [1, size, size], chunkShape: [1, size, size], dtype: 'uint16' });
   const ramp = Uint16Array.from({ length: size * size }, (_, i) => i % 1000);
   await zarr.set(pixels, null, { data: ramp, shape: [1, size, size], stride: [size * size, size, 1] });
+
+  if (sidecar) await zarr.create(root.resolve('viewer'), { attributes: sidecar });
 
   // Consolidate the way spatialdata does: every node's metadata inline in the root.
   const decoder = new TextDecoder();
@@ -306,6 +309,28 @@ describe('autoDisplays', () => {
 });
 
 describe('openCheckpointStore', () => {
+  it('says how large a unit of the stored positions is drawn', async () => {
+    // Saved by the app: microns placed among the image's pixels, 0.108 µm each.
+    const scale = 1 / 0.108;
+    const saved = (coords_transform: number[], world_key = 'spatial') => plainStore({
+      sidecar: {
+        sidecar_version: 2, table_keys: ['table'], images: {}, shapes: {}, shapes_transform: {},
+        coords_transform: { table: coords_transform }, world_key: { table: world_key },
+      },
+    });
+    const { raw } = await saved([scale, 0, 50, 0, scale, 30]);
+    const handle = await openCheckpointStore(raw, 'saved');
+    expect(handle.worldPerSpatialUnit).toBeCloseTo(scale, 9);
+    const drawn = (await handle.source.getFieldData('obsm:spatial')).getChild('d0')!.toArray() as Float32Array;
+    expect((drawn[1] - drawn[0]) / handle.worldPerSpatialUnit!).toBeCloseTo(100, 3);
+
+    // Opened as it was read, positions are drawn as stored.
+    expect((await openCheckpointStore((await plainStore()).raw, 'plain')).worldPerSpatialUnit).toBe(1);
+    // Stitched from several regions, or without cells, no one number says it.
+    expect((await openCheckpointStore((await saved([1, 0, 0, 0, 1, 0], 'spatial_global')).raw, 'stitched')).worldPerSpatialUnit).toBeNull();
+    expect((await openCheckpointStore((await plainStore({ withTable: false })).raw, 'image')).worldPerSpatialUnit).toBeNull();
+  });
+
   /** An open store, and the keys read from it since. */
   async function openLogged() {
     const { raw } = await plainStore();
@@ -337,6 +362,17 @@ describe('openCheckpointStore', () => {
     get.mockRejectedValueOnce(new Error('HTTP 503'));
     await expect(handle.source.searchVarNames('')).rejects.toThrow('HTTP 503');
     expect(await handle.source.searchVarNames('')).toEqual(['ACTA2', 'EPCAM']);
+  });
+});
+
+describe('uniformScale', () => {
+  it('is the one factor of a scale, turned or flipped, and none of a stretch or a shear', () => {
+    expect(uniformScale([2, 0, 5, 0, 2, 7])).toBe(2);
+    expect(uniformScale([0, -3, 0, 3, 0, 0])).toBe(3);
+    expect(uniformScale([1, 0, 0, 0, -1, 0])).toBe(1);
+    expect(uniformScale([2, 0, 0, 0, 3, 0])).toBeNull();
+    expect(uniformScale([1, 0.5, 0, 0, Math.sqrt(0.75), 0])).toBeNull();
+    expect(uniformScale([0, 0, 0, 0, 0, 0])).toBeNull();
   });
 });
 
