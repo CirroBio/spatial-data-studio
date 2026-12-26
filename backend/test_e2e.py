@@ -435,6 +435,8 @@ def run_pseudobulk_acceptance_flow(client):
                   timeout=300)
         status, _ = hist_status(st, "pseudobulk_deseq2")
         assert status == "completed", f"custom.pseudobulk_deseq2 {status}"
+        record = next(r for r in st["app_state"]["compute_history"] if r["function"] == "pseudobulk_deseq2")
+        assert record["library_versions"]["custom.pseudobulk_deseq2"] == "2", record["library_versions"]
 
         stored = MANAGER.get(sid).active_table().uns["pseudobulk_de"]
         assert list(stored["contrast"]) == ["condition", "treated", "control"], stored["contrast"]
@@ -498,6 +500,102 @@ def run_pseudobulk_acceptance_flow(client):
     assert ari > 0.5, f"pseudobulk PCA does not separate conditions (ARI {ari:.4f})"
 
     print(f"[ok] pseudobulk acceptance criteria all met in {time.time() - t_flow:.1f}s")
+
+
+def run_condition_comparison_checks():
+    """The steps that compare samples or regions, on simulated counts whose answer is read
+    straight off the cells: `custom.pseudobulk_deseq2` gives the asked contrast's direction
+    and size whatever the levels and the column are called, and refuses a sample that holds
+    two conditions; its plot refuses a result an earlier version saved the wrong way round;
+    `custom.region_feature_kruskal` compares regions only; and Milo's fold changes stay at
+    zero when samples of different sizes don't differ."""
+    import types
+    import anndata as ad
+    import numpy as np
+    import pandas as pd
+    from app.registry.custom.milo_da import MiloDifferentialAbundance
+    from app.registry.custom.pseudobulk_deseq2 import PseudobulkDESeq2, PseudobulkDESeq2Plot
+    from app.registry.custom.region_feature_kruskal import RegionFeatureKruskal
+
+    rng = np.random.default_rng(0)
+    n_genes, changed, per_sample = 200, slice(0, 10), 60
+    base = rng.gamma(2, 0.6, n_genes) + 0.3
+
+    def session_of(adata):
+        return types.SimpleNamespace(active_table=lambda: adata, sdata=None)
+
+    def table(groups, fold):
+        """One block of cells per (sample, group); the first ten genes are `fold[group]`
+        times the baseline."""
+        rows, obs = [], []
+        for sample, group in groups:
+            mean = base * rng.lognormal(0, 0.1, n_genes)
+            mean[changed] *= fold[group]
+            rows.append(rng.poisson(mean, (per_sample, n_genes)))
+            obs += [(sample, group, "T")] * per_sample
+        frame = pd.DataFrame(obs, columns=["patient", "group", "type"], index=[str(i) for i in range(len(obs))])
+        return ad.AnnData(np.vstack(rows).astype("float32"), obs=frame.astype("category"),
+                          var=pd.DataFrame(index=[f"g{i}" for i in range(n_genes)]))
+
+    def raw_log2_ratio(adata, tested, ref):
+        mean = {g: adata.X[(adata.obs["group"] == g).to_numpy()][:, changed].mean() for g in (tested, ref)}
+        return float(np.log2(mean[tested] / mean[ref]))
+
+    def run_de(adata, tested, ref):
+        return PseudobulkDESeq2().execute({"sample_key": "patient", "condition_key": "group", "celltype_key": "type",
+                                           "tested_level": tested, "ref_level": ref}, session_of(adata))
+
+    two = table([(f"s{i}", "case" if i < 4 else "control") for i in range(8)], {"case": 4, "control": 1})
+    three = table([(f"s{i}", "ABC"[i // 4]) for i in range(12)], {"A": 1, "B": 4, "C": 8})
+    for adata, tested, ref in ((two, "case", "control"), (two, "control", "case"), (three, "C", "B"), (three, "A", "B")):
+        result = run_de(adata, tested, ref)
+        assert result.status == "completed", result.error
+        stored = result.changed_facets["uns"]["pseudobulk_de"]
+        values = stored["per_celltype"]["T"]["values"]
+        found, expected = float(np.median(values["log2FoldChange"][changed])), raw_log2_ratio(adata, tested, ref)
+        assert abs(found - expected) < 0.25, f"{tested} vs {ref}: log2 fold change {found:.2f}, means give {expected:.2f}"
+        assert np.sign(np.median(values["stat"][changed])) == np.sign(expected), (tested, ref)
+    print("[ok] pseudobulk fold changes have the asked contrast's direction and size, for two and three levels")
+
+    old = {**run_de(two, "case", "control").changed_facets["uns"]["pseudobulk_de"]}
+    del old["revision"]
+    two.uns["pseudobulk_de"] = old
+    drawn = PseudobulkDESeq2Plot().execute({}, session_of(two))
+    assert drawn.status == "failed" and "against 'case' instead of 'control'" in drawn.error, drawn.error
+    two.uns["pseudobulk_de"] = {**old, "contrast": ["group", "control", "case"]}
+    drawn = PseudobulkDESeq2Plot().execute({}, session_of(two))
+    assert drawn.status == "drawn", drawn.error
+    print("[ok] the pseudobulk plot refuses a saved result whose fold changes are the wrong way round, and only that")
+
+    within = table([(f"s{i}", region) for i in range(4) for region in ("core", "margin")], {"core": 4, "margin": 1})
+    refused = run_de(within, "core", "margin")
+    assert refused.status == "failed" and "4 of 4 'patient' samples" in refused.error, refused.error
+    refused = MiloDifferentialAbundance().execute({"sample_key": "patient", "condition_key": "group"}, session_of(within))
+    assert refused.status == "failed" and "4 of 4 'patient' samples" in refused.error, refused.error
+    print("[ok] pseudobulk and Milo refuse a sample that holds two conditions")
+
+    # Ten genes differ only in the cells outside both regions.
+    regions = table([("s0", "core"), ("s1", "margin"), ("s2", "outside")], {"core": 1, "margin": 1, "outside": 8})
+    regions.obs["drawn"] = regions.obs["group"].cat.rename_categories({"outside": "unassigned"})
+    regions.obs["labelled"] = regions.obs["group"].where(regions.obs["group"] != "outside")
+    for column, extra, expected in (("drawn", {}, ["core", "margin"]), ("labelled", {}, ["core", "margin"]),
+                                    ("drawn", {"include_unassigned": True}, ["core", "margin", "unassigned"])):
+        result = RegionFeatureKruskal().execute({"celltype_key": "type", "region_key": column, **extra}, session_of(regions))
+        assert result.status == "completed", result.error
+        compared = list(result.changed_facets["uns"]["region_kruskal"]["per_celltype"]["T"]["regions"])
+        assert compared == expected, (column, extra, compared)
+    print("[ok] the region test leaves out cells with no region, and unassigned ones unless asked")
+
+    sizes = [400] * 3 + [2000] * 3
+    blob = ad.AnnData(obs=pd.DataFrame({
+        "patient": np.repeat([f"s{i}" for i in range(6)], sizes),
+        "group": np.repeat(["control"] * 3 + ["treated"] * 3, sizes)}, index=[str(i) for i in range(sum(sizes))]))
+    blob.obsm["X_pca"] = rng.normal(size=(blob.n_obs, 10))
+    result = MiloDifferentialAbundance().execute({"sample_key": "patient", "condition_key": "group"}, session_of(blob))
+    assert result.status == "completed", result.error
+    drift = float(np.median(result.changed_facets["uns"]["milo"]["results"]["logFC"]))
+    assert abs(drift) < 0.1, f"Milo's median log2 fold change is {drift:.2f} where nothing differs"
+    print(f"[ok] Milo's fold changes stay at zero for samples of 400 and 2,000 cells (median {drift:+.3f})")
 
 
 def run_zarr_import_flow(client):
@@ -5052,6 +5150,7 @@ def main():
         if have_modules(("pydeseq2", "sklearn"), "pseudobulk acceptance flow",
                         "install them to score custom.pseudobulk_deseq2 against planted DE"):
             run_pseudobulk_acceptance_flow(client)
+            run_condition_comparison_checks()
         if have_fixture(XENIUM_TMA, "zarr-import flow"):
             run_zarr_import_flow(client)
         run_version_flow(client)

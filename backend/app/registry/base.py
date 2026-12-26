@@ -192,6 +192,10 @@ class Function(ABC):
     # came from; documentation = its section in custom/README.md).
     citation: str = ""
     documentation: str = ""
+    # Raised when a fix changes what the function computes, and written in its records
+    # (session._make_record): a record without it was made before the fix, which the
+    # frontend says (frontend/src/lib/savedResults.ts).
+    revision: str = ""
 
     def json_schema(self) -> dict:
         props, required = {}, []
@@ -333,6 +337,24 @@ def missing_obs_column(adata, name: str | None) -> str | None:
     if not name or name not in adata.obs.columns:
         return f"obs column '{name}' does not exist"
     return None
+
+
+def mixed_samples(adata, sample_key: str, key: str) -> str | None:
+    """Failure message if any value of `sample_key` holds cells of more than one `key`,
+    else None. A step that sums each sample into one profile and compares samples by `key`
+    (a condition, a batch) has no right answer for such a sample."""
+    import pandas as pd
+
+    held = pd.DataFrame({"sample": adata.obs[sample_key], "value": adata.obs[key]})
+    held = held.dropna().astype(str).drop_duplicates()
+    mixed = held[held.duplicated("sample", keep=False)]
+    if mixed.empty:
+        return None
+    sample = mixed["sample"].iloc[0]
+    values = sorted(mixed.loc[mixed["sample"] == sample, "value"])
+    return (f"{mixed['sample'].nunique()} of {held['sample'].nunique()} '{sample_key}' samples hold cells of more "
+            f"than one '{key}' (for example {sample}: {', '.join(values[:4])}). This step compares whole samples, so "
+            f"each needs a single '{key}': use a sample column that names both, such as \"{sample}_{values[0]}\"")
 
 
 def missing_layer(adata, layer: str | None) -> str | None:

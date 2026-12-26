@@ -342,6 +342,8 @@ class Session:
         rec = {"id": entry_id, "namespace": descriptor["namespace"], "function": descriptor["function"],
                "params": descriptor.get("params", {}), "status": status,
                "library_versions": self.manager.registry.library_versions}
+        if fn is not None and fn.revision:
+            rec["library_versions"] = {**rec["library_versions"], fn.key: fn.revision}
         if ec == "plot":
             rec["references"] = self._references(descriptor.get("params", {}))
         else:
