@@ -1,0 +1,10 @@
+{
+  "source": "@cirrobio/stats",
+  "commit": "0.1.0, 2026-12-25",
+  "package": "sha256 4d6e863fa7034c535bc1720abc05519fbd0e18d3f9d3366103a3a518353a0f1c",
+  "files": {
+    "LICENSE": "4ce44a7e18e79e50e4fbcd46664ca2b41ef796553376dd640bc447f4c3dda372",
+    "SOURCES.md": "522e5553099d138ec43c15e0fb6c3b61bf52a3d907bc15e1fa15e3fa2d36b5c4",
+    "special.ts": "756f10f12c6733962a772fc3fbfb128203331999d1c675a67deebe5927ee1322"
+  }
+}
