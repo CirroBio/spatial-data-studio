@@ -245,8 +245,10 @@ class Session:
         # have gone (_write_checkpoint).
         self.source_files: dict[str, dict[str, NotedFile]] = {}
         self._store_files: dict[str, NotedFile] = {}
-        # The store this session was opened from. `store_path` moves on with each save.
-        self._opened_path = store_path
+        # The store that the figures and logs this session was opened with are read from: the
+        # one unpacked into `extract_dir` (in an archive it can sit one folder down), or the
+        # folder opened in place. `store_path` moves on with each save.
+        self.opened_store = store_path
         self.stored_figures: dict[str, dict[str, int]] = {}  # `figure_index` of that store
         self.raster_cache_mb = 0.0  # on-disk size of raster_cache_dir; computed once at load, surfaced in resource_sample
         # Set by manager.close under the write lock. A checkpoint load or read bootstrap
@@ -726,6 +728,7 @@ class Session:
                         if self.extract_dir:
                             shutil.rmtree(self.extract_dir, ignore_errors=True)
                         self.extract_dir = result.extract_dir
+                        self.opened_store = str(new_object.path)
                     is_read_call = fn is not None and fn.effect_class == "read"
                     # An imported store may itself be a checkpoint this app wrote (opened
                     # via Import Data instead of the checkpoint loader): its attrs carry
@@ -991,11 +994,6 @@ class Session:
                 self.force_full = True
             return written
 
-    @property
-    def opened_store(self) -> str | None:
-        """Where the figures and logs that this session was opened with are read from."""
-        return self.extract_dir or self._opened_path
-
     def _store_files_kept(self) -> dict[str, NotedFile]:
         """The files of the unpacked store that an incremental save doesn't write itself."""
         folders = ["logs", "viewer/figures", "viewer/shapes"]
@@ -1165,6 +1163,7 @@ class Session:
                 self.sdata = sdata
                 self.app_state = app_state
                 self.extract_dir = extract_dir
+                self.opened_store = str(sdata.path)
                 self._store_files = files
                 self.stored_figures = figure_index(self.opened_store)
                 # The file's own name (set by a save that renamed the session) beats the
@@ -1220,7 +1219,7 @@ class Session:
         poisoned into the session's state, where the save job's validate_app_state
         would reject it long after the import. Runs under the caller's write lock.
         The adopted records' logs live in the archive's logs/ and stay readable
-        through get_log's lazy extract_dir fallback."""
+        through get_log's lazy opened_store fallback."""
         prior = (getattr(new_object, "attrs", None) or {}).get("app_state")
         if not isinstance(prior, dict) or not prior.get("compute_history"):
             return

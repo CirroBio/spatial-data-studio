@@ -230,6 +230,17 @@ def check_foreign_store(cli) -> int:
         print("[ok] checkpoint written with the store at the archive root; its sidecar opens "
               "the viewer on 'cells' drawn from obsm['spatial_global']")
 
+        # Opened again from an archive with the store one folder down.
+        nested = os.path.join(tmp, "data", "nested.zarr.zip")
+        with zipfile.ZipFile(out_zip) as src, zipfile.ZipFile(nested, "w") as dst:
+            for name in src.namelist():
+                dst.writestr(f"store.zarr/{name}", src.read(name))
+        assert cli.main(["--parser", "zarr", "--input", nested, "--name", "resaved", "--output", out_dir]) == 0
+        read_id = app_state["compute_history"][0]["id"]
+        with zipfile.ZipFile(written_checkpoint(out_dir, "resaved")) as zf:
+            assert f"logs/{read_id}.log.gz" in zf.namelist(), "the log of an earlier run was lost"
+        print("[ok] a store one folder down in its archive keeps its logs when saved again")
+
         # The workflow's MultiQC step reads the same checkpoint, and has to pick the
         # table the session opened on out of several ('a-guides' sorts first).
         metrics_dir = os.path.join(tmp, "metrics")

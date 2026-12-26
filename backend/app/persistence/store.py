@@ -444,7 +444,7 @@ def load_spatialdata(path: str, progress=None, files: dict[str, NotedFile] | Non
     # DESIGN §6.1) with its log still readable out of logs/<id>.log.gz, and `redraw_plot`
     # takes it as a starting point — calling it `invalidated` would claim the plot once
     # worked.
-    persisted = figure_index(extract_dir or path)
+    persisted = figure_index(str(sdata.path))
     for p in st.get("plots", []):
         if p.get("status") == "drawn" and p.get("id") in persisted:
             continue
@@ -1875,9 +1875,8 @@ def _write_logs(zarr_dir: str, logs: dict[str, str]) -> None:
 
 def read_log(store_root: str | None, entry_id: str) -> str | None:
     """Read a relocated compute/plot log (gzipped under `logs/`) from a loaded
-    checkpoint's on-disk store (the extract dir for a `.zarr.zip`, or the store dir
-    itself). Returns None when there is no such log, which includes an id that is not
-    a plain identifier (see `_is_log_id`)."""
+    checkpoint's on-disk store (`Session.opened_store`). Returns None when there is no
+    such log, which includes an id that is not a plain identifier (see `_is_log_id`)."""
     if not store_root or not _is_log_id(entry_id):
         return None
     p = os.path.join(store_root, "logs", f"{entry_id}.log.gz")
@@ -1905,10 +1904,9 @@ def figure_index(store_root: str | None) -> dict[str, dict[str, int]]:
 
 
 def read_figure(store_root: str, plot_id: str, fmt: str) -> bytes | None:
-    """Read one persisted figure back out of a loaded checkpoint's on-disk store (the
-    extract dir for a `.zarr.zip`, or the store dir itself), like `read_log`. Returns
-    None for a format that isn't one of ours, and raises when the figure can't be read.
-    Call it for one that `figure_index` lists."""
+    """Read one persisted figure back out of a loaded checkpoint's on-disk store, like
+    `read_log`. Returns None for a format that isn't one of ours, and raises when the
+    figure can't be read. Call it for one that `figure_index` lists."""
     if fmt not in FIGURE_FORMATS:
         return None
     node = os.path.join(store_root, VIEWER_GROUP, FIGURES_GROUP, plot_id, fmt)

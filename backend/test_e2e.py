@@ -2398,6 +2398,7 @@ def run_damaged_store_flow(client):
     """Whatever kind of file goes missing from an unpacked store, is cut short or is
     overwritten at its own length, a save either writes what it held or fails and leaves
     its target alone. A figure is the one thing left out, and the save names it."""
+    import tarfile
     import zipfile
     from unittest import mock
 
@@ -2433,7 +2434,7 @@ def run_damaged_store_flow(client):
     state = appstate.fresh()
     state["plots"] = [
         {"id": pid, "namespace": "sc.pl", "function": function, "params": {}, "status": "drawn", "references": [],
-         "library_versions": {}}
+         "library_versions": {}, "_log": f"{function} log"}
         for pid, function in (("first", "umap"), ("second", "violin"))]
     home = tempfile.mkdtemp(dir=str(config.DATA_DIR))
     made = os.path.join(home, "made.sdata.zarr.zip")
@@ -2442,7 +2443,9 @@ def run_damaged_store_flow(client):
 
     def opened(path=made):
         shutil.copyfile(made, target)
-        sess = MANAGER.get(new_session(client, path))
+        r = client.post("/api/sessions", json={"source": {"kind": "load", "path": path}})
+        poll(client, r.json()["id"], lambda s: s["summary"]["status"] == "ready")
+        sess = MANAGER.get(r.json()["id"])
         return sess, pathlib.Path(sess.sdata.path)
 
     def save(sess, **body):
@@ -2528,9 +2531,7 @@ def run_damaged_store_flow(client):
     # A folder opened in place, then saved elsewhere: its figures are still read from it.
     folder = os.path.join(home, "in_place.zarr")
     store.save_spatialdata(source, folder, state, figures=figures)
-    r = client.post("/api/sessions", json={"source": {"kind": "load", "path": folder}})
-    poll(client, r.json()["id"], lambda s: s["summary"]["status"] == "ready")
-    sess = MANAGER.get(r.json()["id"])
+    sess, _ = opened(folder)
     for path, keep in ((target, None), (target, None), (folder, ["second"]), (folder, None)):
         status, warning, log = save(sess, path=path, **({"figures": keep} if keep else {}))
         assert (status, warning) == ("completed", None), (warning, log)
@@ -2540,16 +2541,51 @@ def run_damaged_store_flow(client):
     assert store.read_figure(folder, "first", "svg") == figures["first"]["svg"]
     client.delete(f"/api/sessions/{sess.id}")
 
-    # An archive whose store is one folder down.
+    # An archive whose store is one folder down, which zipping a store's folder makes.
     nested = os.path.join(home, "nested.zarr.zip")
-    with zipfile.ZipFile(made) as src, zipfile.ZipFile(nested, "w") as dst:
-        for name in src.namelist():
-            dst.writestr(f"store.zarr/{name}", src.read(name))
-    sess, _ = opened(nested)
-    for _ in range(2):
-        sess.dirty_tables.add("table")
-        assert save(sess)[0] == "completed" and not sess.force_full
-    client.delete(f"/api/sessions/{sess.id}")
+    tarred = os.path.join(home, "nested.zarr.tar.gz")
+
+    def nest():
+        with (zipfile.ZipFile(made) as src, zipfile.ZipFile(nested, "w") as dst,
+              tarfile.open(tarred, "w:gz") as tar):
+            for name in src.namelist():
+                dst.writestr(f"store.zarr/{name}", src.read(name))
+                member = tarfile.TarInfo(f"store.zarr/{name}")
+                member.size = src.getinfo(name).file_size
+                tar.addfile(member, src.open(name))
+
+    def keeps_everything(path):
+        back, plots, _, unpacked, _ = store.load_spatialdata(path)
+        matches(back)
+        assert [p["status"] for p in plots["plots"]] == ["drawn", "drawn"], plots["plots"]
+        for pid, function in (("first", "umap"), ("second", "violin")):
+            assert store.read_log(str(back.path), pid) == f"{function} log"
+            for fmt in store.FIGURE_FORMATS:
+                assert store.read_figure(str(back.path), pid, fmt) == figures[pid][fmt]
+        shutil.rmtree(unpacked)
+
+    for archive in (nested, tarred):
+        for route in ("quick", "full", "close"):
+            nest()
+            sess, _ = opened(archive)
+            assert sess.drawn_plot_ids() == {"first", "second"}
+            assert client.get(f"/api/sessions/{sess.id}/plots/first/figure?fmt=png").content == figures["first"]["png"]
+            assert sess.get_log("first") == ("umap log", "drawn")
+            sess.force_full = route == "full"
+            if route == "close":
+                saved = nested if archive == nested else target  # a save can't write a .tar.gz
+                sess.store_path = saved
+                r = client.request("DELETE", f"/api/sessions/{sess.id}", json={"save": True})
+                assert r.status_code == 200 and r.json()["warning"] is None, r.text
+                keeps_everything(saved)
+                continue
+            for _ in range(2):
+                sess.dirty_tables.add("table")
+                assert save(sess)[:2] == ("completed", None)
+                assert sess.force_full == (route == "full")
+                keeps_everything(target)
+            client.delete(f"/api/sessions/{sess.id}")
+    print("[ok] an archive with its store one folder down keeps its figures and logs in every save")
 
     read_store = store._read_store
 

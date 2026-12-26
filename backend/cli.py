@@ -345,20 +345,19 @@ def main(argv=None) -> int:
                 print(f"[warn] {warning}", file=sys.stderr)
             # The records a loaded store came with carry no inline log; each save copies
             # theirs over from that store, as Session._write_checkpoint does.
-            log_store = sess.extract_dir or sess.store_path
             # hash_name: these are auto-named checkpoints, so each carries a hash of its
             # own contents the way the app's saves do — a load then verifies the file was
             # not altered or truncated in transit. The written path comes back from the
             # save, since the hash is only known once the bytes are.
             written = [save_spatialdata(sess.sdata, str(out_dir / f"{name}.zarr.zip"),
                                         sess.app_state, hash_name=True, figures=figures,
-                                        log_store=log_store, source_files=sess.source_files)]
+                                        log_store=sess.opened_store, source_files=sess.source_files)]
             if args.lowres_max_image_mb is not None:
                 lowres_name = args.lowres_name or f"{name}.lowres"
                 written.append(save_spatialdata(
                     sess.sdata, str(out_dir / f"{lowres_name}.zarr.zip"), sess.app_state,
                     hash_name=True, max_image_mb=args.lowres_max_image_mb, figures=figures,
-                    log_store=log_store, source_files=sess.source_files))
+                    log_store=sess.opened_store, source_files=sess.source_files))
     finally:
         sess.shutdown()
 
