@@ -163,6 +163,8 @@ src/workspaces/     Analysis Workspaces on chosen items: Cirro's
 src/add/            the Add Data page: per stage, the `cirro upload` command for this
                     Cirro and project (uploadCommand.ts) and the pipelines that make that
                     stage's data, each linking to Cirro's launch form
+public/THIRD_PARTY_LICENSES.txt  the licenses of code ported into src/, at the root of both
+                    builds; add a project's here with the code
 deploy/tenants.json the tenants the published site serves
 cirro-permissions.json  what the registration grants, and why
 cirro-app.json      the gallery build's manifest: its entry, protocol, Cirro API use,
@@ -307,6 +309,13 @@ What changes inside the gallery:
 - **Left out.** The gallery refuses `users.*`, so every project counts as writable until
   a save is refused, and the user is named by username only. There is no logging out:
   the gallery owns the sign-in.
+- **Public data.** The gallery can open the app on a publication, with nobody signed in:
+  its context says `user.loggedIn: false` and gives `''` as the tenant's address. The
+  session's `signedIn` is then false. Its projects are read-only (`projectAccess`), so
+  nothing offers to add to them, versions are saved in the browser, and no dataset has a
+  page in Cirro. The shell lists the projects as public ones and, unlike the standalone
+  build's, offers no log-in (`src/app/Shell.tsx`). The gallery clears what an app keeps in
+  the browser when a different app opens.
 - **Icon.** `cirro-app.json` names `favicon.svg` (from `public/`, in the build's root) as
   the icon the gallery shows on the app's card and in its catalog list.
 - **Outside sites.** `cirro-app.json` lists only `https://published.cirrodata.io`, the

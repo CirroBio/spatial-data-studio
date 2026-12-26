@@ -65,6 +65,7 @@ const PROCESSES = [
 ];
 
 const session = {
+  signedIn: true,
   tenant: { id: 'dev', name: 'Cirro (dev)', url: 'https://dev.cirro.bio' },
   data: { processes: { getProcesses: async () => PROCESSES } },
 } as unknown as CirroSession;

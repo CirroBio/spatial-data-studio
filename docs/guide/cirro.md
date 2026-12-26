@@ -38,6 +38,13 @@ link opens another site, Cirro's own pages included. Opening a project doesn't a
 it found there only once you have saved a version into it. There is no **Log out**: you
 log out of the gallery.
 
+The gallery can also open the web app on public data, with nobody signed in, as **Open
+with public data** in the Cirro app catalog does. It then works as any
+[public project](public-data.md): read-only, with no **Add Data** or workspaces, and with
+the versions you save kept in this browser. The gallery clears those when you open another
+of its apps. To keep your work, sign in to the gallery and open the web app in a project
+you can add to.
+
 ## Projects you can only read
 
 Your role in a project decides what the app offers there. With Cirro's **Collaborator**

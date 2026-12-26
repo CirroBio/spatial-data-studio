@@ -140,7 +140,7 @@ export function spatialPatterns(m: ExpressionMatrix, genes: number[], tissue: Ti
   return labels;
 }
 
-// The section in thirds across and down, y down as the tissue is drawn.
+// The section in thirds across and down, y down as a thumbnail draws it.
 const REGION_NAMES = ['top left', 'top', 'top right', 'left', 'middle', 'right', 'bottom left', 'bottom', 'bottom right'];
 const ROW_EDGES = ['the top edge', null, 'the bottom edge'];
 const COLUMN_EDGES = ['the left edge', null, 'the right edge'];

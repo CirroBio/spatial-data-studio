@@ -120,6 +120,7 @@ async function startTenant(tenant: Tenant) {
   const username = usernameOf(user);
   let access: Promise<Map<string, ProjectAccess>> | null = null;
   const session: CirroSession = {
+    signedIn: true,
     tenant,
     data,
     files,
