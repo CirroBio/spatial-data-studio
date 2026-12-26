@@ -1730,6 +1730,109 @@ def wait_for_gate(gate, timeout=60):
         time.sleep(0.05)
 
 
+def run_work_dir_flow():
+    """A server clears the working files of one that was killed, and its own when it stops,
+    but nothing it can't be sure of: those of a server that runs, of another machine, of one
+    that got no lock, or a folder that only has the name. Without a setting they are kept
+    where the system doesn't clear old files."""
+    import signal
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    from unittest import mock
+    from app import workdir
+
+    server = ("import time; from app.config import config; from app.workdir import own_work_dir\n"
+              "with own_work_dir():\n (config.WORK_DIR / 'x.zarr').mkdir(); print(config.WORK_DIR, flush=True); time.sleep(600)")
+    with tempfile.TemporaryDirectory() as base:
+        def start():
+            process = subprocess.Popen([sys.executable, "-c", server], stdout=subprocess.PIPE, text=True,
+                                       cwd=os.path.dirname(os.path.abspath(__file__)), env={**os.environ, "SDS_WORK_DIR": base})
+            return process, Path(process.stdout.readline().strip())
+
+        (killed, left), (running, used) = start(), start()
+        machine = workdir._machine()
+        assert machine and left.name.startswith(f"sds-server-{machine}-"), left
+        named_alike = Path(base, f"sds-server-{machine}-notes")
+        named_alike.mkdir()
+        elsewhere = Path(base, "sds-server-another-machine-1")
+        elsewhere.mkdir()
+        (elsewhere / workdir._MARKER).touch()  # its lock can't be seen from here
+        os.utime(elsewhere / workdir._MARKER, (0, 0))  # however old it looks
+        before, config.WORK_DIR = config.WORK_DIR, Path(base)
+        setting = mock.patch.dict(os.environ, {"SDS_WORK_DIR": base})
+        setting.start()
+        try:
+            killed.send_signal(signal.SIGKILL)
+            killed.wait()
+            assert (left / "x.zarr").is_dir() and left != used
+            with workdir.own_work_dir():
+                own = config.WORK_DIR
+                assert not left.exists(), "a killed server's working files were left"
+                assert (used / "x.zarr").is_dir(), "a running server's working files were removed"
+                assert named_alike.is_dir() and elsewhere.is_dir()
+                assert own.parent == Path(base) and os.environ["SDS_WORK_DIR"] == str(own)
+            assert config.WORK_DIR == Path(base) and not own.exists(), "the server left its own working files"
+
+            for lacking in (mock.patch.object(workdir, "_lock", return_value=False),
+                            mock.patch.object(workdir, "_machine", return_value=None)):
+                with lacking:
+                    unsure = workdir.own_work_dir()
+                    unsure.__enter__()
+                folder, config.WORK_DIR = config.WORK_DIR, Path(base)
+                with workdir.own_work_dir():
+                    assert folder.is_dir(), "a server without a lock lost its working files"
+                unsure.__exit__(None, None, None)
+                assert not folder.exists() and config.WORK_DIR == Path(base)
+
+            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": base}):
+                del os.environ["SDS_WORK_DIR"]
+                with workdir.own_work_dir():
+                    assert config.WORK_DIR.parent == Path(base, "spatial-data-studio"), config.WORK_DIR
+                assert "SDS_WORK_DIR" not in os.environ and config.WORK_DIR == Path(base)
+        finally:
+            setting.stop()
+            config.WORK_DIR = before
+            running.kill()
+            running.wait()
+    print("[ok] a server clears the working files of one that was killed, its own, and nobody else's")
+
+
+def run_stop_waits_for_save_flow(client):
+    """A server that stops lets a running save finish before its working files go."""
+    from unittest import mock
+    from app.deps import MANAGER
+    from app.persistence import store
+    from app.registry.introspect import REGISTRY
+    from app.sessions.manager import SessionManager
+    sid = new_session(client)
+    sess = MANAGER.get(sid)
+    # A manager of its own, so that stopping it leaves the other sessions running.
+    sess.manager = SessionManager(REGISTRY)
+    sess.manager.sessions[sid] = sess
+    zipping, finish, zip_dir = threading.Event(), threading.Event(), store._zip_dir
+
+    def held_zip(*args):
+        zipping.set()
+        assert finish.wait(60)
+        return zip_dir(*args)
+
+    out = os.path.join(str(config.DATA_DIR), "stopping.zarr.zip")
+    with mock.patch.object(store, "_zip_dir", held_zip):
+        client.post(f"/api/sessions/{sid}/save", json={"path": out})
+        assert zipping.wait(120)
+        stopping = threading.Thread(target=sess.manager.stop)
+        stopping.start()
+        stopping.join(1)
+        assert stopping.is_alive(), "the server stopped during a save"
+        finish.set()
+        stopping.join(120)
+    assert not stopping.is_alive() and os.path.exists(out)
+    os.remove(out)
+    client.delete(f"/api/sessions/{sid}")
+    print("[ok] a server that stops lets a running save finish first")
+
+
 def run_killed_worker_flow(client):
     """The OS killing a compute worker fails the job it was running and no other, and an
     import that loses its worker ends as an errored session."""
@@ -5317,8 +5420,10 @@ def run_mcp_flow(client):
 
 
 def main():
+    run_work_dir_flow()
     with TestClient(app) as client:
         assert client.get("/api/readyz").json()["functions"] > 0
+        assert config.WORK_DIR.name.startswith("sds-server-"), config.WORK_DIR
         nf = client.get("/api/functions").json()
         versions = ", ".join(f"{lib} {ver}" for lib, ver in nf['library_versions'].items())
         print(f"[ok] registry: {len(nf['functions'])} functions ({versions})")
@@ -5586,6 +5691,7 @@ def main():
         run_reshard_disk_full_check()
         run_unsafe_archive_entry_check()
         run_killed_worker_flow(client)
+        run_stop_waits_for_save_flow(client)
         run_worker_killed_sending_check()
         run_compute_worker_reuse_check()
         run_idle_workers_released_flow(client, out)

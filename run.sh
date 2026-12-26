@@ -61,33 +61,26 @@ export SDS_CONTAINER_MEM_MB="${SDS_CONTAINER_MEM_MB:-16384}"
 export SDS_APP_URL="${SDS_APP_URL:-http://localhost:5173}"
 mkdir -p "$SDS_DATA_DIR"
 
-# Transient working set (unpacked archives + per-session raster caches, each up to a
-# few hundred MB) lives under WORK_DIR. The backend defaults it to the system temp dir,
-# where killed/exited sessions used to leave the dirs behind and pile up into many GB.
-# So own a dedicated WORK_DIR for this run and delete it on exit (see the cleanup trap).
-# If SDS_WORK_DIR is preset (e.g. a sized tmpfs mount), respect it and don't touch it.
-if [[ -z "${SDS_WORK_DIR:-}" ]]; then
-  SDS_WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sds-work.XXXXXX")"
-  OWN_WORK_DIR=1
-fi
-export SDS_WORK_DIR
-
 # --reload is unusable here: the long-lived SSE stream (/api/events) never
 # closes, so the reloader hangs on "Waiting for connections to close" on any
 # backend edit. Restart this script manually after backend changes.
-(cd backend && PYTHONPATH=. "$VENV_BIN/uvicorn" app.main:app --port 8000) &
+# That stream would also keep the backend from ever stopping while a browser is open, so
+# connections still open after the time limit are closed. `exec`, so that BACKEND_PID is the
+# server itself and cleanup can wait for it.
+(cd backend && PYTHONPATH=. exec "$VENV_BIN/uvicorn" app.main:app --port 8000 --timeout-graceful-shutdown 5) &
 BACKEND_PID=$!
 
 (cd frontend && npm run dev) &
 FRONTEND_PID=$!
 
 echo "$BACKEND_PID $FRONTEND_PID" > "$PIDFILE"
-# On exit (normal, Ctrl-C, or stop.sh's TERM to the process group): stop both servers
-# and, if we own the WORK_DIR, delete it so a session's multi-GB temp dirs never leak.
+# On exit (normal, Ctrl-C, or stop.sh's TERM to the process group): stop both servers. The
+# backend finishes a running save first and then removes its working files, several GB for a
+# large dataset, so wait for it.
 cleanup() {
   rm -f "$PIDFILE"
   kill -- "-$BACKEND_PID" "-$FRONTEND_PID" 2>/dev/null || true
-  if [[ -n "${OWN_WORK_DIR:-}" ]]; then rm -rf "$SDS_WORK_DIR"; fi
+  wait "$BACKEND_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 wait "$BACKEND_PID" "$FRONTEND_PID"

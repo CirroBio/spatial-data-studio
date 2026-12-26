@@ -194,8 +194,9 @@ class Config:
     # (rasters.py). Kept separate from DATA_DIR so a transient `*.zarr` extract never
     # surfaces in the dataset picker (fs_browse lists `*.zarr` dirs as loadable), and
     # so the whole working set can be relocated with one knob. Defaults to the system
-    # temp dir (where the extract dir already lived); point SDS_WORK_DIR at a sized
-    # tmpfs mount to hold the working set in RAM for much faster tile/chunk reads.
+    # temp dir; point SDS_WORK_DIR at a sized tmpfs mount to hold the working set in RAM for
+    # much faster tile/chunk reads. A running server points this at a folder of its own in
+    # there, or without SDS_WORK_DIR in the user's cache folder (workdir.py).
     WORK_DIR = Path(os.environ.get("SDS_WORK_DIR") or tempfile.gettempdir())
 
     # Set when WORK_DIR is RAM-backed (tmpfs). tmpfs pages count against the cgroup
