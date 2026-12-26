@@ -64,7 +64,8 @@ from ..config import config, within_data_dir
 from ..schemas import checkpoint as checkpoint_schemas
 from ..sessions import appstate
 from . import sds_layers
-from .working_files import LostWorkingFiles, NotedStore, files_under, is_whole, lost_message
+from .working_files import (LostWorkingFiles, NotedFile, NotedStore, crc_of, files_in_zip,
+                            files_under, is_whole, lost_message)
 
 _log = logging.getLogger(__name__)
 _log.setLevel(logging.INFO)
@@ -250,7 +251,8 @@ def version_stack(path: str) -> sds_layers.Stack | None:
     return stack
 
 
-def read_spatialdata_archive(path: str, progress=None, selection: tuple[str, ...] | None = None):
+def read_spatialdata_archive(path: str, progress=None, selection: tuple[str, ...] | None = None,
+                             files: dict[str, NotedFile] | None = None):
     """Read a SpatialData zarr store from a bare `.zarr` directory, a `.zarr.zip`, a
     `.zarr.tar.gz` archive, or a saved version's folder (`version_stack`). Returns
     (sdata, extract_dir, hash_check); `extract_dir` is the temp directory an archive was
@@ -259,7 +261,8 @@ def read_spatialdata_archive(path: str, progress=None, selection: tuple[str, ...
     `hash_check` is the embedded-content-hash verification result (`_hash_result`), or
     None when the name carries no hash to verify. Shared by the checkpoint load path and
     the SpatialData-zarr import reader. `progress(message, pct)` (optional) reports
-    extraction/read progress; see `create_from_load`.
+    extraction/read progress; see `create_from_load`. `files` (optional) is given the files
+    of the store that was unpacked, by their path in it (`_read_unpacked`).
 
     `selection` names the element groups to read (spatialdata's own `read_zarr`
     selection: images, labels, points, shapes, tables); None reads them all. A `.zarr.zip`
@@ -284,14 +287,14 @@ def read_spatialdata_archive(path: str, progress=None, selection: tuple[str, ...
             # extracted anyway.
             sds_layers.flatten(stack, Path(extract_dir), link=False)
             report("Reading data tables…")
-            return _read_store(extract_dir, sel), extract_dir, None
+            return _read_unpacked(extract_dir, sel, files), extract_dir, None
     if path.endswith((".zarr.tar.gz", ".zarr.tgz")):
         with _extraction_dir() as extract_dir:
             report("Extracting checkpoint…")
             with tarfile.open(path, "r:gz") as tf:
                 tf.extractall(extract_dir, filter="data")
             report("Reading data tables…")
-            return _read_store(_zarr_root(extract_dir), sel), extract_dir, None
+            return _read_unpacked(extract_dir, sel, files), extract_dir, None
     if path.endswith(".zarr.zip") or (os.path.isfile(path) and zipfile.is_zipfile(path)):
         with _extraction_dir() as extract_dir:
             expected = _expected_content_hash(path)
@@ -306,12 +309,35 @@ def read_spatialdata_archive(path: str, progress=None, selection: tuple[str, ...
                 # verification costs no extra read pass over the archive.
                 hash_check = _extract_zip_verifying(path, extract_dir, expected, report)
             report("Reading data tables…")
-            return _read_store(_zarr_root(extract_dir), sel), extract_dir, hash_check
+            return _read_unpacked(extract_dir, sel, files, path), extract_dir, hash_check
     report("Reading data tables…")
     return _read_store(path, sel), None, None
 
 
 _ELEMENT_GROUPS = ("images", "labels", "points", "shapes", "tables")
+
+
+def _read_unpacked(extract_dir: str, selection: tuple[str, ...] | None,
+                   files: dict[str, NotedFile] | None, archive: str | None = None):
+    """`_read_store` on a store just unpacked, from the zip `archive` if it was one.
+
+    The files are listed before anything is read and looked for again after, since one that
+    goes missing in between would be read as a blank."""
+    root = _zarr_root(extract_dir)
+    unpacked = files_under(root)
+    if archive is not None:
+        with zipfile.ZipFile(archive) as zf:
+            zipped = files_in_zip(zf)
+        inside = os.path.relpath(root, extract_dir)
+        unpacked = {name: zipped.get(os.path.normpath(os.path.join(inside, name)), file)
+                    for name, file in unpacked.items()}
+    sdata = _read_store(root, selection)
+    if not is_whole(root, unpacked):
+        raise LostWorkingFiles("Files were removed from the server's work folder while the "
+                               "dataset was being opened. Open it again.")
+    if files is not None:
+        files.update(unpacked)
+    return sdata
 
 
 def _read_store(root: str, selection: tuple[str, ...] | None):
@@ -398,7 +424,7 @@ def _extract_zip_verifying(path: str, extract_dir: str, expected: str,
     return _hash_result(os.path.basename(path), expected, h.hexdigest()[:HASH_LEN])
 
 
-def load_spatialdata(path: str, progress=None):
+def load_spatialdata(path: str, progress=None, files: dict[str, NotedFile] | None = None):
     """Returns (sdata, app_state, newer, extract_dir, hash_check). `extract_dir` is
     the temp directory an archive checkpoint was unpacked into, or a saved version
     flattened into (see `read_spatialdata_archive`) — zarr maps chunks
@@ -406,8 +432,9 @@ def load_spatialdata(path: str, progress=None):
     close. `hash_check` is the embedded-content-hash verification result, verified
     during extraction (see `read_spatialdata_archive`), or None when the name carries
     no hash. `progress(message, pct)` (optional) reports load progress; see
-    `create_from_load`."""
-    sdata, extract_dir, hash_check = read_spatialdata_archive(path, progress)
+    `create_from_load`. `files` (optional) is given the unpacked files, as in
+    `read_spatialdata_archive`."""
+    sdata, extract_dir, hash_check = read_spatialdata_archive(path, progress, files=files)
     st = appstate.ensure(sdata.attrs)
     # A `drawn` status only means something if the figure came back with the file: one
     # saved with figures excluded, or written before they were persisted at all, has a
@@ -668,7 +695,7 @@ def save_spatialdata(sdata, path: str, app_state: dict, hash_name: bool = False,
                      max_image_mb: float | None = None,
                      figures: dict[str, dict[str, bytes]] | None = None,
                      log_store: str | None = None,
-                     raster_files: dict[str, dict] | None = None) -> str:
+                     source_files: dict[str, dict] | None = None) -> str:
     """`hash_name` renames a `.zarr.zip` checkpoint to embed a hash of its own
     contents once written (auto-managed saves only — explicit save-as paths are
     honored verbatim). Worker logs are stripped from the persisted `app_state` and
@@ -696,8 +723,9 @@ def save_spatialdata(sdata, path: str, app_state: dict, hash_name: bool = False,
     `figures` (plot id -> format -> bytes) are the rendered plots to persist; see
     `_write_figures`.
 
-    `raster_files` (`note_raster_files`) is what the rasters' folders held when the object
-    was opened. A save that finds any of it gone raises.
+    `source_files` (`note_source_files`) is what the folders that images, labels and points
+    are read from held when the object was opened. A save that finds any of it gone or cut
+    short raises.
 
     Whatever fails, `path` keeps what it held: the store is written beside it, read back
     (`_require_complete`), and only then moved there."""
@@ -733,11 +761,11 @@ def save_spatialdata(sdata, path: str, app_state: dict, hash_name: bool = False,
     uns_swaps = _stringify_uns_recarrays(sdata)
 
     def check(written: str) -> None:
-        _require_raster_files(sdata, raster_files or {})
-        _require_complete(written, sdata)
+        _require_source_files(sdata, source_files or {})
+        _require_complete(written, sdata, source_files or {})
 
     try:
-        _require_raster_files(sdata, raster_files or {})  # before the long write
+        _require_source_files(sdata, source_files or {})  # before the long write
         if path.endswith(".zarr.zip"):
             written = _save_zip(sdata, path, hash_name, logs, figures, check)
         else:
@@ -752,41 +780,106 @@ def save_spatialdata(sdata, path: str, app_state: dict, hash_name: bool = False,
     return written
 
 
-def note_raster_files(sdata, known: dict[str, dict]) -> dict[str, dict]:
-    """`files_under` each array folder that `sdata`'s rasters read, which from here on raise
-    when any of it has gone (`NotedStore`). A folder in `known` keeps its earlier listing."""
+def note_source_files(sdata, known: dict[str, dict],
+                      unpacked: tuple[str, dict[str, NotedFile]] | None = None) -> dict[str, dict]:
+    """List each folder that `sdata`'s images, labels and points are read from. From here on
+    reading an image or labels whose files have gone raises (`NotedStore`).
+
+    A folder in `known` keeps its earlier listing, and one inside the store `unpacked` (its
+    root and files) takes that one's. Points read from outside WORK_DIR aren't listed: those
+    aren't the app's files, and a save over their own store writes them again."""
+    def listing(folder: str) -> dict[str, NotedFile]:
+        if folder in known:
+            return known[folder]
+        if unpacked is not None:
+            root = os.path.realpath(unpacked[0]) + os.sep
+            if folder.startswith(root):
+                inside = folder[len(root):] + os.sep
+                return {name[len(inside):]: file for name, file in unpacked[1].items()
+                        if name.startswith(inside)}
+        return files_under(folder)
+
     noted = {}
     for kind in ("images", "labels"):
         for el in getattr(sdata, kind).values():
             for folder, array in _source_arrays(el).items():
-                noted[folder] = known[folder] if folder in known else files_under(folder)
+                noted[folder] = listing(folder)
                 array.store_path.store = NotedStore(array.store.root, read_only=array.store.read_only,
                                                     path=array.path, noted=noted[folder])
+    work_dir = os.path.realpath(config.WORK_DIR) + os.sep
+    for el in sdata.points.values():
+        for folder in _points_folders(el):
+            if folder.startswith(work_dir):
+                noted[folder] = listing(folder)
     return noted
 
 
-def _require_raster_files(sdata, noted: dict[str, dict]) -> None:
-    lost = [name for kind in ("images", "labels") for name, el in getattr(sdata, kind).items()
-            if not all(is_whole(folder, noted.get(folder, {})) for folder in _source_arrays(el))]
+def _points_folders(el) -> set[str]:
+    """The parquet folders that points `el` is read or computed from."""
+    from dask.dataframe.dask_expr.io.parquet import ReadParquet
+    return {os.path.realpath(read.path) for read in el.expr.find_operations(ReadParquet)
+            if isinstance(read.path, str)}
+
+
+def _require_source_files(sdata, noted: dict[str, dict]) -> None:
+    lost = [name for kind, folders in (("images", _source_arrays), ("labels", _source_arrays),
+                                       ("points", _points_folders))
+            for name, el in getattr(sdata, kind).items()
+            if not all(is_whole(folder, noted.get(folder, {})) for folder in folders(el))]
     if lost:
-        raise LostWorkingFiles(f"Nothing was saved. {lost_message(*lost)} To keep your other "
-                               "work, save without what is missing.")
+        _refuse_to_save(lost)
 
 
-def _require_complete(written: str, sdata) -> None:
-    """Read back a store just `written`, a folder or a zip, before it replaces anything."""
+def _refuse_to_save(lost: list[str]) -> None:
+    raise LostWorkingFiles(f"Nothing was saved. {lost_message(*lost)} To keep your other "
+                           "work, save without what is missing.")
+
+
+def _require_complete(written: str, sdata, noted: dict[str, dict] | None = None) -> None:
+    """Read back a store just `written`, a folder or a zip, before it replaces anything.
+    `noted` lists the folders that its rasters came from (`note_source_files`)."""
     if os.path.isdir(written):
-        names = set(files_under(written))
-        damaged = None
+        names, damaged = set(files_under(written)), None
+        unreadable = _unreadable_parquet(names, lambda name: open(os.path.join(written, name), "rb"))
+
+        def crc(name: str) -> int:
+            return crc_of(os.path.join(written, name))
     else:
         with zipfile.ZipFile(written) as zf:
-            names = set(zf.namelist())
+            files = files_in_zip(zf)
+            names = set(files)
             damaged = zf.testzip()  # reads every byte against the checksum of what was written
+            unreadable = _unreadable_parquet(names, zf.open)
+
+        def crc(name: str) -> int | None:
+            return files[name].crc
     missing = [f"{kind}/{name}" for kind in _ELEMENT_GROUPS for name in getattr(sdata, kind)
                if f"{kind}/{name}/zarr.json" not in names]
-    if damaged or missing:
+    if damaged or unreadable or missing:
         raise RuntimeError("Nothing was saved: the new file did not read back whole "
-                           f"({damaged or 'without ' + ', '.join(missing)}).")
+                           f"({damaged or unreadable or 'without ' + ', '.join(missing)}).")
+    changed = [name for kind in ("images", "labels") for name, el in getattr(sdata, kind).items()
+               for level in _checkpoint_levels(el) or []  # written as copies of these files
+               if any(file.crc is not None
+                      and crc(f"{kind}/{name}/{os.path.basename(level)}/{part}") != file.crc
+                      for part, file in (noted or {}).get(level, {}).items())]
+    if changed:
+        _refuse_to_save(list(dict.fromkeys(changed)))
+
+
+def _unreadable_parquet(names: set[str], open_file) -> str | None:
+    """The first of the parquet files that doesn't open, going by its end, which is what a
+    file that was cut short has lost."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    for name in sorted(names):
+        if name.endswith(".parquet"):
+            with open_file(name) as f:
+                try:
+                    pq.read_metadata(f)
+                except pa.ArrowInvalid:
+                    return name
+    return None
 
 
 def _save_dir(sdata, path: str, logs: dict[str, str],
@@ -975,7 +1068,7 @@ def can_update_incrementally(sdata, extract_dir: str | None) -> bool:
 def update_checkpoint(sdata, path: str, app_state: dict, *, tables: set[str],
                       transforms: set[str], hash_name: bool = False,
                       figures: dict[str, dict[str, bytes]] | None = None,
-                      check=lambda: None) -> str:
+                      check=lambda written: None) -> str:
     """Incrementally update a `.zarr.zip` checkpoint, reusing the raster arrays
     already sitting in the directory store that backs `sdata` (`sdata.path`). Only
     the changed table elements and element transforms are rewritten; `app_state` is
@@ -990,11 +1083,11 @@ def update_checkpoint(sdata, path: str, app_state: dict, *, tables: set[str],
     safe; rasters are Dask-backed from these same files and must never be deleted under
     a live object — the caller keeps them out of `tables`/`transforms` and falls back
     to a full `save_spatialdata` when a raster changed. Callers must confirm
-    `can_update_incrementally` first. `check` raises if the backing store lost files
-    meanwhile. The new file is also read back before it replaces `path`, as for
-    `save_spatialdata`."""
+    `can_update_incrementally` first. `check` is given the new file, and raises if it
+    lacks something the backing store held. The new file is also read back before it
+    replaces `path`, as for `save_spatialdata`."""
     def check_written(written: str) -> None:
-        check()
+        check(written)
         _require_complete(written, sdata)
 
     work_dir = str(sdata.path)
@@ -1811,16 +1904,23 @@ def figure_index(store_root: str | None) -> dict[str, dict[str, int]]:
         return json.load(f).get("attributes", {}).get("figures", {})
 
 
-def read_figure(store_root: str | None, plot_id: str, fmt: str) -> bytes | None:
+def read_figure(store_root: str, plot_id: str, fmt: str) -> bytes | None:
     """Read one persisted figure back out of a loaded checkpoint's on-disk store (the
     extract dir for a `.zarr.zip`, or the store dir itself), like `read_log`. Returns
-    None when the checkpoint holds no such figure."""
-    if not store_root or fmt not in FIGURE_FORMATS:
+    None for a format that isn't one of ours, and raises when the figure can't be read.
+    Call it for one that `figure_index` lists."""
+    if fmt not in FIGURE_FORMATS:
         return None
     node = os.path.join(store_root, VIEWER_GROUP, FIGURES_GROUP, plot_id, fmt)
-    if not os.path.isdir(node):
-        return None
-    return zarr.open_array(node, mode="r")[:].tobytes()
+    lost = LostWorkingFiles("The file of this figure is missing or damaged. "
+                            "Redraw the plot to get it back.")
+    try:
+        blob = zarr.open_array(node, mode="r")[:].tobytes()
+    except (OSError, ValueError, RuntimeError) as e:
+        raise lost from e
+    if not any(blob):  # a file that is gone reads as zeros
+        raise lost
+    return blob
 
 
 def _zarr_root(extracted_dir: str) -> str:

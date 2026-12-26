@@ -57,7 +57,7 @@ function PlotCard({ plot, format, fault, onOpen }: {
   fault: string | null;
   onOpen: (plot: PlotEntry, hasFigure: boolean) => void;
 }) {
-  const { url, loading } = useFigure(plot.id, format);
+  const { url, loading, error } = useFigure(plot.id, format);
 
   return (
     <button
@@ -72,6 +72,7 @@ function PlotCard({ plot, format, fault, onOpen }: {
         ) : (
           <span className="text-[11px] text-black/50 px-2 text-center">
             {loading ? 'Loading…'
+              : error ? error
               : plot.status === 'drawn' ? 'No saved figure'
               : `Not drawn (${plot.status})`}
           </span>

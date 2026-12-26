@@ -255,10 +255,10 @@ async def close_session(sid: str, body: dict | None = None):
     else:
         claim_lock(sid)  # ...but never close a session another viewer holds the lock on
     try:
-        await in_executor(get_manager().close, sid, save)
+        warning = await in_executor(get_manager().close, sid, save)
     except RuntimeError as e:  # the save failed and close() left the session open
         raise HTTPException(409, str(e))
-    return {"ok": True}
+    return {"ok": True, "warning": warning}
 
 
 # ---- viewer presence + the per-session edit lock (DESIGN §16.5) -------------

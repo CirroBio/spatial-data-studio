@@ -133,7 +133,9 @@ export function useSSE(enabled = true): void {
         if (d.reason !== 'subset' && d.session_id === activeSession()) {
           setActiveSessionId(null);
           setSessionState(null);
-          pushNotification({ kind: 'info', message: 'This session was closed.' });
+          pushNotification(d.warning
+            ? { kind: 'error', message: `This session was saved and closed. ${d.warning}` }
+            : { kind: 'info', message: 'This session was closed.' });
         }
       },
 
@@ -188,7 +190,10 @@ export function useSSE(enabled = true): void {
         // after it ended.
         if (d.kind === 'compute') setEntryStatus(d.job_id, 'completed');
         // Save runs as a background job with no visible result; confirm it finished.
-        if (d.kind === 'save') {
+        // A changed transform is saved too, and is confirmed only when it left something out.
+        if (d.warning) {
+          pushNotification({ kind: 'error', message: `Session saved. ${d.warning}` });
+        } else if (d.kind === 'save') {
           pushNotification({ kind: 'info', message: 'Session saved.' });
         }
         // A lasso subset produces a child session and evicts the parent: move the

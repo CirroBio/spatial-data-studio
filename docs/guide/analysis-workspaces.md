@@ -267,7 +267,9 @@ matrix that dwarfs them. Such a file keeps everything else and stays fully reada
 just has no gene expression to color by, and the app says so instead of showing you
 zeros. If the server has lost part of an image it had open, the picture says that it
 couldn't be read. Saving then stops, says so, and leaves the file you were saving over as it
-was: untick that image to save the rest, or open the dataset again. Reopening a checkpoint brings its plots back as pictures, not just as a list of
+was: untick that image to save the rest, or open the dataset again. The same goes for
+points. If it has lost the picture of a plot, the save leaves that picture out and names it,
+and you can redraw the plot and save again. Reopening a checkpoint brings its plots back as pictures, not just as a list of
 what was run.
 
 Save a **snapshot** — a high-quality figure of the current view exported as a vector PDF

@@ -91,12 +91,12 @@ the stitched ones (see `sessions/transform.stitch_world_coordinates`).
         store = params.get("store")
         if not store:
             return CallResult(status="failed", error="a store path is required")
-        extract_dir = None
+        extract_dir, extract_files = None, {}
         # Runs on the session worker thread in the API process, not in a pool child.
         with capture_log(process_wide=False) as buf:
             try:
                 sdata, extract_dir, _ = read_spatialdata_archive(
-                    store, selection=params.get("selection") or None)
+                    store, selection=params.get("selection") or None, files=extract_files)
                 if params.get("table"):
                     sdata = reader_fixes.table_first(sdata, params["table"])
                 reader_fixes.spatial_coordinates_as_array(sdata)
@@ -117,4 +117,4 @@ the stitched ones (see `sessions/transform.stitch_world_coordinates`).
         # from it lazily for the object's lifetime; the session cleans it on close
         # (same contract as create_from_load).
         return CallResult(status="completed", log=log, new_object=sdata,
-                          extract_dir=extract_dir)
+                          extract_dir=extract_dir, extract_files=extract_files)

@@ -340,7 +340,9 @@ def main(argv=None) -> int:
         # (within_data_dir) is a multi-tenant server concern; offline output goes
         # wherever the caller asked.
         with sess.lock.reading():
-            figures = sess.figures_to_persist()
+            figures, warning = sess.figures_to_persist()
+            if warning:
+                print(f"[warn] {warning}", file=sys.stderr)
             # The records a loaded store came with carry no inline log; each save copies
             # theirs over from that store, as Session._write_checkpoint does.
             log_store = sess.extract_dir or sess.store_path
@@ -350,13 +352,13 @@ def main(argv=None) -> int:
             # save, since the hash is only known once the bytes are.
             written = [save_spatialdata(sess.sdata, str(out_dir / f"{name}.zarr.zip"),
                                         sess.app_state, hash_name=True, figures=figures,
-                                        log_store=log_store, raster_files=sess.raster_files)]
+                                        log_store=log_store, source_files=sess.source_files)]
             if args.lowres_max_image_mb is not None:
                 lowres_name = args.lowres_name or f"{name}.lowres"
                 written.append(save_spatialdata(
                     sess.sdata, str(out_dir / f"{lowres_name}.zarr.zip"), sess.app_state,
                     hash_name=True, max_image_mb=args.lowres_max_image_mb, figures=figures,
-                    log_store=log_store, raster_files=sess.raster_files))
+                    log_store=log_store, source_files=sess.source_files))
     finally:
         sess.shutdown()
 

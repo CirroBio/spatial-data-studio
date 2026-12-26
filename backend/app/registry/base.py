@@ -155,6 +155,7 @@ class CallResult:
     # dir (leaking one unpacked multi-GB dir per re-import) and, on a failed
     # adoption, leave the still-live old object reading from an untracked dir.
     extract_dir: str | None = None
+    extract_files: dict = field(default_factory=dict)  # what it held when it was unpacked
     error: str | None = None
 
 

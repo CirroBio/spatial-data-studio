@@ -2344,7 +2344,7 @@ def run_lost_working_files_flow(client, checkpoint_path):
         path = os.path.join(str(config.DATA_DIR), name)
         try:
             store.save_spatialdata(sd.SpatialData(images={image: crop}), path, sess.app_state,
-                                   raster_files=sess.raster_files)
+                                   source_files=sess.source_files)
         except LostWorkingFiles as e:
             assert "Nothing was saved" in str(e), e
         else:
@@ -2392,6 +2392,179 @@ def run_lost_working_files_flow(client, checkpoint_path):
         shutil.rmtree(unpacked)
     os.remove(target)
     print("[ok] lost table and shape files are written again from memory")
+
+
+def run_damaged_store_flow(client):
+    """Whatever kind of file goes missing from an unpacked store, is cut short or is
+    overwritten at its own length, a save either writes what it held or fails and leaves
+    its target alone. A figure is the one thing left out, and the save names it."""
+    import zipfile
+    from unittest import mock
+
+    import anndata as ad
+    import dask.dataframe as dd
+    import geopandas as gpd
+    import numpy as np
+    import pandas as pd
+    import scipy.sparse as sp
+    import spatialdata as sd
+    from shapely import Point, box
+    from spatialdata.models import Image2DModel, PointsModel, ShapesModel, TableModel
+    from app.deps import MANAGER
+    from app.persistence import store
+    from app.sessions import appstate
+
+    rng = np.random.default_rng(0)
+    at = rng.uniform(0, 600, (300, 2))
+    table = ad.AnnData(sp.csr_matrix(rng.poisson(1.0, (300, 40)).astype("float32")),
+                       obs=pd.DataFrame({"kind": pd.Categorical(["a", "b", "c"] * 100)},
+                                        index=[f"c{i}" for i in range(300)]),
+                       obsm={"spatial": at})
+    source = sd.SpatialData(
+        images={"tissue": Image2DModel.parse(rng.integers(1, 255, (3, 700, 700), dtype="uint8"),
+                                             dims=("c", "y", "x"), scale_factors=[2])},
+        points={"transcripts": PointsModel.parse(dd.from_pandas(pd.DataFrame(
+            {"x": at[:, 0], "y": at[:, 1], "gene": ["g"] * 300}), npartitions=2))},
+        shapes={"outlines": ShapesModel.parse(gpd.GeoDataFrame(geometry=[box(x, y, x + 5, y + 5) for x, y in at])),
+                "spots": ShapesModel.parse(gpd.GeoDataFrame({"radius": [3.0] * 300}, geometry=[Point(p) for p in at]))},
+        tables={"table": TableModel.parse(table)})
+    figures = {pid: {fmt: f"{pid} {fmt} ".encode() * 5000 for fmt in store.FIGURE_FORMATS}
+               for pid in ("first", "second")}
+    state = appstate.fresh()
+    state["plots"] = [
+        {"id": pid, "namespace": "sc.pl", "function": function, "params": {}, "status": "drawn", "references": [],
+         "library_versions": {}}
+        for pid, function in (("first", "umap"), ("second", "violin"))]
+    home = tempfile.mkdtemp(dir=str(config.DATA_DIR))
+    made = os.path.join(home, "made.sdata.zarr.zip")
+    store.save_spatialdata(source, made, state, figures=figures)
+    target = os.path.join(home, "target.sdata.zarr.zip")
+
+    def opened(path=made):
+        shutil.copyfile(made, target)
+        sess = MANAGER.get(new_session(client, path))
+        return sess, pathlib.Path(sess.sdata.path)
+
+    def save(sess, **body):
+        job = client.post(f"/api/sessions/{sess.id}/save", json={"path": target, **body}).json()["job_id"]
+        return wait_job(client, sess.id, job)["status"], sess.job_warning(job), sess._failed_logs.get(job)
+
+    def largest(folder):
+        return max((p for p in folder.rglob("*") if p.is_file()), key=lambda p: p.stat().st_size)
+
+    def cut(path):
+        path.write_bytes(path.read_bytes()[:-20])
+
+    def blank(path):
+        path.write_bytes(bytes(path.stat().st_size))
+
+    def remove(path):
+        path.unlink()
+
+    def matches(back):
+        assert (back.tables["table"].X != table.X).nnz == 0
+        assert list(back.tables["table"].obs["kind"]) == list(table.obs["kind"])
+        for name in ("outlines", "spots"):
+            assert back.shapes[name].sort_index().geometry.geom_equals(source.shapes[name].geometry).all()
+
+    for part in ("images/tissue/s1/c", "images/tissue/s0/c", "points/transcripts",
+                 "shapes/outlines", "shapes/spots", "tables/table/X/data", "tables/table/obs"):
+        for damage in (remove, cut, blank):
+            sess, root = opened()
+            damage(largest(root / part))
+            good = pathlib.Path(target).read_bytes()
+            status, _, log = save(sess)
+            case = f"{part}, {damage.__name__}: {status} {log}"
+            if part.startswith(("images", "points")):
+                assert status == "failed" and pathlib.Path(target).read_bytes() == good, case
+                if damage is not blank:  # whose reader may be the first to notice
+                    assert "Nothing was saved" in log and part.split("/")[1] in log, case
+                assert save(sess, include={part.split("/")[0]: []})[0] == "completed", case
+            else:
+                assert status == "completed", case
+            back, unpacked, _ = store.read_spatialdata_archive(target)
+            matches(back)
+            shutil.rmtree(unpacked)
+            client.delete(f"/api/sessions/{sess.id}")
+    print("[ok] a missing, cut or overwritten file of any element is never saved")
+
+    def whole_figure(root):
+        shutil.rmtree(root / "viewer/figures/first")
+
+    def every_figure(root):
+        shutil.rmtree(root / "viewer")
+
+    def one_format(damage, name="c/0"):
+        return lambda root: damage(root / "viewer/figures/first/png" / name)
+
+    losses = [(one_format(damage), "sc.pl.umap (PNG)") for damage in (remove, cut, blank)]
+    losses += [(one_format(remove, "zarr.json"), "sc.pl.umap (PNG)"), (whole_figure, "sc.pl.umap."),
+               (every_figure, "sc.pl.umap, sc.pl.violin.")]
+    for lose, named in losses:
+        for full in (False, True):
+            sess, root = opened()
+            sess.force_full = full
+            lose(root)
+            url = f"/api/sessions/{sess.id}/plots/first/figure?fmt=png"
+            assert client.get(url).status_code == 410, named
+            for _ in range(2):  # and again once the unpacked store lacks the figure
+                status, warning, log = save(sess)
+                assert status == "completed" and named in warning, (named, full, warning, log)
+                with zipfile.ZipFile(target) as zf:
+                    kept = {"/".join(n.split("/")[2:4]) for n in zf.namelist()
+                            if n.startswith("viewer/figures/") and "/c/" in n}
+                lost = {"first/png"} if "PNG" in named else {
+                    f"{pid}/{fmt}" for pid in (("first",) if named == "sc.pl.umap." else figures)
+                    for fmt in store.FIGURE_FORMATS}
+                assert kept == {f"{pid}/{fmt}" for pid in figures for fmt in store.FIGURE_FORMATS} - lost, kept
+            sess.store_path = target
+            r = client.request("DELETE", f"/api/sessions/{sess.id}", json={"save": True})
+            assert r.status_code == 200 and named in r.json()["warning"], r.text
+    sess, _ = opened()
+    assert save(sess)[:2] == ("completed", None)
+    client.delete(f"/api/sessions/{sess.id}")
+    print("[ok] a save names every figure it leaves out because its file is damaged")
+
+    # A folder opened in place, then saved elsewhere: its figures are still read from it.
+    folder = os.path.join(home, "in_place.zarr")
+    store.save_spatialdata(source, folder, state, figures=figures)
+    r = client.post("/api/sessions", json={"source": {"kind": "load", "path": folder}})
+    poll(client, r.json()["id"], lambda s: s["summary"]["status"] == "ready")
+    sess = MANAGER.get(r.json()["id"])
+    for path, keep in ((target, None), (target, None), (folder, ["second"]), (folder, None)):
+        status, warning, log = save(sess, path=path, **({"figures": keep} if keep else {}))
+        assert (status, warning) == ("completed", None), (warning, log)
+        if path == target:
+            with zipfile.ZipFile(path) as zf:
+                assert any(n.startswith("viewer/figures/first/") for n in zf.namelist())
+    assert store.read_figure(folder, "first", "svg") == figures["first"]["svg"]
+    client.delete(f"/api/sessions/{sess.id}")
+
+    # An archive whose store is one folder down.
+    nested = os.path.join(home, "nested.zarr.zip")
+    with zipfile.ZipFile(made) as src, zipfile.ZipFile(nested, "w") as dst:
+        for name in src.namelist():
+            dst.writestr(f"store.zarr/{name}", src.read(name))
+    sess, _ = opened(nested)
+    for _ in range(2):
+        sess.dirty_tables.add("table")
+        assert save(sess)[0] == "completed" and not sess.force_full
+    client.delete(f"/api/sessions/{sess.id}")
+
+    read_store = store._read_store
+
+    def losing_one(root, selection):
+        sdata = read_store(root, selection)
+        largest(pathlib.Path(root, "images")).unlink()
+        return sdata
+
+    with mock.patch.object(store, "_read_store", losing_one):
+        r = client.post("/api/sessions", json={"source": {"kind": "load", "path": made}})
+        st = poll(client, r.json()["id"], lambda s: s["summary"]["status"] in ("ready", "errored"))
+    assert st["summary"]["status"] == "errored" and "Open it again" in st["summary"]["error"], st["summary"]
+    client.delete(f"/api/sessions/{r.json()['id']}")
+    shutil.rmtree(home)
+    print("[ok] a file that goes missing while a store is opened fails the opening")
 
 
 def run_save_read_back_flow(client, checkpoint_path):
@@ -2541,8 +2714,8 @@ def run_loading_lifecycle_flow(client, checkpoint_path):
     load_gate = threading.Event()
     staged = []
 
-    def gated_load(path, progress=None):
-        loaded = real_load(path, progress)
+    def gated_load(path, *args):
+        loaded = real_load(path, *args)
         staged.append(loaded[3])  # the extract dir the archive was unpacked into
         load_gate.wait(180)
         return loaded
@@ -5388,6 +5561,7 @@ def main():
         run_close_save_failure_flow(client)
         run_lost_working_files_flow(client, out)
         run_save_read_back_flow(client, out)
+        run_damaged_store_flow(client)
         run_archive_save_back_flow(client, out)
         run_loading_lifecycle_flow(client, out)
         run_invalidation_flow(client)

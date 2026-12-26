@@ -32,7 +32,7 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   return res;
 }
 
-async function apiError(path: string, res: Response): Promise<ApiError> {
+export async function apiError(path: string, res: Response): Promise<ApiError> {
   // What the server has lost, which it says in words meant for the reader.
   if (res.status === 410) return new ApiError(410, ((await res.json()) as { detail: string }).detail);
   const text = await res.text().catch(() => res.statusText);

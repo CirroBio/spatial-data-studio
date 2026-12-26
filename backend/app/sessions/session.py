@@ -10,11 +10,14 @@ import shutil
 import threading
 import time
 import uuid
+import zipfile
 from concurrent.futures import BrokenExecutor, ThreadPoolExecutor
 from contextlib import contextmanager
 
 from . import appstate, save_request
 from .adapter import ADAPTER
+from ..persistence.working_files import (LostWorkingFiles, NotedFile, crc_of, files_in_zip,
+                                         is_whole)
 from ..registry.introspect import REGISTRY
 from ..registry.reader_paths import validate_reader_params
 from ..transport import livelog
@@ -197,6 +200,12 @@ class SessionBusyError(Exception):
     """A read that could not take the session's read lock in time (503, retryable)."""
 
 
+def _updated_in_place(name: str) -> bool:
+    """Whether an incremental save may change this file of the store and still need what is
+    in it: metadata, and shapes, which it may put in another order (`store._index_shapes`)."""
+    return name.endswith(".json") or name.startswith("shapes/") and name.endswith(".parquet")
+
+
 class Session:
     def __init__(self, sid, name, sdata, app_state, manager, parent_id=None, store_path=None,
                 read_only=False):
@@ -231,10 +240,14 @@ class Session:
         self.extract_dir = None  # temp dir if loaded from a .zarr.zip; cleaned on close
         self.raster_cache_dir = None  # temp store of tile-normalized rasters; cleaned on close
         self.raster_stores: dict[str, str] = {}  # element name -> its {i}.zarr store dir in raster_cache_dir
-        # What the folders those rasters are read from held when they were opened, and what
-        # `extract_dir` held, so a save can tell that files have gone (_write_checkpoint).
-        self.raster_files: dict[str, dict[str, int | None]] = {}
-        self._store_files: dict[str, int | None] = {}
+        # What the folders that rasters and points are read from held when they were opened,
+        # and what the store unpacked into `extract_dir` held, so a save can tell that files
+        # have gone (_write_checkpoint).
+        self.source_files: dict[str, dict[str, NotedFile]] = {}
+        self._store_files: dict[str, NotedFile] = {}
+        # The store this session was opened from. `store_path` moves on with each save.
+        self._opened_path = store_path
+        self.stored_figures: dict[str, dict[str, int]] = {}  # `figure_index` of that store
         self.raster_cache_mb = 0.0  # on-disk size of raster_cache_dir; computed once at load, surfaced in resource_sample
         # Set by manager.close under the write lock. A checkpoint load or read bootstrap
         # computes with no lock held, so close() can run first and find no object; both
@@ -617,11 +630,15 @@ class Session:
         store map trusted as already-local (callers empty it when identity can't be
         trusted); `progress` streams a lengthy rebuild's log when set."""
         from .. import rasters
+        from ..persistence.store import note_source_files
         prev_cache = self.raster_cache_dir
+        unpacked = (str(self.sdata.path), self._store_files) if self._store_files and self.sdata.path else None
+        if unpacked is not None:
+            # Before the rebuild too, which would otherwise bake a lost chunk in as a blank.
+            self.source_files = note_source_files(self.sdata, self.source_files, unpacked)
         new_cache, new_stores = rasters.normalize_rasters(self.sdata, progress, known_stores=known_stores)
         self.raster_stores = new_stores
-        from ..persistence.store import note_raster_files
-        self.raster_files = note_raster_files(self.sdata, self.raster_files)
+        self.source_files = note_source_files(self.sdata, self.source_files, unpacked)
         if new_cache is not None:
             self.raster_cache_dir = new_cache
             self.raster_cache_mb = rasters.cache_size_mb(new_cache)
@@ -717,6 +734,7 @@ class Session:
                     # instead of silently dropping them.
                     if is_read_call:
                         self._adopt_import_history(new_object)
+                        self._store_files = result.extract_files
                     # A reader's images/labels can be single-scale or huge-chunked; tile
                     # them now so the canvas never realizes a multi-GB chunk per tile.
                     # known_stores is keyed by element NAME, not dataset identity, so it's
@@ -937,28 +955,33 @@ class Session:
         Files can go missing from the store under an open session (a system clears old
         files from its temp folder). An incremental save would leave them out, so it is
         taken only while that store is whole. A full one writes tables and shapes from
-        memory, and raises when a raster it reads has lost files."""
+        memory, and raises when an image, labels or points it reads have lost files."""
         from ..persistence.store import (save_spatialdata, update_checkpoint,
                                           can_update_incrementally)
-        from ..persistence.working_files import files_under
         whole = include is None and not levels and not slots
         with self._save_lock:
-            if (whole and path.endswith(".zarr.zip") and not self.force_full
-                    and can_update_incrementally(self.sdata, self.extract_dir)
-                    and self._store_is_whole()):
+            incremental = (whole and path.endswith(".zarr.zip") and not self.force_full
+                           and can_update_incrementally(self.sdata, self.extract_dir)
+                           and self._store_is_whole())
+            if incremental or os.path.realpath(path) == os.path.realpath(self.opened_store or ""):
                 self._hold_dropped_figures(figures or {})
-                written = update_checkpoint(self.sdata, path, self.app_state,
-                                            tables=self.dirty_tables, transforms=self.dirty_transforms,
-                                            hash_name=hash_name, figures=figures,
-                                            check=self._require_whole_store)
-                self._store_files = self._store_files_kept() | {
-                    f: size for f, size in files_under(self.extract_dir).items() if self._rewritten(f)}
-                return written
+            if incremental:
+                try:
+                    written = update_checkpoint(self.sdata, path, self.app_state,
+                                                tables=self.dirty_tables, transforms=self.dirty_transforms,
+                                                hash_name=hash_name, figures=figures,
+                                                check=self._require_store_files)
+                except (LostWorkingFiles, FileNotFoundError):  # some went during the save
+                    self.force_full = True
+                else:
+                    with zipfile.ZipFile(written) as zf:
+                        self._store_files = files_in_zip(zf)
+                    return written
             written = save_spatialdata(self.sdata, path, self.app_state, hash_name=hash_name,
                                        include=include, levels=levels, slots=slots,
                                        figures=figures,
-                                       log_store=self.extract_dir or self.store_path,
-                                       raster_files=self.raster_files)
+                                       log_store=self.opened_store,
+                                       source_files=self.source_files)
             if whole:
                 # A full write leaves the live object backed by the store it was read from
                 # (`_save_zip` writes with update_sdata_path=False), and that store lacks
@@ -968,24 +991,34 @@ class Session:
                 self.force_full = True
             return written
 
-    def _rewritten(self, file: str) -> bool:
-        """Whether an incremental save writes this file of the store itself."""
+    @property
+    def opened_store(self) -> str | None:
+        """Where the figures and logs that this session was opened with are read from."""
+        return self.extract_dir or self._opened_path
+
+    def _store_files_kept(self) -> dict[str, NotedFile]:
+        """The files of the unpacked store that an incremental save doesn't write itself."""
         folders = ["logs", "viewer/figures", "viewer/shapes"]
         for key in self.dirty_tables:
             folders += [f"tables/{key}", f"viewer/tables/{key}"]
-        return file.startswith(tuple(f"{folder}/" for folder in folders))
-
-    def _store_files_kept(self) -> dict[str, int | None]:
-        return {f: size for f, size in self._store_files.items() if not self._rewritten(f)}
+        rewritten = tuple(f"{folder}/" for folder in folders)
+        return {name: file for name, file in self._store_files.items()
+                if not name.startswith(rewritten)}
 
     def _store_is_whole(self) -> bool:
-        from ..persistence.working_files import is_whole
-        return is_whole(self.extract_dir, self._store_files_kept())
+        root, kept = str(self.sdata.path), self._store_files_kept()
+        return is_whole(root, kept) and all(
+            crc_of(os.path.join(root, name)) == file.crc for name, file in kept.items()
+            if _updated_in_place(name) and file.crc is not None)
 
-    def _require_whole_store(self) -> None:
-        if not self._store_is_whole():
-            raise RuntimeError(f"Nothing was saved: files went missing from {self.extract_dir} "
-                               "during the save. Save again.")
+    def _require_store_files(self, written: str) -> None:
+        """Raise unless the zip `written` from the unpacked store has all that is kept of it."""
+        with zipfile.ZipFile(written) as zf:
+            found = files_in_zip(zf)
+        for name, file in self._store_files_kept().items():
+            if name not in found or not _updated_in_place(name) and (
+                    found[name].size != file.size or file.crc not in (None, found[name].crc)):
+                raise LostWorkingFiles(f"{name} went missing or changed")
 
     def lost_raster_file(self, element: str, key: str) -> bool:
         """Whether zarr key `key` of image `element`'s store (`raster_stores`) names a file
@@ -995,22 +1028,23 @@ class Session:
         path = os.path.realpath(os.path.join(store, key))
         return not os.path.isdir(store) or any(
             path.startswith(folder + os.sep) and os.path.relpath(path, folder) in files
-            for folder, files in self.raster_files.items())
+            for folder, files in self.source_files.items())
 
     def _hold_dropped_figures(self, keeping: dict[str, dict[str, bytes]]) -> None:
-        """Read into memory any drawn plot's figure that the incremental save is about to
-        prune from the store — that store is `extract_dir`, which this session also reads
-        its figures through. Deselecting a figure changes what the FILE carries, not what
-        the open session can still show."""
-        from ..persistence.store import figure_index, read_figure
+        """Read into memory any drawn plot's figure that a save is about to prune from the
+        store this session was opened from, which it also reads its figures through.
+        Deselecting a figure changes what the FILE carries, not what the open session can
+        still show."""
         drawn = self.drawn_plot_ids()
-        for pid, sizes in figure_index(self.extract_dir).items():
+        for pid, sizes in self.stored_figures.items():
             if pid in keeping or pid not in drawn:
                 continue
-            held = self.plot_figures.setdefault(pid, {})
             for fmt in sizes:
-                if held.get(fmt) is None:
-                    held[fmt] = read_figure(self.extract_dir, pid, fmt)
+                try:
+                    blob = self.figure(pid, fmt)
+                except LostWorkingFiles:
+                    continue  # still in `stored_figures`, so still reported as lost
+                self.plot_figures.setdefault(pid, {})[fmt] = blob
 
     def _save_and_finish(self, job_id: str, payload: dict, kind: str) -> None:
         """Shared completion tail for the checkpoint-writing jobs (save, set_transform):
@@ -1021,9 +1055,10 @@ class Session:
         include, levels = payload.get("include"), payload.get("levels")
         slots = payload.get("slots")
         with self.lock.reading():
+            figures, warning = self.figures_to_persist(payload.get("figures"))
             written = self._write_checkpoint(payload["path"], payload.get("hash_name", False),
                                              include=include, levels=levels, slots=slots,
-                                             figures=self.figures_to_persist(payload.get("figures")))
+                                             figures=figures)
         # A filtered write is an export, not this session's checkpoint: the object still
         # holds elements — or pyramid levels, or table slots — the file doesn't contain,
         # so adopting it as `store_path` and calling the session saved would both be false.
@@ -1031,9 +1066,9 @@ class Session:
             self.store_path = written
             self.saved = True
             self._clear_dirty()
-        self._jobs[job_id]["status"] = "completed"
+        self._jobs[job_id].update(status="completed", warning=warning)
         BUS.publish("job.completed", {"session_id": self.id, "job_id": job_id, "kind": kind,
-                                      "path": written,
+                                      "path": written, "warning": warning,
                                       "data_versions": self.app_state["data_versions"]})
 
     def _run_set_transform(self, job_id, payload):
@@ -1097,7 +1132,7 @@ class Session:
         POST that created this session already returned a `loading` shell, so progress and
         the terminal result stream over `session.loading`, keyed by the client-minted
         `load_id`; the checkpoint's own app_state replaces the shell's fresh one."""
-        from ..persistence.store import load_spatialdata
+        from ..persistence.store import figure_index, load_spatialdata
         load_id = payload.get("load_id")
 
         def report(message, pct=None):
@@ -1106,7 +1141,9 @@ class Session:
 
         try:
             with livelog.forward_load_logs(load_id):
-                sdata, app_state, newer, extract_dir, hash_check = load_spatialdata(payload["path"], report)
+                files = {}
+                sdata, app_state, newer, extract_dir, hash_check = load_spatialdata(
+                    payload["path"], report, files)
             with self.lock.writing():
                 if self.closed:
                     # close() ran while the archive unpacked (the read holds no lock), found
@@ -1127,9 +1164,8 @@ class Session:
                 self.sdata = sdata
                 self.app_state = app_state
                 self.extract_dir = extract_dir
-                if extract_dir:
-                    from ..persistence.working_files import files_under
-                    self._store_files = files_under(extract_dir)
+                self._store_files = files
+                self.stored_figures = figure_index(self.opened_store)
                 # The file's own name (set by a save that renamed the session) beats the
                 # one derived from its filename — the two differ whenever the save used a
                 # different prefix. An explicitly named session keeps the caller's name.
@@ -1316,12 +1352,13 @@ class Session:
     def figure(self, plot_id: str, fmt: str) -> bytes | None:
         """One rendered figure's bytes: this session's own render when it drew the plot,
         otherwise the copy the checkpoint it was loaded from carries (read lazily, like
-        `get_log`). None when neither has it."""
+        `get_log`). None when neither has it; raises when the checkpoint did and its file
+        can't be read."""
         blob = (self.plot_figures.get(plot_id) or {}).get(fmt)
-        if blob is not None:
+        if blob is not None or fmt not in self.stored_figures.get(plot_id, {}):
             return blob
         from ..persistence.store import read_figure
-        return read_figure(self.extract_dir or self.store_path, plot_id, fmt)
+        return read_figure(self.opened_store, plot_id, fmt)
 
     def drawn_plot_ids(self) -> set[str]:
         """The ids of the plots currently `drawn` — the set every figure path filters on
@@ -1338,7 +1375,6 @@ class Session:
         Only `drawn` plots appear. The bytes of an invalidated one are still around (in
         memory, or in the store), but they no longer match the data — reporting them
         would put a stale figure on screen instead of the redraw prompt."""
-        from ..persistence.store import figure_index
         drawn = self.drawn_plot_ids()
         # dict(...) first: the worker inserts into plot_figures after releasing the write
         # lock (_run_call's plot tail), so a caller's read lock does NOT exclude it and
@@ -1349,30 +1385,44 @@ class Session:
         # setdefault just created, so an entry can grow between two of this walk's steps.
         index = {pid: {fmt: len(blob) for fmt, blob in dict(blobs).items() if blob}
                  for pid, blobs in dict(self.plot_figures).items() if pid in drawn}
-        for pid, sizes in figure_index(self.extract_dir or self.store_path).items():
+        for pid, sizes in self.stored_figures.items():
             if pid in drawn:
                 index.setdefault(pid, sizes)
         return {pid: sizes for pid, sizes in index.items() if sizes}
 
-    def figures_to_persist(self, keep: list[str] | None = None) -> dict[str, dict[str, bytes]]:
+    def figures_to_persist(self, keep: list[str] | None = None
+                           ) -> tuple[dict[str, dict[str, bytes]], str | None]:
         """Figure bytes for the checkpoint writer: every plot currently `drawn`, or just
-        those in `keep` (the save dialog's selection). An `invalidated` plot is left out
+        those in `keep` (the save dialog's selection), and a sentence naming the figures
+        left out because their file can't be read, or None. An `invalidated` plot is left out
         — its figure no longer matches the data, which is the whole meaning of the
         status."""
         from ..persistence.store import FIGURE_FORMATS
         wanted = None if keep is None else set(keep)
         out: dict[str, dict[str, bytes]] = {}
+        lost = []
         for rec in self.app_state["plots"]:
             pid = rec["id"]
             if rec["status"] != "drawn" or (wanted is not None and pid not in wanted):
                 continue
             # A plot whose render produced only some formats (a backend that couldn't
             # emit PDF, say) persists the ones it has.
-            blobs = {fmt: blob for fmt in FIGURE_FORMATS
-                     if (blob := self.figure(pid, fmt))}
+            blobs, unread = {}, []
+            for fmt in FIGURE_FORMATS:
+                try:
+                    if blob := self.figure(pid, fmt):
+                        blobs[fmt] = blob
+                except LostWorkingFiles:
+                    unread.append(fmt.upper())
             if blobs:
                 out[pid] = blobs
-        return out
+            if unread:
+                name = f"{rec['namespace']}.{rec['function']}"
+                lost.append(f"{name} ({', '.join(unread)})" if blobs else name)
+        if not lost:
+            return out, None
+        return out, (f"These figures were left out, because their files are missing or damaged: "
+                     f"{', '.join(lost)}. Redraw them and save again to keep them.")
 
     def redraw_plot(self, plot_id: str) -> bool:
         self._refuse_while_loading()
@@ -1388,6 +1438,10 @@ class Session:
     def job_status(self, job_id: str):
         job = self._jobs.get(job_id)
         return job["status"] if job else None
+
+    def job_warning(self, job_id: str) -> str | None:
+        """What a save that completed left out of the file, in words for the reader."""
+        return self._jobs.get(job_id, {}).get("warning")
 
     def worker_killed(self, job_id: str) -> bool:
         return job_id in self._worker_killed
@@ -1409,7 +1463,7 @@ class Session:
             # Reloaded checkpoint: the log was relocated out of app_state into the
             # store's logs/ (see persistence.store); read it back lazily.
             from ..persistence.store import read_log
-            log = read_log(self.extract_dir or self.store_path, job_id)
+            log = read_log(self.opened_store, job_id)
             if log is not None:
                 return log, rec["status"]
         if job_id in self._failed_logs:

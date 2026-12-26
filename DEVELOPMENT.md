@@ -937,7 +937,10 @@ is the first suspect.
   same close cleaning all of it up once a save elsewhere lets it succeed
   (`run_close_save_failure_flow`), working files lost under an open session failing every
   read and save rather than passing for blanks (`run_lost_working_files_flow`), a save that
-  doesn't read back whole leaving its target alone (`run_save_read_back_flow`), a close-with-save over a `.zarr.tar.gz` refused with
+  doesn't read back whole leaving its target alone (`run_save_read_back_flow`), every kind
+  of file in turn removed, cut short or overwritten under an open session, with a save
+  writing what it held, failing, or naming the figures it left out
+  (`run_damaged_store_flow`), a close-with-save over a `.zarr.tar.gz` refused with
   the archive untouched (`run_archive_save_back_flow`), the loading window — the
   history/display routes answering 409 while a gated checkpoint load runs, a close
   mid-load or mid-read discarding what it staged without re-announcing the session, and

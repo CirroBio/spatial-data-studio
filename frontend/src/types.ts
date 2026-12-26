@@ -175,6 +175,7 @@ export interface JobCompletedEvent {
   data_versions: Record<string, number>;
   plot_id?: string;
   child_id?: string;  // subset jobs: the new child session to switch to
+  warning?: string | null;  // save jobs: what was left out of the file
 }
 
 export interface JobFailedEvent {
@@ -218,6 +219,7 @@ export interface SessionCreatedEvent {
 export interface SessionRemovedEvent {
   session_id: string;
   reason: 'closed' | 'subset';
+  warning?: string | null;  // what the save on closing left out of the file
 }
 
 // Result of verifying a hash-named checkpoint's content hash on load.

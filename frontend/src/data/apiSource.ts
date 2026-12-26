@@ -5,7 +5,7 @@ import { loadOmeZarrFromStore } from '@vivjs/loaders';
 import FetchStore from '@zarrita/storage/fetch';
 import { sanitizeSvg, type DataSource, type ImageLoader } from '@cirrobio/spatial-viewer';
 import {
-  fetchRasterFile, getElements, getFieldData, getFigureUrl, getImageInfo, getImageThumbnailUrl,
+  apiError, fetchRasterFile, getElements, getFieldData, getFigureUrl, getImageInfo, getImageThumbnailUrl,
   getShapesGeoArrow, searchVarNames,
 } from '../api';
 import { CLIENT_ID } from '../lib/presence';
@@ -33,7 +33,7 @@ export function createApiSource(sessionId: string): DataSource {
         headers: { 'X-SDS-Client-Id': CLIENT_ID },
       });
       if (res.status === 404) return null;
-      if (!res.ok) throw new Error(`figure fetch failed: ${res.status} ${res.statusText}`);
+      if (!res.ok) throw await apiError(res.url, res);
       // A figure the session did not draw itself comes verbatim from the checkpoint it
       // loaded, so an SVG is cleaned for the same reason the checkpoint source cleans
       // one: the blob URL made from it is a same-origin document once opened in a tab.

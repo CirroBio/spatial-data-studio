@@ -324,7 +324,7 @@ class SessionManager:
         child.extract_dir = parent.extract_dir
         child.raster_cache_dir = parent.raster_cache_dir
         child.raster_stores = parent.raster_stores
-        child.raster_files = parent.raster_files
+        child.source_files = parent.source_files
         child.raster_cache_mb = parent.raster_cache_mb
         parent.extract_dir = parent.raster_cache_dir = None
         parent.raster_stores = {}
@@ -334,10 +334,13 @@ class SessionManager:
         return child
 
     # ---- close / evict ----------------------------------------------------
-    def close(self, sid: str, save: bool = False, reason: str = "closed"):
+    def close(self, sid: str, save: bool = False, reason: str = "closed") -> str | None:
+        """Close a session, saving it first with `save`. Returns what that save left out of
+        the file (`Session.figures_to_persist`), or None."""
+        warning = None
         sess = self.sessions.pop(sid, None)
         if sess is None:
-            return
+            return None
         # shutdown() only sets a stop flag (no join), so it can't deadlock against
         # the worker holding the lock below; the save-then-null-out sequence below is
         # the part that races with an in-flight read (/manifest, /table, /data) or
@@ -362,8 +365,9 @@ class SessionManager:
                     # is free: a save job takes it only while holding the read lock, which
                     # this write lock excludes.
                     hash_name = carries_content_hash(sess.store_path)
+                    figures, warning = sess.figures_to_persist()
                     sess.store_path = sess._write_checkpoint(
-                        sess.store_path, hash_name, figures=sess.figures_to_persist())
+                        sess.store_path, hash_name, figures=figures)
                 # Evict this object's image caches before releasing it — they key on
                 # id(sdata), which a later session's object could reuse (imaging.py).
                 if sess.sdata is not None:
@@ -392,7 +396,8 @@ class SessionManager:
         # reason="subset" marks a lasso eviction: the parent's viewers are moved to the
         # child by the job.completed(child_id) handler, so they must NOT be nulled/notified
         # here — only other viewers prune it from their list.
-        BUS.publish("session.removed", {"session_id": sid, "reason": reason})
+        BUS.publish("session.removed", {"session_id": sid, "reason": reason, "warning": warning})
+        return warning
 
     # ---- memory (DESIGN §11.3) -------------------------------------------
     def _rss_mb(self) -> float:

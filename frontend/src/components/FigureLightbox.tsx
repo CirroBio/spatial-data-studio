@@ -18,7 +18,7 @@ export default function FigureLightbox() {
   const index = plots.findIndex((p) => p.id === expandedPlotId);
   const plot = index < 0 ? null : plots[index];
   const format = plot && sessionState ? displayFormat(sessionState.figures, plot.id) : null;
-  const { url, loading } = useFigure(plot?.id ?? null, format);
+  const { url, loading, error } = useFigure(plot?.id ?? null, format);
 
   const step = useCallback((delta: number) => {
     if (index < 0 || plots.length < 2) return;
@@ -91,7 +91,7 @@ export default function FigureLightbox() {
             // several are transparent outside the axes.
             <img src={url} alt={label} className="max-h-full max-w-full object-contain bg-white rounded" />
           ) : (
-            <span className="text-sm text-white/60">{loading ? 'Loading figure…' : 'No figure to show'}</span>
+            <span className="text-sm text-white/60">{loading ? 'Loading figure…' : error ?? 'No figure to show'}</span>
           )}
         </div>
         <NavButton direction="next" disabled={plots.length < 2} onClick={() => step(1)} />
