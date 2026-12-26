@@ -2371,10 +2371,8 @@ corollary: this one process is a single point of failure.
   folder without its lock, and the next server to start there removes it. Locks may not reach
   another machine that shares the folder (one mounted into Docker's virtual machine, a network
   drive), so the folder's name carries the running kernel's boot id, and a server clears only
-  its own kernel's. A server also marks its folder as in use every hour, and any server's
-  folder that has gone 30 days without that is cleared, such as one left from before the
-  machine restarted. Folders with no marker, and those of a server that got no lock, are
-  never cleared. Point it at a tmpfs mount and
+  its own kernel's. Never cleared are therefore the folders left from before the machine
+  restarted, as well as those with no marker and those of a server that got no lock. Point it at a tmpfs mount and
   set `SDS_WORK_DIR_IN_RAM=1` to hold that working set in RAM, so tile/chunk reads are
   served from memory instead of disk. tmpfs pages count against the cgroup limit but not
   process RSS, so the admission math adds the current `WORK_DIR` usage to the app's

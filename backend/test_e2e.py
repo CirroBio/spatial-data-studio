@@ -1733,9 +1733,8 @@ def wait_for_gate(gate, timeout=60):
 def run_work_dir_flow():
     """A server clears the working files of one that was killed, and its own when it stops,
     but nothing it can't be sure of: those of a server that runs, of another machine, of one
-    that got no lock, or a folder that only has the name. A folder that nothing has marked
-    as in use for long goes too. Without a setting they are kept where the system doesn't
-    clear old files."""
+    that got no lock, or a folder that only has the name. Without a setting they are kept
+    where the system doesn't clear old files."""
     import signal
     import subprocess
     import tempfile
@@ -1759,11 +1758,7 @@ def run_work_dir_flow():
         elsewhere = Path(base, "sds-server-another-machine-1")
         elsewhere.mkdir()
         (elsewhere / workdir._MARKER).touch()  # its lock can't be seen from here
-        abandoned = Path(base, "sds-server-another-machine-2")
-        abandoned.mkdir()
-        (abandoned / workdir._MARKER).touch()
-        long_ago = time.time() - workdir._UNUSED_S - 60
-        os.utime(abandoned / workdir._MARKER, (long_ago, long_ago))
+        os.utime(elsewhere / workdir._MARKER, (0, 0))  # however old it looks
         before, config.WORK_DIR = config.WORK_DIR, Path(base)
         setting = mock.patch.dict(os.environ, {"SDS_WORK_DIR": base})
         setting.start()
@@ -1775,7 +1770,7 @@ def run_work_dir_flow():
                 own = config.WORK_DIR
                 assert not left.exists(), "a killed server's working files were left"
                 assert (used / "x.zarr").is_dir(), "a running server's working files were removed"
-                assert named_alike.is_dir() and elsewhere.is_dir() and not abandoned.exists()
+                assert named_alike.is_dir() and elsewhere.is_dir()
                 assert own.parent == Path(base) and os.environ["SDS_WORK_DIR"] == str(own)
             assert config.WORK_DIR == Path(base) and not own.exists(), "the server left its own working files"
 
@@ -1790,17 +1785,10 @@ def run_work_dir_flow():
                 unsure.__exit__(None, None, None)
                 assert not folder.exists() and config.WORK_DIR == Path(base)
 
-            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": base}), \
-                    mock.patch.object(workdir, "_MARK_EVERY_S", 0.05):
+            with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": base}):
                 del os.environ["SDS_WORK_DIR"]
                 with workdir.own_work_dir():
                     assert config.WORK_DIR.parent == Path(base, "spatial-data-studio"), config.WORK_DIR
-                    marker = config.WORK_DIR / workdir._MARKER
-                    os.utime(marker, (long_ago, long_ago))
-                    deadline = time.time() + 10
-                    while marker.stat().st_mtime < long_ago + 60:
-                        assert time.time() < deadline, "a running server didn't mark its folder"
-                        time.sleep(0.05)
                 assert "SDS_WORK_DIR" not in os.environ and config.WORK_DIR == Path(base)
         finally:
             setting.stop()
