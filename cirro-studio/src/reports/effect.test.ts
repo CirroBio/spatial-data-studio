@@ -7,16 +7,20 @@ import { FakeWorker } from '../analysis/fakeWorker';
 import { logNormalize } from '../analysis/matrix';
 import { gaussian, mulberry32 } from '../analysis/random';
 import type { GeneTest } from '../analysis/rankGenes';
-import { NO_RANGE, onScale, scaleOfRange, widenRange, type ValueScale } from '../analysis/scale';
+import { NO_RANGE, onScale, scaleOf, widenRange, type ValueScale } from '../analysis/scale';
 import { cscFromDense } from '../analysis/testData';
 import { useValueScale } from '../tasks/useValueScale';
 import { effectOf } from './effect';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock('../figures/spec', () => ({ childNames: async () => uns }));
+vi.mock('../figures/spec', () => ({
+  childNames: async (_: unknown, path: string) => (path.endsWith('/log1p') ? ['base'] : uns), readString: async () => base,
+}));
 vi.mock('../workbench/workbench', () => ({ storeOf: () => null }));
 let uns: string[] = [];
+// As scanpy's record of a natural log reads, whose base is null.
+let base = 'false';
 
 // A protein panel: each of three cell types has three markers at four times the intensity,
 // and the last marker is a tenth brighter in the first type.
@@ -46,6 +50,7 @@ const cutoffs = { padj: 0.05, logfc: 1 };
 
 beforeEach(() => {
   uns = [];
+  base = 'false';
   vi.stubGlobal('Worker', FakeWorker);
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -78,6 +83,8 @@ describe('the size of a difference', () => {
   });
 });
 
+const log2 = (values: number[][]) => values.map((row) => row.map((v) => Math.log2(1 + v)));
+
 describe('a result an earlier version kept', () => {
   const kept = async (values: number[][]) => (await markers(heldBlocks(cscFromDense(values))))[0];
 
@@ -106,6 +113,14 @@ describe('a result an earlier version kept', () => {
     expect(effect.fault).toMatch(/far too large/);
     const [inside, outside] = means(intensity, 0, 0);
     expect(gene(effect.tests, 0).logfc).toBeCloseTo(Math.log2(inside / outside), 4);
+  });
+
+  it('says when they were log2, and works the fold change out again', async () => {
+    const tests = await kept(log2(intensity));
+    const effect = effectOf(tests, { cutoffs }, NO_RANGE, 'log2');
+    expect(effect.fault).toMatch(/1\.4 times too large/);
+    expect(gene(tests, 0).logfc / gene(effect.tests, 0).logfc).toBeGreaterThan(1.2);
+    expect(gene(effect.tests, 0).logfc).toBeCloseTo(2, 0);
   });
 
   it('is left as it was when its means could be of logged values', async () => {
@@ -153,10 +168,31 @@ describe('what the tested values are', () => {
     expect(await settled(logNormalize(counts))).toMatchObject({ scale: 'log', asked: false });
   });
 
+  it('is the log to the base the store records', async () => {
+    uns = ['log1p'];
+    base = '2';
+    expect(await settled(matrix(log2(intensity)))).toMatchObject({ scale: 'log2', asked: false });
+  });
+
+  it('is asked for values above any natural log that could be log2', async () => {
+    // 16-bit intensities, four times brighter in a type: log2(x + 1) reaches 16.
+    const bright = log2(intensity.map((row) => row.map((v) => v * 1500)));
+    const { highest } = widenRange(NO_RANGE, matrix(bright));
+    expect(highest).toBeGreaterThan(13.8);
+    expect(highest).toBeLessThan(16);
+    const { scale, asked } = await settled(matrix(bright), 'Log2');
+    expect({ scale, asked }).toEqual({ scale: 'log2', asked: true });
+    const tests = await markers(heldBlocks(matrix(bright)));
+    expect(gene(onScale(tests[0], scale), 0).logfc).toBeCloseTo(2, 0);
+    // Neither does a record of a natural log hold for them.
+    uns = ['log1p'];
+    expect(await settled(matrix(bright), 'Log2')).toMatchObject({ asked: true });
+  });
+
   it('is asked, once, when the store doesn\'t say', async () => {
     const dim = matrix(intensity.map((row) => row.map((v) => v / 10)));
     expect(await settled(dim, 'Not log-transformed')).toEqual({ scale: 'linear', asked: true, again: 'linear' });
-    expect(await settled(logNormalize(counts), 'Log-transformed')).toEqual({ scale: 'log', asked: true, again: 'log' });
+    expect(await settled(logNormalize(counts), 'Natural log')).toEqual({ scale: 'log', asked: true, again: 'log' });
     expect(await settled(dim, 'Not sure')).toEqual({ scale: 'difference', asked: true, again: 'difference' });
   });
 
@@ -167,6 +203,6 @@ describe('what the tested values are', () => {
     expect(blocks.count).toBeGreaterThan(2);
     await markers(blocks);
     expect(blocks.range).toEqual(widenRange(NO_RANGE, m));
-    expect(scaleOfRange(blocks.range!)).toBe('linear');
+    expect(scaleOf(blocks.range!, null)).toBe('linear');
   });
 });
