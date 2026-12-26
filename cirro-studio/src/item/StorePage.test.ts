@@ -82,6 +82,9 @@ it('opens a report straight from one of another kind', async () => {
   expect(at.textContent).toContain('T cell enrichment 1');
   await open('report:genes');
   expect(at.textContent).toContain('EPCAM fold change 1');
+  // A kind that has been opened before is drawn at once, not after it has loaded.
+  await open('report:enrichment');
+  expect(at.textContent).toContain('T cell enrichment 1');
 });
 
 it('opens a figure straight from one of another kind', async () => {
