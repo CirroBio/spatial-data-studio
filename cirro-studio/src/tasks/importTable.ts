@@ -100,6 +100,22 @@ export function matchRows(cellLabels: readonly string[], fileKeys: readonly stri
   return { rowOfCell, matched, spreadRows: spread.size, unmatchedRows: rowOf.size - used.size, duplicates: [...duplicates] };
 }
 
+/** The file's column that says which sample each row is of, or -1 where that is for the user
+ * to say. The values alone don't settle it: clusters are numbered as samples can be. So the
+ * names must repeat in the file, and this one column must put every row on one cell. */
+export function sampleColumn(cellLabels: readonly string[], samples: readonly string[], columns: readonly string[][], keyColumn: number): number {
+  const keys = columns[keyColumn];
+  if (!matchRows(cellLabels, keys).duplicates.length) return -1;
+  const known = new Set(samples);
+  const cells = withinSample(cellLabels, samples);
+  const found = columns.flatMap((values, i) => {
+    if (i === keyColumn || countMatches(known, values) < values.length) return [];
+    const { duplicates, spreadRows, unmatchedRows } = matchRows(cells, withinSample(keys, values));
+    return duplicates.length || spreadRows || unmatchedRows ? [] : [i];
+  });
+  return found.length === 1 ? found[0] : -1;
+}
+
 /** A file column as an obs column of `kind`, a value per cell; a cell with no row, or a
  * missing value, is NaN, no group, or empty text. */
 export function buildColumn(values: readonly string[], rowOfCell: Int32Array, kind: ImportKind): ObsColumn {

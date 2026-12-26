@@ -32,7 +32,8 @@ neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
   on more than one row can't be imported. Where samples were joined, a name can be that of a
   cell in each, as Visium barcodes are: the app then says how many rows name more than one
   cell, and adds nothing until you choose the column that tells the samples apart and the
-  sample the file is from (or the file's own column of samples), or tick that a row is for
+  sample the file is from (or the file's own column of samples, chosen for you only when it
+  puts every row on one cell), or tick that a row is for
   every cell it names, as in a table with a row per cluster. Text is free text, such as a note per cell,
   kept with the cells. It is listed under Color by like a grouping, but with a different
   value on nearly every cell it gives each cell its own color, so the tissue stays colored

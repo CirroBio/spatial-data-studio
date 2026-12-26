@@ -12,7 +12,7 @@ import { csvFileName, parseDelimited, type DelimitedTable } from '../reports/csv
 import { applyEdit } from '../workbench/workbench';
 import { freeName, readCoords, readObs } from './data';
 import {
-  allNumeric, buildColumn, cellTableCsv, coordinateHeaders, countMatches, inferKind, isBlank, isMissing, keyLabel, matchRows, MAX_GROUPS, withinSample, type ImportKind,
+  allNumeric, buildColumn, cellTableCsv, coordinateHeaders, countMatches, inferKind, isBlank, isMissing, keyLabel, matchRows, MAX_GROUPS, sampleColumn, withinSample, type ImportKind,
 } from './importTable';
 import type { TaskProps } from './TaskPanel';
 import { useSpatialTask } from './useSpatialTask';
@@ -77,17 +77,14 @@ export default function ImportTask({ wb, name, unit }: TaskProps) {
     if (!file || !sampleKey) return;
     let live = true;
     setSamples(null);
-    setRowsFrom('');
-    cellLabels(sampleKey).then((l) => {
-      if (!live) return;
-      setSamples(l);
-      const known = new Set(l);
-      const named = file.table.columns.map((values) => countMatches(known, values));
-      const most = Math.max(...named);
-      if (most > 0) setRowsFrom(`${FILE_COLUMN}${named.indexOf(most)}`);
-    }, (e) => { if (live) setProblem(describeError(e)); });
+    cellLabels(sampleKey).then((l) => { if (live) setSamples(l); }, (e) => { if (live) setProblem(describeError(e)); });
     return () => { live = false; };
   }, [sampleKey, file]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const column = file && labels && samples ? sampleColumn(labels, samples, file.table.columns, fileKey) : -1;
+    setRowsFrom(column < 0 ? '' : `${FILE_COLUMN}${column}`);
+  }, [file, labels, samples, fileKey]);
 
   const load = async (picked: File) => {
     setProblem(null);
@@ -145,7 +142,7 @@ export default function ImportTask({ wb, name, unit }: TaskProps) {
   const blocker = !match ? null
     : match.matched === 0 ? `No row of the file names a ${unit} in this store.`
       : match.duplicates.length ? `${formatCount(match.duplicates.length)} key${match.duplicates.length === 1 ? '' : 's'} appear on more than one row (${match.duplicates.slice(0, 3).map(keyLabel).join(', ')}${match.duplicates.length > 3 ? '…' : ''}), so the ${unit} can't be given one value.${sampleKey ? '' : ' If they are of different samples, choose the column that tells them apart.'}`
-        : match.spreadRows && !forEvery ? `${match.spreadRows === 1 ? '1 row names' : `${formatCount(match.spreadRows)} rows each name`} more than one ${unit}: ${sampleKey ? `they are not told apart by ${sampleKey}` : 'names repeat in this store'}. Choose the column that tells its samples apart, or say that a row is for every ${unit} it names.`
+        : match.spreadRows && !forEvery ? `${match.spreadRows === 1 ? '1 row names' : `${formatCount(match.spreadRows)} rows each name`} more than one ${unit}${cellKey === INDEX ? '' : ` by ${cellKey}`}${sampleKey ? `, even with ${sampleKey}` : ''}. If ${match.spreadRows === 1 ? 'the row is' : 'the rows are'} for every ${unit} named, as with a row per cluster, tick that above. If names repeat from sample to sample, choose the column that tells the samples apart.`
         : names.some((n) => !n) ? 'Every column added needs a name.'
           : repeated ? `Two columns would be named “${repeated}”.`
             : null;
