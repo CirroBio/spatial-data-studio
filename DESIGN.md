@@ -794,7 +794,7 @@ adopts a `SpatialData` (read bootstrap in `Session._run_call`, and
 `create_from_load`): every image/label that isn't already a tile-chunked pyramid
 is rebuilt via `Image2DModel`/`Labels2DModel.parse` into a 2× pyramid down to a
 `SDS_RASTER_BASE_PX` (1024) base, chunked at `imaging.TILE_SIZE`, and written to a
-per-session cache store under `WORK_DIR` (the system temp dir by default, a tmpfs
+per-session cache store under `WORK_DIR` (the user's cache folder by default, a tmpfs
 mount in Docker so the cache is held in RAM — see §23.4); the live elements are
 rebound to lazy refs into it. An in-memory rechunk alone can't fix this — a small tile read
 still fetches the large *store* chunk from disk — so the rewrite is the point.
@@ -2363,14 +2363,18 @@ corollary: this one process is a single point of failure.
   stale 8 GiB default (8192 MiB only if physical memory can't be read).
 - **RAM-backed working set (`WORK_DIR`).** The live session working set — the unpacked
   `.zarr.zip` extract dir and the per-session normalized raster caches — lives under
-  `WORK_DIR` (`SDS_WORK_DIR`, default the system temp dir), in a folder of the server's own
-  (`app/workdir.py`). The server locks a marker file in that folder while it runs, and removes
-  the folder when it stops, after any checkpoint write in progress. A crash or a kill leaves
-  the folder without its lock, and the next server to start there removes it. Locks may not
-  reach another machine that shares the folder (one mounted into Docker's virtual machine, a
-  network drive), so the folder's name carries the running kernel's boot id and a server
-  clears only its own kernel's. What it can't be sure of it leaves: folders with no marker,
-  those from before the machine restarted, and those of a server that got no lock. Point it at a tmpfs mount and
+  `WORK_DIR` (`SDS_WORK_DIR`), in a folder of the server's own (`app/workdir.py`). Without
+  the setting a server uses `~/.cache/spatial-data-studio`, since systems clear old files from
+  their temp dirs while a session may still need them; the CLI, which ends with its run, uses
+  the temp dir. The server locks a marker file in its folder while it runs, and removes the
+  folder when it stops, after any checkpoint write in progress. A crash or a kill leaves the
+  folder without its lock, and the next server to start there removes it. Locks may not reach
+  another machine that shares the folder (one mounted into Docker's virtual machine, a network
+  drive), so the folder's name carries the running kernel's boot id, and a server clears only
+  its own kernel's. A server also marks its folder as in use every hour, and any server's
+  folder that has gone 30 days without that is cleared, such as one left from before the
+  machine restarted. Folders with no marker, and those of a server that got no lock, are
+  never cleared. Point it at a tmpfs mount and
   set `SDS_WORK_DIR_IN_RAM=1` to hold that working set in RAM, so tile/chunk reads are
   served from memory instead of disk. tmpfs pages count against the cgroup limit but not
   process RSS, so the admission math adds the current `WORK_DIR` usage to the app's

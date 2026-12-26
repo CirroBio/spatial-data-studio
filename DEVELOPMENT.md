@@ -553,17 +553,14 @@ edit lock it holds) survives without a tool call.
 The *working set* — the unpacked `.zarr.zip` extract dir, the flattened copy of an
 opened version, and per-session normalized raster caches (each up to a few hundred MB) — lives separately under `SDS_WORK_DIR`,
 kept out of `DATA_DIR` so a transient `*.zarr` extract never shows up in the dataset
-picker. For local dev, `run.sh` creates a dedicated `sds-work.XXXXXX` dir under the
-system temp dir and **deletes it on exit** (its cleanup trap fires on normal exit,
-Ctrl-C, or `stop.sh`'s TERM) — so a killed/exited dev server never leaves multi-GB
-raster temp dirs piling up in the system temp dir. Preset `SDS_WORK_DIR` yourself
-(e.g. at a sized tmpfs mount) and `run.sh` respects it and won't delete it. In Docker
-it is a `/work` tmpfs with `SDS_WORK_DIR_IN_RAM=1`, so the working set is held in RAM
-and its usage is folded into the admission accounting (see DESIGN §23.4). However it is
-started, a server works in an `sds-server-*` folder of its own in there (`app/workdir.py`),
-removes it when it stops, and at start removes those that servers on the same machine left
-since it was last restarted. A server that is stopping finishes a running save first, and
-`run.sh` waits for it. If a `.env` file
+picker. Without that setting, a server started by `run.sh` or `uvicorn` keeps it in
+`~/.cache/spatial-data-studio` (under `$XDG_CACHE_HOME` if set), and not in the system temp
+dir: macOS clears files there that nothing has used for three days, and a server can be left
+open for longer. In Docker it is a `/work` tmpfs with `SDS_WORK_DIR_IN_RAM=1`, so the working
+set is held in RAM and its usage is folded into the admission accounting (see DESIGN §23.4).
+However it is started, a server works in an `sds-server-*` folder of its own in there
+(`app/workdir.py`), removes it when it stops, and at start removes those that ended servers
+left. A server that is stopping finishes a running save first, and `run.sh` waits for it. If a `.env` file
 exists at the repo root, `run.sh` sources it before launching uvicorn, so `CIRRO_*`
 config set there reaches the backend the same way docker compose's auto-loaded
 `.env` does.
