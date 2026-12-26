@@ -9,7 +9,7 @@ import { plural } from '../app/ui';
 import { describeError } from '../cirro/session';
 import { fileStem, pdfBlob, pngBlob, svgBlob } from '../figures/export';
 import { figureLayout, figureSvg, SIZE_PRESETS, type FigureLegend, type SizePreset } from '../figures/layout';
-import { coordinateUnit, scaleBar, storeReader } from '../figures/scaleBar';
+import { micronsPerUnit, scaleBar, storeReader } from '../figures/scaleBar';
 import { figureContent, keepFigure, removeFigure, type FigureSpec } from '../figures/spec';
 import { describeFilter, restricting, useCellFilter } from '../item/cellFilter';
 import { currentDisplay, useDisplays, useFreshDisplay, viewCanvasOf, worldPerPixelOf } from '../item/displayState';
@@ -126,13 +126,13 @@ export default function FigureTask({ wb, name, inset, canvas: slot, figures }: T
     try {
       const { image, cssWidth } = visiblePart(plotCanvas(canvas), inset);
       // A scale bar only on the tissue: the cell map's axes have no length.
-      const unit = slot === 'spatial' ? coordinateUnit(await storeReader(storeOf(wb.key))) : null;
+      const microns = slot === 'spatial' ? micronsPerUnit(await storeReader(storeOf(wb.key)), wb.handle!) : null;
       const perPixel = worldPerPixelOf(wb.key);
       const spec = {
         title: title.trim(),
         preset,
         legend: legendOf(key, colorByLabel(colorBy)),
-        scaleBar: unit && perPixel ? scaleBar(cssWidth * perPixel) : null,
+        scaleBar: microns && perPixel ? scaleBar(cssWidth * perPixel * microns) : null,
         capture: { dataUrl: image.toDataURL('image/png'), width: image.width, height: image.height, cssWidth },
         font: FIGURE_FONT,
         fontPt: FIGURE_PT,
@@ -186,7 +186,7 @@ export default function FigureTask({ wb, name, inset, canvas: slot, figures }: T
       ) : <p className="notice notice-info">“{keptAs.title}” is kept with the data.</p>)}
       <p className="muted task-about">
         A kept figure redraws from the data when its version is opened again. To keep another, move the view or change its title,
-        caption or size. Downloads on the tissue carry a scale bar when the data is in microns.
+        caption or size. Downloads on the tissue carry a scale bar when the dataset gives its scale in microns.
       </p>
     </div>
   );

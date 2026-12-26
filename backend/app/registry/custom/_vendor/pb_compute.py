@@ -152,7 +152,9 @@ def aggregate_pseudobulk(
         labels and compute `G @ counts` (sparse-safe). `condition`/`batch`/
         `cell_type` are constant within a sample and are carried into
         `metadata` by taking each group's first cell. Groups with fewer than
-        `min_cells` cells are dropped. Output metadata columns are canonical
+        `min_cells` cells are dropped, and so are cells without a sample,
+        condition or cell type. Condition labels become strings, as `contrast`
+        names them. Output metadata columns are canonical
         ("sample", "condition", "batch", "cell_type", "n_cells") regardless of
         the input obs column names, so downstream code (`filter_genes`,
         `run_deseq2`) doesn't need to know the caller's naming.
@@ -182,9 +184,11 @@ def aggregate_pseudobulk(
             "values). Pseudobulk DESeq2 is only valid on raw counts."
         )
 
-    obs = obs.reset_index(drop=True)                     # obs = per-cell metadata, aligned to counts_mat rows
-    n_cells = obs.shape[0]
     group_cols = [sample_key] + ([celltype_key] if celltype_key else [])
+    labelled = obs[[*group_cols, condition_key]].notna().all(axis=1).values  # labelled = cells every grouping names
+    counts_mat = counts_mat[np.flatnonzero(labelled)]
+    obs = obs[labelled].reset_index(drop=True)           # obs = per-cell metadata, aligned to counts_mat rows
+    n_cells = obs.shape[0]
     group_id = (obs[group_cols].astype(str).agg("__".join, axis=1).values if celltype_key
                 else obs[sample_key].astype(str).values)  # group_id = one pseudobulk-sample label per cell
     cats, codes = np.unique(group_id, return_inverse=True)  # cats = pseudobulk-sample ids; codes = per-cell group index
@@ -212,7 +216,7 @@ def aggregate_pseudobulk(
 
     meta = {
         "sample": obs[sample_key].values[first_idx],
-        "condition": obs[condition_key].values[first_idx],
+        "condition": obs[condition_key].astype(str).values[first_idx],
     }
     if celltype_key:
         meta["cell_type"] = obs[celltype_key].values[first_idx]
@@ -258,19 +262,6 @@ def filter_genes(pb: PseudobulkData, *, min_count: int = 10, min_samples: Option
 # --------------------------------------------------------------------------- #
 # Step 3 -- PyDESeq2 fit (accurate to 0.5.4)
 # --------------------------------------------------------------------------- #
-def _lfc_coeff_name(dds, contrast: Sequence[str]) -> str:
-    """Map a `["variable", "tested", "ref"]` contrast to its formulaic LFC column."""
-    variable, tested, _ref = contrast
-    target = f"{variable}[T.{tested}]"
-    columns = list(dds.varm["LFC"].columns)
-    if target in columns:
-        return target
-    candidates = [c for c in columns if c.startswith(f"{variable}[T.")]
-    if len(candidates) == 1:
-        return candidates[0]
-    raise ValueError(f"could not find an LFC coefficient for contrast {list(contrast)} among {columns}")
-
-
 def run_deseq2(
     pb: PseudobulkData,
     *,
@@ -296,10 +287,10 @@ def run_deseq2(
     COMPUTATIONAL APPROACH
         `design` is a formulaic string with the tested variable last (a batch
         covariate belongs in the design, not a post-hoc correction). Explicit
-        `contrast` is required by PyDESeq2 0.5.4 (no default contrast). The LFC
-        shrinkage coefficient name is discovered from `dds.varm["LFC"].columns`
-        rather than hardcoded, since formulaic's naming depends on the level
-        strings.
+        `contrast` is required by PyDESeq2 0.5.4 (no default contrast). Shrinkage
+        works on a model coefficient, not on a contrast, and each coefficient is a
+        level against the model's reference: so `ref_level` is made the reference,
+        and the tested level's coefficient is then the contrast itself.
 
     Raises
     ------
@@ -317,17 +308,19 @@ def run_deseq2(
         ) from e
 
     design = f"~{batch_key} + {condition_key}" if batch_key else f"~{condition_key}"
+    variable, tested, ref = contrast
+    others = sorted(set(pb.metadata[variable]) - {ref})
+    metadata = pb.metadata.assign(**{variable: pd.Categorical(pb.metadata[variable], categories=[ref, *others])})
     inference = DefaultInference(n_cpus=n_cpus)
     counts_int = pb.counts.round().astype(int)            # counts_int = whole-number counts (DESeq2 requirement)
-    dds = DeseqDataSet(counts=counts_int, metadata=pb.metadata, design=design,
+    dds = DeseqDataSet(counts=counts_int, metadata=metadata, design=design,
                         refit_cooks=True, inference=inference, quiet=quiet)
     dds.deseq2()                                           # size factors, dispersions, LFCs
     stats = DeseqStats(dds, contrast=list(contrast), alpha=alpha, cooks_filter=cooks_filter,
                         independent_filter=independent_filter, inference=inference, quiet=quiet)
     stats.summary()                                        # -> stats.results_df
     if shrink:
-        coeff = _lfc_coeff_name(dds, contrast)              # coeff = formulaic LFC column matching the contrast
-        stats.lfc_shrink(coeff=coeff)                       # apeGLM; leaves p-values unchanged
+        stats.lfc_shrink(coeff=f"{variable}[T.{tested}]")   # apeGLM; leaves p-values unchanged
 
     n_samples = pb.metadata["condition"].value_counts().to_dict()
     return DEResult(
@@ -408,7 +401,7 @@ def pseudobulk_de(
                                  group_key=pb.group_key, genes=pb.genes)
         sub_pb = filter_genes(sub_pb, min_count=min_count)
         label = ct if ct is not None else "all"
-        de = run_deseq2(sub_pb, condition_key="condition", contrast=contrast,
+        de = run_deseq2(sub_pb, condition_key="condition", contrast=["condition", tested, ref],
                          batch_key=("batch" if batch_key else None), shrink=shrink, alpha=alpha,
                          cooks_filter=cooks_filter, independent_filter=independent_filter,
                          n_cpus=n_cpus, quiet=quiet, cell_type=label)

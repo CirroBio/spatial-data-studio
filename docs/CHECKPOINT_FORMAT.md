@@ -169,7 +169,7 @@ an append-only audit log, never rewritten in place except for `status`.
 | `function` | string | yes | dotted function name within the namespace |
 | `params` | object | yes | the exact kwargs the function was called with |
 | `status` | enum | yes | `pending` \| `queued` \| `running` \| `completed` \| `failed` |
-| `library_versions` | object (string→string) | yes | library name → version, stamped once at creation (e.g. `{"squidpy":"1.8.2"}`) |
+| `library_versions` | object (string→string) | yes | library name → version, stamped once at creation (e.g. `{"squidpy":"1.8.2"}`), and for a function whose results a fix has changed, its key → the revision that ran, stamped at each run (e.g. `{"custom.pseudobulk_deseq2":"2"}`; absent before the fix) |
 | `structural_diff` | object | yes | `{facet: [changed names]}` — see below; `{}` until the step completes |
 | `started_at` | string (ISO-8601) | no | present once `status` first becomes `running` |
 | `finished_at` | string (ISO-8601) | no | present once `status` becomes `completed`; **absent on `failed`** |

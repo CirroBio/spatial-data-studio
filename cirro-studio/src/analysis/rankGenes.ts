@@ -2,13 +2,14 @@
 // tie_correct=True, pts=True)` with Benjamini–Hochberg correction.
 import type { ExpressionMatrix } from '@cirrobio/spatial-viewer';
 import { silent, type Progress } from './progress';
+import { log2Fold } from './scale';
 import { benjaminiHochberg, twoSidedP } from './stats';
 
 export interface GeneTest {
   gene: string;
   // Tie-corrected z of the rank-sum statistic (normal approximation, no continuity correction).
   score: number;
-  // log2((expm1(meanA) + 1e-9) / (expm1(meanB) + 1e-9)), meaningful on log-normalized data.
+  // Taking the values as log-normalized; `onScale` gives it for any others (scale.ts).
   logfc: number;
   pval: number;
   padj: number;
@@ -18,8 +19,6 @@ export interface GeneTest {
   fracA: number;
   fracB: number;
 }
-
-const FOLD_EPSILON = 1e-9;
 
 // Values are ranked by a radix sort on the bits of the float32: with the sign bit set for a
 // positive value and every bit flipped for a negative one, the bits as an unsigned integer
@@ -169,7 +168,7 @@ export function markersForAll(m: ExpressionMatrix, codes: Int32Array, nGroups: n
       return {
         gene,
         score: groupScore[g],
-        logfc: Math.log2((Math.expm1(meanA) + FOLD_EPSILON) / (Math.expm1(meanB) + FOLD_EPSILON)),
+        logfc: log2Fold(meanA, meanB, 'log'),
         pval: pval[g],
         padj: padj[g],
         meanA,

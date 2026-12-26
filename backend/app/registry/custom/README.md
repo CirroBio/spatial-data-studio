@@ -110,7 +110,13 @@ this implementation substitutes Leiden (Traag, Waltman & van Eck, *Sci Rep*
 neighborhoods of a kNN graph (in an embedding) shift in cell abundance between
 two conditions, using a negative-binomial GLM with spatial FDR correction.
 Needs a sample key, a two-level condition key, and enough samples per condition.
-Results are stored in `uns` for the plot step.
+Each sample must hold a single condition. Results are stored in `uns` for the plot
+step.
+
+Releases up to v1.21.0 added the same small count to every sample whatever its size,
+so where samples have different numbers of cells their fold changes can be off by half
+a unit or more in small neighborhoods. A result one of them saved says so where it is
+shown.
 
 **Citation:** Dann et al., *Differential abundance testing on single-cell data
 using k-nearest neighbor graphs*, Nat Biotechnol 40:245–253 (2022) (Milo).
@@ -164,7 +170,29 @@ Sums **raw integer counts** per (sample × cell type) into bulk-like profiles an
 runs PyDESeq2 with the samples as replicates and an explicit condition contrast,
 one fit per cell type — the replicate-aware alternative to `rank_genes_groups`
 for condition comparisons. Requires ≥2 pseudobulk samples per condition per cell
-type (others are skipped). The plot step renders a volcano for a chosen cell type.
+type (others are skipped). Each sample must hold a single condition: to compare
+regions within sections, name the section and the region together in one column. A
+positive log2 fold change is higher in the tested level than in the reference. The
+plot step renders an MA plot and a volcano for a chosen cell type.
+
+**Results saved by releases up to v1.21.0** can have wrong fold changes when shrinkage
+was on (the default). They were computed against the condition's first level instead of
+the chosen reference. The first level is the first by name, unless the column has an
+order of its own, as a categorical column can:
+
+- *The reference is the first level*: right. `case` against `control` is right where the
+  column's order is control, case.
+- *The tested level is the first, of two*: the sign of every fold change is reversed.
+- *Another level is the first, of three or more*: the fold changes are against that one.
+
+The p-values, test statistics and mean expression are right in every case, so an exported
+table shows whether its signs are reversed: `log2FoldChange` and `stat` then have opposite
+signs, and `log2FoldChange` is put right by giving it the sign of `stat`. Where the signs
+agree, two conditions are right as they are; with three or more, check which level is the
+first. The app goes by the column's order beside a saved result or figure, and says so
+when the column can't tell it. The plot step draws only a result it knows to be right. Run
+the step again where the fold changes are wrong, and replace any table or figure made from
+them.
 
 **Citation:** Love, Huber & Anders, *Moderated estimation of fold change and
 dispersion for RNA-seq data with DESeq2*, Genome Biol 15:550 (2014); pseudobulk
@@ -179,7 +207,10 @@ analogue of one-way ANOVA — and Benjamini-Hochberg FDR-adjusts across genes. T
 compute step stores the top genes per cell type (statistic, p-value, adjusted
 p-value, and per-region mean expression) in `uns[key_added]`; the plot step draws
 a gene × region heatmap of per-gene z-scored mean expression for one cell type
-(blank picks the most differential cell type). The test compares individual cells
+(blank picks the most differential cell type). Cells with no region, and those a drawn
+region set leaves as `unassigned`, are left out; tick **include_unassigned** to count the
+latter as a region. Releases up to v1.21.0 counted both as regions, and a result one of
+them saved says so where it is shown. The test compares individual cells
 within one section, so its p-values describe this sample — use *Pseudobulk DE
 (DESeq2)* when you have biological replicates per condition.
 

@@ -20,6 +20,7 @@ import type { TaskProps } from './TaskPanel';
 const COLUMNS: Record<string, { categories: string[]; codes: Int32Array }> = {
   core: { categories: ['A1', 'A2', 'B1', 'C1'], codes: Int32Array.of(0, 0, 1, 1, 2, 2, 3, 0, 2, 3) },
   type: { categories: ['B', 'T'], codes: Int32Array.of(0, 0, 0, 0, 0, 0, 0, 1, 1, 1) },
+  slide: { categories: ['S1', 'S2', 'lone'], codes: Int32Array.of(0, 0, 0, 0, 1, 1, 1, 1, 1, 2) },
 };
 const B_CELLS: CellFilter = [{ column: 'type', categories: ['B'] }];
 const GONE: CellFilter = [{ column: 'gone', categories: ['x'] }];
@@ -33,7 +34,7 @@ const { tested, results, figures, host } = vi.hoisted(() => ({
 vi.mock('./data', async (original) => ({
   ...(await original<typeof import('./data')>()),
   readGroups: async (_: unknown, column: string) => ({ kind: 'categorical', ...COLUMNS[column] }),
-  readExpression: async () => ({ genes: ['G'] }),
+  readExpression: async () => ({ genes: ['G'], cellTotals: new Float64Array(10) }),
   readCoords: async () => new Float32Array(20),
 }));
 vi.mock('./useJob', () => ({
@@ -64,7 +65,7 @@ vi.mock('../figures/spec', async (original) => ({
     return { id: 'f', width_mm: 0, title: '', ...figure };
   },
 }));
-vi.mock('../figures/scaleBar', () => ({ storeReader: async () => null, coordinateUnit: () => 'µm' }));
+vi.mock('../figures/scaleBar', () => ({ storeReader: async () => null, micronsPerUnit: () => 1 }));
 vi.mock('../app/studio', () => ({ useStudio: () => ({ session: null }) }));
 vi.mock('../workbench/workbench', () => ({ applyEdit: async () => undefined, baseOf: () => 'base', storeOf: () => null }));
 const DISPLAYS = { spatial: { encoding: { color_by: null, coords: 'obsm:spatial' } }, embedding: null };
@@ -168,6 +169,14 @@ it('finds markers among the cells in the filter, without a group of one cell', a
   expect(Array.from(tested[0].args.codes)).toEqual([0, 0, 1, 1, 2, 2, -1, -1, -1, -1]);
   expect(results[0].summary).toMatchObject({ groups: ['A1', 'A2', 'B1'], sizes: [2, 2, 2], filter: B_CELLS });
   expect(results[0].about).toContain('Left out, with one cell each in the filter: C1.');
+});
+
+it('leaves a group of one cell out of a test of every cell', async () => {
+  await open(MarkersTask, { ...props, startOn: 'slide' }, []);
+  await press('Find marker genes');
+  expect(Array.from(tested[0].args.codes)).toEqual([0, 0, 0, 0, 1, 1, 1, 1, 1, -1]);
+  expect(results[0].summary).toMatchObject({ groups: ['S1', 'S2'], sizes: [4, 5] });
+  expect(results[0].about).toContain('Left out, with one cell each: lone.');
 });
 
 it('refuses to test under a filter it can\'t apply', async () => {

@@ -6,14 +6,14 @@ import { useState } from 'react';
 import { DISTANCE_BANDS } from '../analysis/defaults';
 import { distanceBands } from '../analysis/distance';
 import { describeError } from '../cirro/session';
-import { coordinateUnit, storeReader } from '../figures/scaleBar';
+import { micronsPerUnit, storeReader } from '../figures/scaleBar';
 import { useCellFilter } from '../item/cellFilter';
 import { useArmedSelection, useSelection } from '../item/selection';
 import type { DistanceSummary } from '../reports/DistanceReport';
 import { bandNames, openReport } from '../reports/parts';
 import { keepResult, type KeptTable } from '../reports/store';
 import { storeOf } from '../workbench/workbench';
-import { freeName, readCoords, readExpression, readGroups, readSamples } from './data';
+import { freeName, inMicrons, readCoords, readExpression, readGroups, readSamples } from './data';
 import { ColumnSelect, GroupPicker, groupInFull, groupLabel, JobStatus, membership, SampleSelect, writeObsColumn, type GroupSpec } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -59,15 +59,16 @@ export default function DistanceTask({ wb, unit }: TaskProps) {
         const target = members.map((m) => Number(m === 1));
         const nTarget = target.reduce((sum, v) => sum + v, 0);
         if (!nTarget) throw new Error(`No ${unit}s are in ${groupLabel(from)}, so there is nothing to measure from.`);
-        return { target, nTarget, followed: members.map((m) => Number(m === 2)), xy, within, groups, reader };
+        const microns = micronsPerUnit(reader, handle);
+        return { target, nTarget, followed: members.map((m) => Number(m === 2)), xy: inMicrons(xy, microns), within, groups, microns };
       };
-      const { target, nTarget, followed, xy, within, groups, reader } = await job.prepare('Reading the positions', readInputs());
+      const { target, nTarget, followed, xy, within, groups, microns } = await job.prepare('Reading the positions', readInputs());
       const distance = await job.run('distanceToNearest', { xy, target, samples: within?.codes });
       if (!distance) return;
       const { edges, band, sizes } = distanceBands(distance, followed, DISTANCE_BANDS);
       const name = freeName(`distance_to_${groupLabel(from)}`, handle.fields.obs.map((f) => f.name));
 
-      const distanceUnit = coordinateUnit(reader);
+      const distanceUnit = microns ? 'µm' : null;
       const bands = bandNames(edges, distanceUnit);
       const tables: Record<string, KeptTable> = {};
       if (groups) {
@@ -102,7 +103,7 @@ export default function DistanceTask({ wb, unit }: TaskProps) {
       const summary: DistanceSummary = {
         from: groupLabel(from), from_group: from, from_size: nTarget, follow: groupLabel(follow), follow_group: follow, followed: nFollowed,
         no_distance: followed.reduce((sum, v) => sum + v, 0) - nFollowed, median: median(Array.from(distance).filter((_, i) => band[i] >= 0)),
-        distance_column: name, unit: distanceUnit, group_column: groups ? column : null, coords, samples: within?.summary,
+        distance_column: name, unit: distanceUnit, microns_per_unit: microns, group_column: groups ? column : null, coords, samples: within?.summary,
       };
       await writeObsColumn(wb.key, handle, name, { kind: 'numeric', values: distance }, `distance to the nearest of ${summary.from}`);
       const report = await keepResult(wb.key, handle.tableKey, {

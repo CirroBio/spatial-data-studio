@@ -266,6 +266,11 @@ HistEntry = {id, namespace, function, params, status:"pending|queued|running|com
 PlotEntry = {id, namespace:"pl", function, params, status:"pending|queued|running|drawn|invalidated|failed",
              references:["obs:leiden"], library_versions:{squidpy,scanpy,spatialdata_io}}
 ```
+`library_versions` also holds `{"<namespace>.<function>": "<revision>"}` for a function whose
+results a fix has changed (`Function.revision`); a finished entry without it was run before
+the fix, and the frontend says what is wrong with it (`frontend/src/lib/savedResults.ts`). The
+assistant's tools give such an entry, and a plot of such a result, a `warning`, on the same
+rule (`Function.earlier_fault`).
 
 ### DisplaySpec  (app-defined, §9) — a `spatial_canvas | embedding_canvas` union
 ```jsonc
@@ -324,7 +329,7 @@ DESIGN.md §14).
 
 ## Arrow field payloads (`/data/{fieldPath}`)
 Single RecordBatch streamed as Arrow IPC.
-- `obs:<col>` numeric → column `value: float64`. categorical → `code: int32` + schema metadata `categories` (JSON list) for stable, value-keyed palettes.
+- `obs:<col>` numeric → column `value: float64`. categorical → `code: int32` + schema metadata `categories` (JSON list) for stable, value-keyed palettes. A saved checkpoint read without the backend lists a text column's levels in row order and marks it with `row_order`, and with `missing` for the level that stands for missing values; `levelsAsPandas` in the viewer package gives the backend's order, by name.
 - `obsm:<key>` → columns `d0,d1,...,d{n-1}` float32, one per column of the array (all
   components served, not just the first 2–3 — the embedding view's axis pickers index
   into these by number).
