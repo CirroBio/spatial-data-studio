@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from .. import imaging
 from ..config import config, within_dir
 from ..deps import get_session, read_locked, render_image
+from ..persistence.working_files import LostWorkingFiles, lost_message
 
 router = APIRouter()
 
@@ -105,12 +106,15 @@ async def raster_store(sid: str, element: str, path: str, request: Request):
         # for are read. An image left in another layout (a store already tile-chunked
         # when it was opened) is one chunk per file, requested whole and cached.
         store_dir = sess.raster_stores.get(element)
-        if store_dir is None or not Path(store_dir).is_dir():
+        target = store_dir and _raster_file(store_dir, path)
+        if not target:
             return None
-        target = _raster_file(store_dir, path)
         # A missing chunk file is a zarr empty/fill chunk: 404 is correct (zarrita reads
-        # it as the array's fill value). Same for a bad key or a gone store.
-        if target is None or not target.is_file():
+        # it as the array's fill value). One that was there when the image was opened is
+        # lost, and any other status has zarrita report it instead.
+        if not target.is_file():
+            if sess.lost_raster_file(element, path):
+                raise LostWorkingFiles(lost_message(element))
             return None
         media = "application/json" if target.name.endswith(".json") else "application/octet-stream"
         # A weak validator from the backing file's current mtime/size (not a

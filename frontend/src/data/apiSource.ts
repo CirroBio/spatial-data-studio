@@ -1,10 +1,11 @@
 // DataSource backed by a live session's HTTP API. The canvas reads only through the
 // DataSource interface, so the same canvas can be pointed at a checkpoint instead.
 import { useMemo } from 'react';
-import { loadOmeZarr } from '@vivjs/loaders';
+import { loadOmeZarrFromStore } from '@vivjs/loaders';
+import FetchStore from '@zarrita/storage/fetch';
 import { sanitizeSvg, type DataSource, type ImageLoader } from '@cirrobio/spatial-viewer';
 import {
-  getElements, getFieldData, getFigureUrl, getImageInfo, getImageThumbnailUrl,
+  fetchRasterFile, getElements, getFieldData, getFigureUrl, getImageInfo, getImageThumbnailUrl,
   getShapesGeoArrow, searchVarNames,
 } from '../api';
 import { CLIENT_ID } from '../lib/presence';
@@ -49,7 +50,7 @@ export function createApiSource(sessionId: string): DataSource {
       // path, so resolve against the current origin (the dev proxy and prod both
       // serve /api there).
       const url = new URL(`${info.raster_base_url}/${info.zarr_group_path}`, window.location.origin).href;
-      const { data } = await loadOmeZarr(url, { type: 'multiscales' });
+      const { data } = await loadOmeZarrFromStore(new FetchStore(url, { fetch: fetchRasterFile }));
       return data;
     },
   };

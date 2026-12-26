@@ -64,6 +64,7 @@ from ..config import config, within_data_dir
 from ..schemas import checkpoint as checkpoint_schemas
 from ..sessions import appstate
 from . import sds_layers
+from .working_files import LostWorkingFiles, NotedStore, files_under, is_whole, lost_message
 
 _log = logging.getLogger(__name__)
 _log.setLevel(logging.INFO)
@@ -667,7 +668,7 @@ def save_spatialdata(sdata, path: str, app_state: dict, hash_name: bool = False,
                      max_image_mb: float | None = None,
                      figures: dict[str, dict[str, bytes]] | None = None,
                      log_store: str | None = None,
-                     raster_files: dict[str, frozenset[str]] | None = None) -> str:
+                     raster_files: dict[str, dict] | None = None) -> str:
     """`hash_name` renames a `.zarr.zip` checkpoint to embed a hash of its own
     contents once written (auto-managed saves only — explicit save-as paths are
     honored verbatim). Worker logs are stripped from the persisted `app_state` and
@@ -696,7 +697,10 @@ def save_spatialdata(sdata, path: str, app_state: dict, hash_name: bool = False,
     `_write_figures`.
 
     `raster_files` (`note_raster_files`) is what the rasters' folders held when the object
-    was opened. A save that finds any of it gone raises and leaves `path` as it was."""
+    was opened. A save that finds any of it gone raises.
+
+    Whatever fails, `path` keeps what it held: the store is written beside it, read back
+    (`_require_complete`), and only then moved there."""
     if include is not None or levels or slots:
         from ..registry.base import sdata_facets
         # Displays name no table of their own: they resolve `color_by` (and `coords`)
@@ -728,11 +732,12 @@ def save_spatialdata(sdata, path: str, app_state: dict, hash_name: bool = False,
     sdata.attrs["app_state"] = persisted
     uns_swaps = _stringify_uns_recarrays(sdata)
 
-    def check():
+    def check(written: str) -> None:
         _require_raster_files(sdata, raster_files or {})
+        _require_complete(written, sdata)
 
     try:
-        check()  # before the long write; the writers run it again when it is done
+        _require_raster_files(sdata, raster_files or {})  # before the long write
         if path.endswith(".zarr.zip"):
             written = _save_zip(sdata, path, hash_name, logs, figures, check)
         else:
@@ -747,35 +752,45 @@ def save_spatialdata(sdata, path: str, app_state: dict, hash_name: bool = False,
     return written
 
 
-def files_under(folder: str) -> frozenset[str]:
-    """The files in `folder` and below, relative to it. Empty when it doesn't exist."""
-    return frozenset(os.path.relpath(os.path.join(root, name), folder)
-                     for root, _, names in os.walk(folder) for name in names)
+def note_raster_files(sdata, known: dict[str, dict]) -> dict[str, dict]:
+    """`files_under` each array folder that `sdata`'s rasters read, which from here on raise
+    when any of it has gone (`NotedStore`). A folder in `known` keeps its earlier listing."""
+    noted = {}
+    for kind in ("images", "labels"):
+        for el in getattr(sdata, kind).values():
+            for folder, array in _source_arrays(el).items():
+                noted[folder] = known[folder] if folder in known else files_under(folder)
+                array.store_path.store = NotedStore(array.store.root, read_only=array.store.read_only,
+                                                    path=array.path, noted=noted[folder])
+    return noted
 
 
-def note_raster_files(sdata, known: dict[str, frozenset[str]]) -> dict[str, frozenset[str]]:
-    """The files in each array folder that `sdata`'s rasters read, for a later save to find
-    any that have gone since: zarr reads a chunk with no file as the fill value, which is
-    also how it stores an empty one, so a lost chunk looks like a blank one. A folder in
-    `known` keeps its earlier listing."""
-    return {folder: known[folder] if folder in known else files_under(folder)
-            for kind in ("images", "labels") for el in getattr(sdata, kind).values()
-            for folder in _array_dirs(el)}
-
-
-def _require_raster_files(sdata, noted: dict[str, frozenset[str]]) -> None:
+def _require_raster_files(sdata, noted: dict[str, dict]) -> None:
     lost = [name for kind in ("images", "labels") for name, el in getattr(sdata, kind).items()
-            if any(noted.get(folder, frozenset()) - files_under(folder) for folder in _array_dirs(el))]
+            if not all(is_whole(folder, noted.get(folder, {})) for folder in _source_arrays(el))]
     if lost:
-        names = ", ".join(f"“{name}”" for name in lost)
-        raise RuntimeError(
-            f"Nothing was saved: working files of {names} are missing from the server's work "
-            f"folder ({config.WORK_DIR}), so they would have been saved blank. Save without "
-            "them to keep your other work, or open the dataset again.")
+        raise LostWorkingFiles(f"Nothing was saved. {lost_message(*lost)} To keep your other "
+                               "work, save without what is missing.")
+
+
+def _require_complete(written: str, sdata) -> None:
+    """Read back a store just `written`, a folder or a zip, before it replaces anything."""
+    if os.path.isdir(written):
+        names = set(files_under(written))
+        damaged = None
+    else:
+        with zipfile.ZipFile(written) as zf:
+            names = set(zf.namelist())
+            damaged = zf.testzip()  # reads every byte against the checksum of what was written
+    missing = [f"{kind}/{name}" for kind in _ELEMENT_GROUPS for name in getattr(sdata, kind)
+               if f"{kind}/{name}/zarr.json" not in names]
+    if damaged or missing:
+        raise RuntimeError("Nothing was saved: the new file did not read back whole "
+                           f"({damaged or 'without ' + ', '.join(missing)}).")
 
 
 def _save_dir(sdata, path: str, logs: dict[str, str],
-              figures: dict[str, dict[str, bytes]] | None = None, check=lambda: None) -> str:
+              figures: dict[str, dict[str, bytes]] | None, check) -> str:
     p = Path(path)
     if path.endswith((".zarr.tar.gz", ".zarr.tgz")) or (p.exists() and not p.is_dir()):
         # An archive this writer can't produce: a `.zarr.tar.gz`/`.zarr.tgz`, or any other
@@ -785,52 +800,46 @@ def _save_dir(sdata, path: str, logs: dict[str, str],
         # its rmtree can't remove, leaving a directory where the archive was.
         raise RuntimeError(f"{path} is an archive a save can't write back to; "
                            "save the session as a new checkpoint instead")
-    if p.exists():
-        if sds_layers.find_manifest(p) is not None:
-            # A session opened from a version has it as its store path, so a save back
-            # (close with save) lands here and would swap the version for a flat store.
-            raise RuntimeError(f"{path} is a saved version, which a save can't overwrite; "
-                               "save the session as a new checkpoint instead")
-        # spatialdata refuses to overwrite its own backing store; write a temp
-        # sibling then swap.
-        tmp = p.with_name(p.name + ".tmp")
-        if tmp.exists():
-            shutil.rmtree(tmp)
+    if p.exists() and sds_layers.find_manifest(p) is not None:
+        # A session opened from a version has it as its store path, so a save back
+        # (close with save) lands here and would swap the version for a flat store.
+        raise RuntimeError(f"{path} is a saved version, which a save can't overwrite; "
+                           "save the session as a new checkpoint instead")
+    # Beside the target, since spatialdata refuses to overwrite its own backing store.
+    tmp = p.with_name(p.name + ".tmp")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    try:
         # Don't adopt `tmp` as the backing path — it's renamed to `p` below, which would
         # leave sdata.path dangling; point the object at the final `p` after the swap.
         _write_store(sdata, str(tmp), _link_or_copy)
         _write_browser_reader_support(str(tmp), sdata, figures)
         _write_logs(str(tmp), logs)
-        _check_or_remove(check, tmp)
-        # Keep the original until the new store is fully written, then swap via two
-        # atomic renames so a crash mid-save can't destroy the only copy.
-        bak = p.with_name(p.name + ".bak")
+        check(str(tmp))
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    # Keep the original until the new store is fully written, then swap via two
+    # atomic renames so a crash mid-save can't destroy the only copy.
+    bak = p.with_name(p.name + ".bak")
+    if p.exists():
         if bak.exists():
             shutil.rmtree(bak)
         os.replace(p, bak)
+    try:
         os.replace(tmp, p)
-        shutil.rmtree(bak, ignore_errors=True)
-        sdata.path = p
-    else:
-        _write_store(sdata, path, _link_or_copy)
-        _write_browser_reader_support(path, sdata, figures)
-        _write_logs(path, logs)
-        _check_or_remove(check, p)
-        sdata.path = p
+    except OSError:
+        if bak.exists():
+            os.replace(bak, p)
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    shutil.rmtree(bak, ignore_errors=True)
+    sdata.path = p
     return path
 
 
-def _check_or_remove(check, written: Path) -> None:
-    """Run `check`, and remove the store just `written` when it raises."""
-    try:
-        check()
-    except BaseException:
-        shutil.rmtree(written, ignore_errors=True)
-        raise
-
-
 def _save_zip(sdata, path: str, hash_name: bool, logs: dict[str, str],
-              figures: dict[str, dict[str, bytes]] | None = None, check=lambda: None) -> str:
+              figures: dict[str, dict[str, bytes]] | None, check) -> str:
     Path(path).parent.mkdir(parents=True, exist_ok=True)  # may be a new subfolder
     tmpdir = tempfile.mkdtemp(dir=str(Path(path).parent), prefix=".save-")
     zarr_dir = os.path.join(tmpdir, "store.zarr")
@@ -898,20 +907,21 @@ def _array_dir(source) -> str | None:
     """The folder of a zarr array on disk; None for any other source."""
     root = getattr(getattr(source, "store", None), "root", None)
     # Absolute, since a symlink to a relative path resolves from the link's own folder.
-    return None if root is None else os.path.abspath(os.path.join(root, source.path))
+    return None if root is None else os.path.realpath(os.path.join(root, source.path))
 
 
-def _array_dirs(el) -> set[str]:
-    """The folders of the on-disk arrays that raster `el` is read or computed from."""
+def _source_arrays(el) -> dict[str, zarr.Array]:
+    """The on-disk arrays that raster `el` is read or computed from, by their folder."""
     from .. import imaging
     n_levels = len(imaging.scale_names(el)) if imaging.is_multiscale(el) else 1
-    dirs = set()
+    found = {}
     for level in range(n_levels):
         graph = getattr(imaging.level_array(el, level).data, "dask", None)
-        # Where dask keeps the array a `from_zarr` reads, whatever is computed from it.
-        dirs |= {_array_dir(layer[key]) for key, layer in getattr(graph, "layers", {}).items()
-                 if key.startswith("original-")}
-    return dirs - {None}
+        for key, layer in getattr(graph, "layers", {}).items():
+            # Where dask keeps the array a `from_zarr` reads, whatever is computed from it.
+            if key.startswith("original-") and (folder := _array_dir(layer[key])):
+                found[folder] = layer[key]
+    return found
 
 
 def _checkpoint_levels(el) -> list[str] | None:
@@ -980,8 +990,13 @@ def update_checkpoint(sdata, path: str, app_state: dict, *, tables: set[str],
     safe; rasters are Dask-backed from these same files and must never be deleted under
     a live object — the caller keeps them out of `tables`/`transforms` and falls back
     to a full `save_spatialdata` when a raster changed. Callers must confirm
-    `can_update_incrementally` first. `check` runs before `path` is replaced, and stops
-    the save by raising."""
+    `can_update_incrementally` first. `check` raises if the backing store lost files
+    meanwhile. The new file is also read back before it replaces `path`, as for
+    `save_spatialdata`."""
+    def check_written(written: str) -> None:
+        check()
+        _require_complete(written, sdata)
+
     work_dir = str(sdata.path)
     persisted, logs = appstate.split_logs(app_state)
     checkpoint_schemas.validate_app_state(persisted)
@@ -1009,7 +1024,7 @@ def update_checkpoint(sdata, path: str, app_state: dict, *, tables: set[str],
         # checkpoint first saved before the index existed.
         _write_viewer_sidecar(work_dir, sdata, tables=tables, figures=figures)
         sdata.write_consolidated_metadata()
-        written = _zip_from_dir(work_dir, path, hash_name, check)
+        written = _zip_from_dir(work_dir, path, hash_name, check_written)
     finally:
         sdata.attrs["app_state"] = original if original is not None else app_state
         for mapping, key, orig in uns_swaps:
@@ -1018,7 +1033,7 @@ def update_checkpoint(sdata, path: str, app_state: dict, *, tables: set[str],
     return written
 
 
-def _zip_from_dir(src_dir: str, path: str, hash_name: bool, check=lambda: None) -> str:
+def _zip_from_dir(src_dir: str, path: str, hash_name: bool, check) -> str:
     """Package the on-disk zarr store at `src_dir` into the checkpoint `.zarr.zip` at
     `path`. Stages the archive next to the destination (dot-prefixed so the dataset
     scanner ignores it) so the final commit is a same-filesystem rename rather than a
@@ -1032,12 +1047,14 @@ def _zip_from_dir(src_dir: str, path: str, hash_name: bool, check=lambda: None) 
     staging = os.path.join(tmpdir, "staged.zarr.zip")
     try:
         digest = _zip_dir(src_dir, staging)
-        check()
+        check(staging)
         if hash_name:
             stem = strip_content_hash(strip_checkpoint_ext(p.name))
             final = p.with_name(f"{stem}-{digest}{CHECKPOINT_EXT}")
         else:
             final = p
+        with open(staging, "rb") as f:
+            os.fsync(f.fileno())  # or a power cut could leave the new name with no contents
         os.replace(staging, final)  # same filesystem (staged under DATA_DIR): atomic
         return str(final)
     finally:

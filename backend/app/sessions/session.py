@@ -233,8 +233,8 @@ class Session:
         self.raster_stores: dict[str, str] = {}  # element name -> its {i}.zarr store dir in raster_cache_dir
         # What the folders those rasters are read from held when they were opened, and what
         # `extract_dir` held, so a save can tell that files have gone (_write_checkpoint).
-        self.raster_files: dict[str, frozenset[str]] = {}
-        self._store_files: frozenset[str] = frozenset()
+        self.raster_files: dict[str, dict[str, int | None]] = {}
+        self._store_files: dict[str, int | None] = {}
         self.raster_cache_mb = 0.0  # on-disk size of raster_cache_dir; computed once at load, surfaced in resource_sample
         # Set by manager.close under the write lock. A checkpoint load or read bootstrap
         # computes with no lock held, so close() can run first and find no object; both
@@ -939,7 +939,8 @@ class Session:
         taken only while that store is whole. A full one writes tables and shapes from
         memory, and raises when a raster it reads has lost files."""
         from ..persistence.store import (save_spatialdata, update_checkpoint,
-                                          can_update_incrementally, files_under)
+                                          can_update_incrementally)
+        from ..persistence.working_files import files_under
         whole = include is None and not levels and not slots
         with self._save_lock:
             if (whole and path.endswith(".zarr.zip") and not self.force_full
@@ -951,7 +952,7 @@ class Session:
                                             hash_name=hash_name, figures=figures,
                                             check=self._require_whole_store)
                 self._store_files = self._store_files_kept() | {
-                    f for f in files_under(self.extract_dir) if self._rewritten(f)}
+                    f: size for f, size in files_under(self.extract_dir).items() if self._rewritten(f)}
                 return written
             written = save_spatialdata(self.sdata, path, self.app_state, hash_name=hash_name,
                                        include=include, levels=levels, slots=slots,
@@ -974,17 +975,27 @@ class Session:
             folders += [f"tables/{key}", f"viewer/tables/{key}"]
         return file.startswith(tuple(f"{folder}/" for folder in folders))
 
-    def _store_files_kept(self) -> set[str]:
-        return {f for f in self._store_files if not self._rewritten(f)}
+    def _store_files_kept(self) -> dict[str, int | None]:
+        return {f: size for f, size in self._store_files.items() if not self._rewritten(f)}
 
     def _store_is_whole(self) -> bool:
-        from ..persistence.store import files_under
-        return self._store_files_kept() <= files_under(self.extract_dir)
+        from ..persistence.working_files import is_whole
+        return is_whole(self.extract_dir, self._store_files_kept())
 
     def _require_whole_store(self) -> None:
         if not self._store_is_whole():
             raise RuntimeError(f"Nothing was saved: files went missing from {self.extract_dir} "
                                "during the save. Save again.")
+
+    def lost_raster_file(self, element: str, key: str) -> bool:
+        """Whether zarr key `key` of image `element`'s store (`raster_stores`) names a file
+        that it had when it was opened. For a key with no file now: it is then lost, and not
+        an empty chunk."""
+        store = self.raster_stores[element]
+        path = os.path.realpath(os.path.join(store, key))
+        return not os.path.isdir(store) or any(
+            path.startswith(folder + os.sep) and os.path.relpath(path, folder) in files
+            for folder, files in self.raster_files.items())
 
     def _hold_dropped_figures(self, keeping: dict[str, dict[str, bytes]]) -> None:
         """Read into memory any drawn plot's figure that the incremental save is about to
@@ -1117,7 +1128,7 @@ class Session:
                 self.app_state = app_state
                 self.extract_dir = extract_dir
                 if extract_dir:
-                    from ..persistence.store import files_under
+                    from ..persistence.working_files import files_under
                     self._store_files = files_under(extract_dir)
                 # The file's own name (set by a save that renamed the session) beats the
                 # one derived from its filename — the two differ whenever the save used a

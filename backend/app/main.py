@@ -9,6 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from .config import config, data_roots
 from .registry.introspect import REGISTRY
 from .registry.reader_paths import reader_namespace
+from .persistence.working_files import LostWorkingFiles
 from .sessions.manager import SessionManager
 from .sessions.presence import PRESENCE, clean_name
 from .sessions import compute_pool, save_request
@@ -96,6 +97,11 @@ async def _resource_loop():
 app = FastAPI(title="Spatial Data Studio", lifespan=lifespan,
               dependencies=[Depends(bind_client_id)])
 app.add_middleware(SelectiveGZipMiddleware)
+
+
+@app.exception_handler(LostWorkingFiles)
+async def _working_files_lost(request: Request, exc: LostWorkingFiles):
+    return JSONResponse(status_code=410, content={"detail": str(exc)})
 
 
 @app.exception_handler(SessionLoadingError)

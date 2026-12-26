@@ -10,6 +10,7 @@ import { transparentBlackExtension } from './transparentBlackExtension';
 import { useImageTilePrefetch } from './useImageTilePrefetch';
 import { useTileLoadProgress, type TileLoadProgress } from './useTileLoadProgress';
 import { hexToRgb } from './colorUtils';
+import { formatError } from '../lib/format';
 
 // Client-side GPU compositing of the tissue image via Viv's own `MultiscaleImageLayer`
 // — the sole canvas image path. When an image is shown, the canvas view is in the
@@ -112,10 +113,11 @@ interface Params {
  * `MultiscaleImageLayer`. `active` is true once the pyramid loader is ready (the layer
  * renders its own low-res background immediately and streams detail tiles as deck's
  * TileLayer selects them). While loading or after a failure it is false and the canvas
- * simply shows no image. See DESIGN.md 9.4. */
+ * shows no image. `error` says why the image, or a part of it, isn't drawn. See DESIGN.md
+ * 9.4. */
 export function useVivImageLayer(
   { imageInfo, element, channels, viewState, size, show }: Params,
-): { layers: Layer[]; active: boolean; tileProgress: TileLoadProgress } {
+): { layers: Layer[]; active: boolean; tileProgress: TileLoadProgress; error: string | null } {
   const source = useDataSource();
   const enabled = show
     && !!element
@@ -128,16 +130,17 @@ export function useVivImageLayer(
   const storeKey = enabled ? `${source!.id}:${element}` : null;
 
   const [loader, setLoader] = useState<Loader | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const failed = openError !== null;
 
   useEffect(() => {
     setLoader(null);
-    setFailed(false);
+    setOpenError(null);
     if (!storeKey || !source || !element) return;
     let stale = false;
     source.openImageLoader(element)
       .then((data) => { if (!stale) setLoader(data); })
-      .catch((e) => { if (!stale) { console.error('opening the image pyramid failed', e); setFailed(true); } });
+      .catch((e) => { if (!stale) { setOpenError(formatError(e)); } });
     return () => { stale = true; };
   }, [storeKey, source, element]);
 
@@ -256,5 +259,5 @@ export function useVivImageLayer(
     return [new MultiscaleImageLayer(vivProps) as unknown as Layer];
   }, [enabled, failed, loader, imageInfo, isRgb, activeSelections, channels, element, viewReady]);
 
-  return { layers, active: enabled && !failed && loader !== null && layers.length > 0, tileProgress };
+  return { layers, active: enabled && !failed && loader !== null && layers.length > 0, tileProgress, error: openError ?? tileProgress.error };
 }

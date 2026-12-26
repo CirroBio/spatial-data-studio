@@ -2264,14 +2264,18 @@ def run_close_save_failure_flow(client):
 
 def run_lost_working_files_flow(client, checkpoint_path):
     """Working files that go missing under an open session, as when a system clears old
-    files from its temp folder, never reach a checkpoint as blanks. A lost image chunk
-    fails a save and a close-with-save before either touches its target, and the rest of
-    the session can still be saved without the image. Lost tables and shapes are written
+    files from its temp folder, never pass for blanks. However much of an image has gone,
+    its readers get an error, and a save and a close-with-save fail before either touches
+    its target; the rest of the session can still be saved without the image. An empty
+    chunk, which has no file either, still reads as one. Lost tables and shapes are written
     from memory."""
     import numpy as np
     import spatialdata as sd
+    from spatialdata.models import Image2DModel
+    from app import imaging
     from app.deps import MANAGER
     from app.persistence import store
+    from app.persistence.working_files import LostWorkingFiles
     target = os.path.join(str(config.DATA_DIR), "lost_files.sdata.zarr.zip")
     shutil.copyfile(checkpoint_path, target)
     good = pathlib.Path(target).read_bytes()
@@ -2280,20 +2284,60 @@ def run_lost_working_files_flow(client, checkpoint_path):
         sv = client.post(f"/api/sessions/{sid}/save", json={"path": target, **body}).json()
         return wait_job(client, sid, sv["job_id"])["status"]
 
-    def lose(sess, *parts):
-        """Delete the largest file under each of these folders of the unpacked store."""
-        for part in parts:
-            files = [p for p in pathlib.Path(sess.extract_dir, part).rglob("*") if p.is_file()]
-            max(files, key=lambda p: p.stat().st_size).unlink()
+    def largest(folder):
+        return max((p for p in folder.rglob("*") if p.is_file()), key=lambda p: p.stat().st_size)
+
+    def cut_short(level):
+        chunk = largest(level)
+        chunk.write_bytes(chunk.read_bytes()[:-100])
+
+    losses = {
+        "a chunk": lambda root, level: largest(level).unlink(),
+        "part of a chunk": lambda root, level: cut_short(level),
+        "a pyramid level": lambda root, level: shutil.rmtree(level),
+        "everything": lambda root, level: shutil.rmtree(root),
+    }
+    for lost, lose in losses.items():
+        sid = new_session(client, checkpoint_path)
+        sess = MANAGER.get(sid)
+        image = next(iter(sess.sdata.images))
+        root = pathlib.Path(sess.extract_dir)
+        levels = sorted((root / "images" / image).glob("s[0-9]*"))
+        assert len(levels) > 1, levels
+        chunk = largest(levels[-1]).relative_to(root)
+        lose(root, levels[-1])
+        if lost != "part of a chunk":
+            r = client.get(f"/api/sessions/{sid}/raster/{image}/{chunk}")
+            assert r.status_code == 410 and image in r.json()["detail"], (lost, r.text)
+            r = client.get(f"/api/sessions/{sid}/image/{image}/thumbnail")
+            assert r.status_code == 410 and image in r.json()["detail"], (lost, r.text)
+            try:
+                imaging.level_array(sess.sdata.images[image], len(levels) - 1).data.compute()
+            except LostWorkingFiles:
+                pass
+            else:
+                raise AssertionError(f"an image that lost {lost} was read as if whole")
+        assert save(sid) == "failed", lost
+        log = client.get(f"/api/sessions/{sid}/jobs/{list(sess.job_ids())[-1]}/log").json()["log"]
+        assert "Nothing was saved" in log and image in log, log
+        assert pathlib.Path(target).read_bytes() == good, "a failed save changed its target"
+        sess.store_path = target
+        r = client.request("DELETE", f"/api/sessions/{sid}", json={"save": True})
+        assert r.status_code == 409 and "Nothing was saved" in r.json()["detail"], r.text
+        assert pathlib.Path(target).read_bytes() == good, "a failed close-with-save changed its target"
+        out = target + ".without.sdata.zarr.zip"
+        assert save(sid, path=out, include={"images": []}) == "completed", lost
+        saved, unpacked, _ = store.read_spatialdata_archive(out)
+        assert not saved.images and set(saved.tables) == set(sess.sdata.tables)
+        shutil.rmtree(unpacked)
+        os.remove(out)
+        client.delete(f"/api/sessions/{sid}")
+    print("[ok] an image that lost files fails every read and save, and leaves the target alone")
 
     sid = new_session(client, checkpoint_path)
     sess = MANAGER.get(sid)
     image = next(iter(sess.sdata.images))
-    lose(sess, f"images/{image}")
-    assert save(sid) == "failed"
-    log = client.get(f"/api/sessions/{sid}/jobs/{list(sess.job_ids())[-1]}/log").json()["log"]
-    assert "Nothing was saved" in log and image in log, log
-    assert pathlib.Path(target).read_bytes() == good, "a failed save changed its target"
+    largest(pathlib.Path(sess.extract_dir, "images", image)).unlink()
     crop = sd.bounding_box_query(sess.sdata[image], axes=("y", "x"), min_coordinate=[0, 0],
                                  max_coordinate=[300, 300], target_coordinate_system="global")
     for name in ("crop.zarr", "crop.zarr.zip"):
@@ -2301,38 +2345,125 @@ def run_lost_working_files_flow(client, checkpoint_path):
         try:
             store.save_spatialdata(sd.SpatialData(images={image: crop}), path, sess.app_state,
                                    raster_files=sess.raster_files)
-        except RuntimeError as e:
+        except LostWorkingFiles as e:
             assert "Nothing was saved" in str(e), e
         else:
             raise AssertionError("an image computed from one with lost files was saved")
         assert not os.path.exists(path)
-    sess.store_path = target
-    r = client.request("DELETE", f"/api/sessions/{sid}", json={"save": True})
-    assert r.status_code == 409 and "Nothing was saved" in r.json()["detail"], r.text
-    assert pathlib.Path(target).read_bytes() == good, "a failed close-with-save changed its target"
-    assert save(sid, include={"images": []}) == "completed"
-    saved, unpacked, _ = store.read_spatialdata_archive(target)
-    assert not saved.images and saved.tables
-    shutil.rmtree(unpacked)
     client.delete(f"/api/sessions/{sid}")
-    print("[ok] a lost image chunk fails the save and leaves its target alone")
+    print("[ok] an image computed from one that lost files isn't saved either")
+
+    with tempfile.TemporaryDirectory(dir=str(config.DATA_DIR)) as folder:
+        pixels = np.zeros((1, 6000, 6000), dtype="uint8")
+        pixels[:, :50, :50] = 7
+        path = os.path.join(folder, "mostly_empty.zarr")
+        sd.SpatialData(images={"dark": Image2DModel.parse(pixels, dims=("c", "y", "x"))}).write(path)
+        sid = new_session(client, path)
+        sess = MANAGER.get(sid)
+        served = pathlib.Path(sess.raster_stores["dark"], "images", "dark", "s0")
+        here = {str(p.relative_to(served)) for p in served.glob("c/**/*") if p.is_file()}
+        assert here == {"c/0/0/0"}, here
+        url = f"/api/sessions/{sid}/raster/dark/images/dark/s0"
+        assert client.get(f"{url}/c/0/0/0").status_code == 200
+        assert client.get(f"{url}/c/0/0/1").status_code == 404, "an empty chunk is not a lost one"
+        assert np.array_equal(imaging.level_array(sess.sdata.images["dark"], 0).data.compute(), pixels)
+        assert save(sid) == "completed"
+        client.delete(f"/api/sessions/{sid}")
+    print("[ok] an image with empty chunks reads and saves as before")
+
+    for part in ("X", "obs/total_counts"):
+        shutil.copyfile(checkpoint_path, target)
+        sid = new_session(client, checkpoint_path)
+        sess = MANAGER.get(sid)
+        for _ in range(2):
+            assert save(sid) == "completed"
+            assert not sess.force_full, "a whole store was not saved incrementally"
+        table = sess.active_table_key
+        root = pathlib.Path(sess.extract_dir)
+        for folder in (f"tables/{table}/{part}", *(f"shapes/{s}" for s in sess.sdata.shapes)):
+            largest(root / folder).unlink()
+        assert save(sid) == "completed"
+        back, unpacked, _ = store.read_spatialdata_archive(target)
+        assert (back.tables[table].X != sess.active_table().X).nnz == 0
+        assert back.tables[table].obs.equals(sess.active_table().obs)
+        for name, shapes in sess.sdata.shapes.items():
+            assert np.array_equal(np.sort(back.shapes[name].index), np.sort(shapes.index))
+        client.delete(f"/api/sessions/{sid}")
+        shutil.rmtree(unpacked)
+    os.remove(target)
+    print("[ok] lost table and shape files are written again from memory")
+
+
+def run_save_read_back_flow(client, checkpoint_path):
+    """A save is read back before it replaces anything: one that didn't reach the disk
+    whole, or that can't be moved into place, fails and leaves the target as it was."""
+    from unittest import mock
+
+    from app.deps import MANAGER
+    from app.persistence import store
+    from app.sessions import appstate
+    target = os.path.join(str(config.DATA_DIR), "read_back.sdata.zarr.zip")
+    shutil.copyfile(checkpoint_path, target)
+    good = pathlib.Path(target).read_bytes()
+    zip_dir = store._zip_dir
+
+    def damaged(src, dst):
+        digest = zip_dir(src, dst)
+        with open(dst, "r+b") as f:
+            f.seek(os.path.getsize(dst) // 2)
+            byte = f.read(1)
+            f.seek(-1, os.SEEK_CUR)
+            f.write(bytes([byte[0] ^ 255]))
+        return digest
 
     sid = new_session(client, checkpoint_path)
     sess = MANAGER.get(sid)
-    for _ in range(2):
-        assert save(sid) == "completed"
-        assert not sess.force_full, "a whole store was not saved incrementally"
-    table = sess.active_table_key
-    lose(sess, f"tables/{table}/X", *(f"shapes/{s}" for s in sess.sdata.shapes))
-    assert save(sid) == "completed"
-    back, unpacked, _ = store.read_spatialdata_archive(target)
-    assert (back.tables[table].X != sess.active_table().X).nnz == 0
-    for name, shapes in sess.sdata.shapes.items():
-        assert np.array_equal(np.sort(back.shapes[name].index), np.sort(shapes.index))
+    sess.store_path = target
+    for full in (False, True):
+        sess.force_full = full
+        with mock.patch.object(store, "_zip_dir", damaged):
+            r = client.request("DELETE", f"/api/sessions/{sid}", json={"save": True})
+        assert r.status_code == 409 and "did not read back whole" in r.json()["detail"], r.text
+        assert pathlib.Path(target).read_bytes() == good, "a damaged save replaced its target"
     client.delete(f"/api/sessions/{sid}")
-    shutil.rmtree(unpacked)
     os.remove(target)
-    print("[ok] lost table and shape files are written again from memory")
+
+    folder = pathlib.Path(str(config.DATA_DIR), "read_back.zarr")
+    sid = new_session(client)
+    sdata = MANAGER.get(sid).sdata
+    store.save_spatialdata(sdata, str(folder), appstate.fresh())
+
+    def files():
+        return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+    good_files, write_store, replace = files(), store._write_store, os.replace
+
+    def without_table(sdata, path, *args):
+        write_store(sdata, path, *args)
+        shutil.rmtree(os.path.join(path, "tables"))
+
+    def refuse_the_new_one(src, dst):
+        if str(src).endswith(".tmp"):
+            raise OSError("no space left")
+        replace(src, dst)
+
+    for broken in (mock.patch.object(store, "_write_store", without_table),
+                   mock.patch.object(store.os, "replace", refuse_the_new_one)):
+        with broken:
+            try:
+                store.save_spatialdata(sdata, str(folder), appstate.fresh())
+            except (RuntimeError, OSError):
+                pass
+            else:
+                raise AssertionError("a store that was not written whole was saved")
+        assert files() == good_files, "a failed save changed the folder it was saving over"
+    client.delete(f"/api/sessions/{sid}")
+    left = list(folder.parent.glob("read_back.zarr.*"))
+    shutil.rmtree(folder)
+    for extra in left:
+        shutil.rmtree(extra)
+    assert not left, left
+    print("[ok] a save that doesn't read back whole leaves its target alone")
 
 
 def run_archive_save_back_flow(client, checkpoint_path):
@@ -5256,6 +5387,7 @@ def main():
         run_save_destination_flow(client)
         run_close_save_failure_flow(client)
         run_lost_working_files_flow(client, out)
+        run_save_read_back_flow(client, out)
         run_archive_save_back_flow(client, out)
         run_loading_lifecycle_flow(client, out)
         run_invalidation_flow(client)
