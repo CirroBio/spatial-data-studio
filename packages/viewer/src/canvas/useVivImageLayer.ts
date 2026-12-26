@@ -113,8 +113,8 @@ interface Params {
  * `MultiscaleImageLayer`. `active` is true once the pyramid loader is ready (the layer
  * renders its own low-res background immediately and streams detail tiles as deck's
  * TileLayer selects them). While loading or after a failure it is false and the canvas
- * shows no image. `error` says why the image, or a part of it, isn't drawn. See DESIGN.md
- * 9.4. */
+ * shows no image. `error` says why it couldn't be opened, and `tileProgress.error` why a
+ * part of it isn't drawn. See DESIGN.md 9.4. */
 export function useVivImageLayer(
   { imageInfo, element, channels, viewState, size, show }: Params,
 ): { layers: Layer[]; active: boolean; tileProgress: TileLoadProgress; error: string | null } {
@@ -259,5 +259,5 @@ export function useVivImageLayer(
     return [new MultiscaleImageLayer(vivProps) as unknown as Layer];
   }, [enabled, failed, loader, imageInfo, isRgb, activeSelections, channels, element, viewReady]);
 
-  return { layers, active: enabled && !failed && loader !== null && layers.length > 0, tileProgress, error: openError ?? tileProgress.error };
+  return { layers, active: enabled && !failed && loader !== null && layers.length > 0, tileProgress, error: openError };
 }

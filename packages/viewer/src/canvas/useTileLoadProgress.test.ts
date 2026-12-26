@@ -2,7 +2,7 @@
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { useTileLoadProgress } from './useTileLoadProgress';
+import { useTileLoadProgress, type TileRequest } from './useTileLoadProgress';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -30,6 +30,11 @@ it('says why a part of the image is missing, until that part is read', async () 
   await settle(loader[0].getTile({ ...request, x: 1 }));
   expect(progress.error).toBe('its files are gone');
   await settle(loader[0].getTile(request));
+  expect(progress.error).toBeNull();
+
+  read.mockRejectedValueOnce(new Error('out of view'));
+  const ahead: TileRequest = { ...request, ahead: true };
+  await settle(loader[0].getTile(ahead as typeof request));
   expect(progress.error).toBeNull();
 
   read.mockRejectedValueOnce(new Error('aborted'));

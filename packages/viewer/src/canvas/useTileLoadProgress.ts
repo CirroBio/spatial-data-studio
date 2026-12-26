@@ -13,7 +13,10 @@ type Loader = Awaited<ReturnType<typeof loadOmeZarr>>['data'];
 // Viv fetches one chunk per channel per tile (getTileData does `Promise.all(selections.map…)`),
 // so we refcount by spatial tile `level:x:y` and count distinct tiles — the granularity the
 // user expects, not one-per-channel (up to 6x for fluorescence).
-interface TileRequest { x?: number; y?: number; selection?: { c?: number }; signal?: AbortSignal }
+export interface TileRequest {
+  x?: number; y?: number; selection?: { c?: number }; signal?: AbortSignal;
+  ahead?: boolean; // for a part that isn't on screen, so a failure is nothing to report
+}
 interface Source {
   getTile: (opts: TileRequest) => Promise<unknown>;
   getRaster: (opts: TileRequest) => Promise<unknown>; // a whole level, Viv's low-res background
@@ -74,7 +77,8 @@ export function useTileLoadProgress(loader: Loader | null): TileLoadProgress {
       }
     };
 
-    const noting = (part: string, { selection, signal }: TileRequest, read: Promise<unknown>) => {
+    const noting = (part: string, { selection, signal, ahead }: TileRequest, read: Promise<unknown>) => {
+      if (ahead) return read;
       const key = `${part}:${selection?.c}`;
       return read.then(
         (v) => { if (failures.delete(key)) schedule(); return v; },

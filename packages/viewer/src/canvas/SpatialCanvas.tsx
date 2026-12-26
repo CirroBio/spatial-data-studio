@@ -810,7 +810,9 @@ export default function SpatialCanvas({
 
   const imageFailure = imageError ?? pyramidError;
   const readFailure = readFailureMessage(coordsError, colorError, colorByName)
-    ?? (showImage && imageFailure ? `The tissue image couldn't be read: ${imageFailure}` : null);
+    ?? (!showImage ? null
+      : imageFailure ? `The tissue image couldn't be read: ${imageFailure}`
+      : tileProgress.error ? `Part of the tissue image couldn't be read: ${tileProgress.error}` : null);
 
   if (!viewState) {
     return (
