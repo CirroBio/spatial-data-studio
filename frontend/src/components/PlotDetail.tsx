@@ -4,6 +4,7 @@ import { getJobLog, redrawPlot } from '../api';
 import { DetailHeader, ParametersSection, SavedFault } from './DetailModal';
 import AnsiLog from './AnsiLog';
 import RerunEditor from './RerunEditor';
+import { useConditionLevels } from '../hooks/useConditionLevels';
 import { useRerunEditor } from '../hooks/useRerunEditor';
 import { useFigure } from '../hooks/useFigure';
 import { displayFormat, downloadFigure, figureFormats } from '../lib/figures';
@@ -27,7 +28,8 @@ export default function PlotDetail() {
   const { fn, fields, editing, setEditing, submitting, rerun, runStaged, saveStaged, canEdit, editBlockedReason } =
     useRerunEditor(item, () => setSelectedPlotId(null));
   const isPending = item?.status === 'pending';
-  const fault = item && sessionState ? plotFault(item, sessionState.app_state) : null;
+  const levels = useConditionLevels();
+  const fault = item && sessionState ? plotFault(item, sessionState.app_state, levels) : null;
 
   useEffect(() => {
     if (!activeSessionId || !selectedPlotId || !item) return;

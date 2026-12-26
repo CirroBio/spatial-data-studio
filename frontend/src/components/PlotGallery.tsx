@@ -3,6 +3,7 @@
 // view in the app and in a shared checkpoint — the difference is only that a checkpoint
 // can't redraw a plot whose figure it doesn't carry.
 import { useAppStore } from '../store/sessionStore';
+import { useConditionLevels } from '../hooks/useConditionLevels';
 import { useFigure } from '../hooks/useFigure';
 import { displayFormat } from '../lib/figures';
 import { plotFault } from '../lib/savedResults';
@@ -11,6 +12,7 @@ import type { PlotEntry } from '../types';
 
 export default function PlotGallery() {
   const { sessionState, setExpandedPlotId, setSelectedPlotId, setSidebarTab } = useAppStore();
+  const levels = useConditionLevels();
   const plots = sessionState?.app_state.plots ?? [];
 
   if (!sessionState || !plots.length) {
@@ -40,7 +42,7 @@ export default function PlotGallery() {
             key={plot.id}
             plot={plot}
             format={displayFormat(sessionState.figures, plot.id, true)}
-            fault={plotFault(plot, sessionState.app_state)}
+            fault={plotFault(plot, sessionState.app_state, levels)}
             onOpen={open}
           />
         ))}

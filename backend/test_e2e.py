@@ -438,15 +438,28 @@ def run_pseudobulk_acceptance_flow(client):
         record = next(r for r in st["app_state"]["compute_history"] if r["function"] == "pseudobulk_deseq2")
         assert record["library_versions"]["custom.pseudobulk_deseq2"] == "2", record["library_versions"]
 
+        def warned(tool, **arguments):
+            """Whether the assistant is told that an earlier version made what it reads."""
+            answer, content = mcp_call(client, tool, {"session_id": sid, **arguments})
+            return "run by an earlier release" in (json.dumps(answer) if answer else content[-1]["text"])
+
         # A figure an earlier version drew is this one's once it is redrawn.
         client.post(f"/api/sessions/{sid}/jobs", json={
             "namespace": "custom", "function": "pseudobulk_deseq2_plot", "params": {"key_added": "pseudobulk_de"}})
         plot = MANAGER.get(sid).app_state["plots"][-1]
         assert wait_job(client, sid, plot["id"])["status"] == "drawn"
+        assert not any(warned(tool) for tool in ("get_session", "list_jobs", "list_plots"))
         del plot["library_versions"]["custom.pseudobulk_deseq2_plot"]
+        assert all(warned(tool) for tool in ("get_session", "list_jobs", "list_plots"))
+        assert warned("get_job", job_id=plot["id"]) and warned("view_plot", plot_id=plot["id"])
         assert client.post(f"/api/sessions/{sid}/plots/{plot['id']}/redraw").status_code == 200
         assert wait_job(client, sid, plot["id"])["status"] == "drawn"
         assert plot["library_versions"]["custom.pseudobulk_deseq2_plot"] == "2", plot["library_versions"]
+        assert not warned("view_plot", plot_id=plot["id"])
+        # Unless what it draws is an earlier version's result.
+        del MANAGER.get(sid).app_state["compute_history"][-1]["library_versions"]["custom.pseudobulk_deseq2"]
+        assert warned("view_plot", plot_id=plot["id"])
+        print("[ok] the assistant is warned of what an earlier version ran or drew, and of nothing else")
 
         stored = MANAGER.get(sid).active_table().uns["pseudobulk_de"]
         assert list(stored["contrast"]) == ["condition", "treated", "control"], stored["contrast"]
@@ -577,6 +590,15 @@ def run_condition_comparison_checks():
     two.uns["pseudobulk_de"] = {**old, "contrast": ["group", "control", "case"]}
     drawn = PseudobulkDESeq2Plot().execute({}, session_of(two))
     assert drawn.status == "drawn", drawn.error
+    # The column's own order decided it, not the names'.
+    two.obs["group"] = two.obs["group"].cat.reorder_categories(["control", "case"])
+    two.uns["pseudobulk_de"] = old
+    drawn = PseudobulkDESeq2Plot().execute({}, session_of(two))
+    assert drawn.status == "drawn", drawn.error
+    unknown = two.copy()
+    del unknown.obs["group"]
+    drawn = PseudobulkDESeq2Plot().execute({}, session_of(unknown))
+    assert drawn.status == "failed" and "doesn't say whether" in drawn.error, drawn.error
     print("[ok] the pseudobulk plot refuses a saved result whose fold changes are the wrong way round, and only that")
 
     within = table([(f"s{i}", region) for i in range(4) for region in ("core", "margin")], {"core": 4, "margin": 1})
