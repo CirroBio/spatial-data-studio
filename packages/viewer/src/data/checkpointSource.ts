@@ -293,6 +293,12 @@ async function readBytes(root: Root, path: string): Promise<Uint8Array<ArrayBuff
 
 // A string column that may be a plain array or AnnData's nullable string group (newer
 // AnnData writes `obs`/`var` indexes and string columns this way; sopa's stores do).
+/** Where a dataframe group keeps its index: AnnData names the array after the index when that
+ * has a name, and says which in `_index`. */
+async function indexPath(root: Root, frame: string): Promise<string> {
+  return `${frame}/${((await readGroupAttrs(root, frame))?._index as string) ?? '_index'}`;
+}
+
 async function readStringColumn(root: Root, path: string): Promise<string[]> {
   const node = await zarr.open.v3(root.resolve(path));
   return readStrings(root, node.kind === 'group' ? `${path}/values` : path);
@@ -472,7 +478,7 @@ export async function openCheckpointStore(
   let varNames: Promise<string[]> | null = null;
   const varNamesOnce = (): Promise<string[]> => {
     if (!varNames) {
-      varNames = readStringColumn(root, `tables/${table}/var/_index`);
+      varNames = indexPath(root, `tables/${table}/var`).then((path) => readStringColumn(root, path));
       varNames.catch(() => { varNames = null; });
     }
     return varNames;
@@ -715,8 +721,7 @@ export async function openCheckpointStore(
 
   async function readCellLabels(column?: string): Promise<string[]> {
     if (column === undefined) {
-      const indexName = (await readGroupAttrs(root, `tables/${table}/obs`))?._index as string ?? '_index';
-      return readStringColumn(root, `tables/${table}/obs/${indexName}`);
+      return readStringColumn(root, await indexPath(root, `tables/${table}/obs`));
     }
     return (await readObsValues(root, table, column)).map(String);
   }
@@ -777,7 +782,7 @@ async function deriveFields(
     // A checkpoint saved without X (`store.trim_table`) simply has no `X` node — the
     // backend reports the same absence as `has_x` off the live object.
     has_x: kindByPath.has(`tables/${table}/X`),
-    var_names_count: await arrayLength(root, `tables/${table}/var/_index`),
+    var_names_count: await arrayLength(root, await indexPath(root, `tables/${table}/var`)),
     obsp: childrenOf(contents, `tables/${table}/obsp`),
     layers: childrenOf(contents, `tables/${table}/layers`),
     images,
