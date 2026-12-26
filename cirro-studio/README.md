@@ -154,7 +154,8 @@ src/analysis/       the analyses, run in a Web Worker (ops.ts is the table of op
                     count and a test per pair of groups, runs on the page
 src/charts/         SVG charts (volcano, heatmap, dot plot, bar list, stacked bars,
                     histogram, scree) and the tissue thumbnails reports draw
-src/figures/        figure specs in uns, and SVG/PNG/PDF export
+src/figures/        figure specs in uns, and SVG/PNG/PDF export; a PDF's text is set in the fonts
+                    of fonts/ (pdf.ts), as jsPDF's own lack characters such as ≥ and α
 src/workspaces/     Analysis Workspaces on chosen items: Cirro's
                     side (cirro.ts: the environment, mounts, sizes, the per-user limit),
                     the top-bar button and sheet (Workspaces.tsx, loaded only for a
@@ -163,8 +164,8 @@ src/workspaces/     Analysis Workspaces on chosen items: Cirro's
 src/add/            the Add Data page: per stage, the `cirro upload` command for this
                     Cirro and project (uploadCommand.ts) and the pipelines that make that
                     stage's data, each linking to Cirro's launch form
-public/THIRD_PARTY_LICENSES.txt  the licenses of code ported into src/, at the root of both
-                    builds; add a project's here with the code
+public/THIRD_PARTY_LICENSES.txt  the licenses of code and fonts copied into src/, at the
+                    root of both builds; add a project's here with what is copied
 deploy/tenants.json the tenants the published site serves
 cirro-permissions.json  what the registration grants, and why
 cirro-app.json      the gallery build's manifest: its entry, protocol, Cirro API use,

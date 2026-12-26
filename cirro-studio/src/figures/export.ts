@@ -93,18 +93,23 @@ export async function pngBlob(svg: string, layout: PageSize, dpi = FIGURE_DPI): 
   }
 }
 
+export const mmToPt = (mm: number) => (mm / 25.4) * 72;
+
+/** Texts of the figure have characters that its PDF can't show. */
+export class UndrawableTextError extends Error {
+  constructor(charactersByText: Map<string, Set<string>>) {
+    const [[text, characters]] = charactersByText;
+    // A combining mark is named on a dotted circle, which it would otherwise lack.
+    const named = [...characters].map((c) => `${/\p{Mark}/u.test(c) ? '\u25cc' : ''}${c} (U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')})`).join(', ');
+    const more = charactersByText.size - 1;
+    super(`The PDF can't show ${named} in “${text}”${more ? `, or some characters in ${more} more ${more === 1 ? 'text' : 'texts'}` : ''}. Change the text, or use the SVG or PNG.`);
+  }
+}
+
 /** A one-page, compressed PDF the size of the figure, with the title and legend as
  * vector text and the canvas capture as an embedded image. */
-export async function pdfBlob(svg: string, layout: FigureLayout): Promise<Blob> {
+export async function pdfBlob(svg: string, layout: PageSize): Promise<Blob> {
   // Loaded on first export: the PDF writer is most of the export code's weight.
-  const [{ jsPDF }] = await Promise.all([import('jspdf'), import('svg2pdf.js')]);
-  const doc = new jsPDF({
-    unit: 'mm',
-    format: [layout.widthMm, layout.heightMm],
-    orientation: layout.widthMm > layout.heightMm ? 'landscape' : 'portrait',
-    compress: true,
-  });
-  const element = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement;
-  await doc.svg(element, { x: 0, y: 0, width: layout.widthMm, height: layout.heightMm });
-  return doc.output('blob');
+  const { writePdf } = await import('./pdf');
+  return writePdf(svg, layout.widthMm, layout.heightMm);
 }
