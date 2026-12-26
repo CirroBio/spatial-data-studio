@@ -291,14 +291,14 @@ async function readBytes(root: Root, path: string): Promise<Uint8Array<ArrayBuff
   return chunk.data as Uint8Array<ArrayBuffer>;
 }
 
-// A string column that may be a plain array or AnnData's nullable string group (newer
-// AnnData writes `obs`/`var` indexes and string columns this way; sopa's stores do).
 /** Where a dataframe group keeps its index: AnnData names the array after the index when that
  * has a name, and says which in `_index`. */
 async function indexPath(root: Root, frame: string): Promise<string> {
   return `${frame}/${((await readGroupAttrs(root, frame))?._index as string) ?? '_index'}`;
 }
 
+// A string column that may be a plain array or AnnData's nullable string group (newer
+// AnnData writes `obs`/`var` indexes and string columns this way; sopa's stores do).
 async function readStringColumn(root: Root, path: string): Promise<string[]> {
   const node = await zarr.open.v3(root.resolve(path));
   return readStrings(root, node.kind === 'group' ? `${path}/values` : path);
