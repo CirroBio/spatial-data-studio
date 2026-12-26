@@ -281,6 +281,28 @@ function encodeCategories(values: string[]): { codes: Int32Array; categories: st
   return { codes, categories };
 }
 
+// A text column as an obs read returns it. Its levels stay in row order, which kept reports
+// hold their groups against; `row_order`, and the name a missing value was given, let
+// `levelsAsPandas` tell them from a categorical's.
+function textColumn(values: string[], mask?: Float64Array): Table {
+  const { codes, categories } = encodeCategories(mask ? values.map((v, i) => (mask[i] ? MISSING_LEVEL : v)) : values);
+  return withMetadata(makeTable({ code: codes }), new Map([
+    ['kind', 'categorical'],
+    ['categories', JSON.stringify(categories)],
+    ['row_order', 'true'],
+    ...(mask?.some(Boolean) ? [['missing', MISSING_LEVEL] as const] : []),
+  ]));
+}
+
+/** The levels of an obs column in the order its values have on the backend, null for a
+ * numeric one: a categorical's own, or a text column's by name, with none for a missing value. */
+export function levelsAsPandas({ schema: { metadata } }: Table): string[] | null {
+  const categories = metadata.get('categories');
+  if (!categories) return null;
+  const levels = JSON.parse(categories) as string[];
+  return metadata.has('row_order') ? levels.filter((level) => level !== metadata.get('missing')).sort() : levels;
+}
+
 // A whole uint8 array — a persisted figure, written as one chunk so this is a single
 // range read of the zip entry.
 async function readBytes(root: Root, path: string): Promise<Uint8Array<ArrayBuffer>> {
@@ -847,6 +869,8 @@ async function readObsm(
 // AnnData's nullable arrays: a group of `values` plus a boolean `mask` (true = missing).
 const NULLABLE_NUMERIC = new Set(['nullable-integer', 'nullable-boolean']);
 const NULLABLE_STRING = 'nullable-string-array';
+// A missing value reads as its own level, as the backend's categorical read shows NaN.
+const MISSING_LEVEL = 'NaN';
 
 // AnnData writes a categorical obs column as a group of `codes` + `categories`, a
 // nullable column as a group of `values` + `mask`, and a plain column as an array.
@@ -860,12 +884,7 @@ async function readObs(root: Root, table: string, key: string): Promise<Table> {
       readTyped(root, `${path}/mask`, Float64Array),
     ]);
     if (encoding === NULLABLE_STRING) {
-      // A missing value reads as its own level, as the backend's categorical read shows NaN.
-      const { codes, categories } = encodeCategories((values as string[]).map((v, i) => (mask[i] ? 'NaN' : v)));
-      return withMetadata(makeTable({ code: codes }), new Map([
-        ['kind', 'categorical'],
-        ['categories', JSON.stringify(categories)],
-      ]));
+      return textColumn(values as string[], mask);
     }
     const numbers = Float64Array.from(values as Float64Array, (v, i) => (mask[i] ? NaN : v));
     return withMetadata(makeTable({ value: numbers }), new Map([['kind', 'numeric']]));
@@ -880,11 +899,7 @@ async function readObs(root: Root, table: string, key: string): Promise<Table> {
     ]));
   }
   if (isStringArray(node)) {
-    const { codes, categories } = encodeCategories(await readStrings(root, path));
-    return withMetadata(makeTable({ code: codes }), new Map([
-      ['kind', 'categorical'],
-      ['categories', JSON.stringify(categories)],
-    ]));
+    return textColumn(await readStrings(root, path));
   }
   const values = await readTyped(root, path, Float64Array);
   return withMetadata(makeTable({ value: values }), new Map([['kind', 'numeric']]));

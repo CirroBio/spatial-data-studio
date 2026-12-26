@@ -2,8 +2,8 @@
 import { useState, type ReactElement } from 'react';
 import type { CheckpointHandle } from '@cirrobio/spatial-viewer';
 import type { GeneBlocks } from '../analysis/blocks';
-import { scaleOf, type ValueScale } from '../analysis/scale';
-import { recordedLog } from '../reports/effect';
+import { scaleOf, type RecordedLog, type ValueScale } from '../analysis/scale';
+import { recordedLog, whyUnsure } from '../reports/effect';
 
 const CHOICES: { scale: ValueScale; label: string }[] = [
   { scale: 'log', label: 'Natural log' }, { scale: 'log2', label: 'Log2' }, { scale: 'linear', label: 'Not log-transformed' }, { scale: 'difference', label: 'Not sure' },
@@ -20,21 +20,24 @@ export const SCALE_RECORD: Record<ValueScale, { values: string; about: string }>
 /** `settle` answers what the tested values are, once the test has read them all; `question`
  * is drawn in the task while it waits for the user to say. An answer holds for later tests. */
 export function useValueScale(wbKey: string, handle: CheckpointHandle): { settle: (expression: GeneBlocks) => Promise<ValueScale>; question: ReactElement | null } {
-  const [answer, setAnswer] = useState<((scale: ValueScale) => void) | null>(null);
+  const [asked, setAsked] = useState<{ recorded: RecordedLog | null; answer: (scale: ValueScale) => void } | null>(null);
   const settle = async (expression: GeneBlocks): Promise<ValueScale> => {
     if (expression.cellTotals) return 'log';
     const range = expression.range!;
-    const scale = scaleOf(range, null) ?? expression.chosenScale ?? scaleOf(range, await recordedLog(wbKey, handle));
+    const known = scaleOf(range, null) ?? expression.chosenScale;
+    if (known) return known;
+    const recorded = await recordedLog(wbKey, handle);
+    const scale = scaleOf(range, recorded);
     if (scale) return scale;
-    expression.chosenScale = await new Promise<ValueScale>((resolve) => setAnswer(() => resolve));
-    setAnswer(null);
+    expression.chosenScale = await new Promise<ValueScale>((answer) => setAsked({ recorded, answer }));
+    setAsked(null);
     return expression.chosenScale;
   };
-  const question = answer && (
+  const question = asked && (
     <div className="notice notice-info" role="group" aria-label="What the values are">
-      <p>Are this dataset's expression values log-transformed? It doesn't say, and a fold change depends on it. <span className="muted">scanpy and Seurat take the natural log. If you're not sure, the report gives the difference in mean instead.</span></p>
+      <p>Are this dataset's expression values log-transformed? A fold change depends on it. {whyUnsure(asked.recorded)} <span className="muted">scanpy and Seurat take the natural log. If you're not sure, the report gives the difference in mean instead.</span></p>
       <div className="button-row">
-        {CHOICES.map(({ scale, label }) => <button key={scale} type="button" className="button button-small" onClick={() => answer(scale)}>{label}</button>)}
+        {CHOICES.map(({ scale, label }) => <button key={scale} type="button" className="button button-small" onClick={() => asked.answer(scale)}>{label}</button>)}
       </div>
     </div>
   );

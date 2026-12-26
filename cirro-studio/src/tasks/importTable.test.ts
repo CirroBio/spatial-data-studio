@@ -76,6 +76,9 @@ describe('matchRows', () => {
     it('is the one that puts every row on a cell of its own', () => {
       const clusters = cells.map((_, i) => String(1 + (i % 2)));
       expect(sampleColumn(cells, sections, [cells, clusters, sections], 0)).toBe(2);
+      // A row it says no sample of, or an unknown one, would be left out without a word.
+      const but = (value: string) => sections.map((s, i) => (i === 150 ? value : s));
+      for (const value of ['', 'NA', '3']) expect(sampleColumn(cells, sections, [cells, but(value)], 0)).toBe(-1);
       // Two that do are for the user to choose from.
       expect(sampleColumn(cells, sections, [cells, sections, sections], 0)).toBe(-1);
     });

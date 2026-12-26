@@ -21,7 +21,7 @@ export {
 export { DataSourceProvider, useDataSource } from './data/context';
 export type { DataSource, DenseMatrixLayout, ElementInventory, ExpressionMatrix, ImageLoader, LocalCategorical } from './data/types';
 export {
-  isFolderUrl, openCheckpoint, openCheckpointStore, openZarrStore, RangeGetReader,
+  isFolderUrl, levelsAsPandas, openCheckpoint, openCheckpointStore, openZarrStore, RangeGetReader,
   type CheckpointHandle, type CheckpointUrlRefresher,
 } from './data/checkpointSource';
 export { storeName } from './lib/storeName';

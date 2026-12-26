@@ -197,6 +197,11 @@ class Function(ABC):
     # frontend says (frontend/src/lib/savedResults.ts), as the assistant's tools do.
     revision: str = ""
 
+    def earlier_fault(self, adata, params: dict) -> bool:
+        """Whether a run with `params` made before `revision` can be wrong, by the rule the
+        frontend goes by."""
+        return True
+
     def json_schema(self) -> dict:
         props, required = {}, []
         for p in self.params:
