@@ -54,6 +54,11 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
   // Which side each cell was on: 1 for the first, 2 for the second. A side drawn on the
   // tissue was kept with the result; a side from a column is read as the column is now.
   const [sides, setSides] = useState<Uint8Array | null>(null);
+  const [stale, setStale] = useState(false);
+  const columns = useMemo(() => [...new Set([
+    ...[a, b].flatMap(({ group }) => (group.kind === 'category' ? [group.column] : [])), ...(filter ?? []).map((f) => f.column),
+  ])], [a, b, filter]);
+  const versions = columns.map((column) => wb.dataVersions[`obs:${column}`] ?? 0).join();
   useEffect(() => {
     let live = true;
     const mark = async () => {
@@ -62,11 +67,20 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
       return membership(handle, a.group, b.group, selected && selected.index.map(Number), await filterMask(handle, filter ?? []));
     };
     // Without them the report draws no maps of the two sides.
-    mark().then((m) => live && setSides(m), () => undefined);
+    mark().then((m) => {
+      if (!live) return;
+      setSides(m);
+      const on = (side: number) => m.reduce((n, s) => n + Number(s === side), 0);
+      setStale(on(1) !== a.size || on(2) !== b.size);
+    }, () => {
+      if (!live) return;
+      setSides(null);
+      setStale(true);
+    });
     return () => {
       live = false;
     };
-  }, [wb.key, handle, result, a, b, filter]);
+  }, [wb.key, handle, result, a, b, filter, versions]);
 
   const { state: figure, problem, run: saveFigure } = useSaveFigure(async () => {
     await keepFigure(wb.key, handle.tableKey, {
@@ -106,6 +120,11 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
             {figure === 'saved' ? 'Saved as a figure' : 'Save the volcano as a figure'}
           </button>
         )}>
+        {stale && (
+          <p className="notice notice-warning">
+            {columns.join(' or ') || 'The data'} has changed since this ran: the genes and sizes are of the groups as they were, and the maps show them as they are now, where they can.
+          </p>
+        )}
         {problem && <p className="notice notice-danger">{problem}</p>}
         <div className="report-row">
           {volcanoW > 200 && (

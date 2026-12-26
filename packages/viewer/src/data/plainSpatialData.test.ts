@@ -50,7 +50,7 @@ function setStrings(store: Map<string, Uint8Array>, path: string, values: string
 /** A minimal consolidated Zarr v3 SpatialData store, in memory. Without a table it is an
  *  image that has not been segmented yet: no tables group at all. With `sidecar`, a store
  *  the app saved. `text` adds text columns, a null making one AnnData's nullable kind. */
-async function plainStore({ withTable = true, sidecar, text = {} }: { withTable?: boolean; sidecar?: Record<string, unknown>; text?: Record<string, (string | null)[]> } = {}) {
+async function plainStore({ withTable = true, sidecar, geneIndex = '_index', text = {} }: { withTable?: boolean; sidecar?: Record<string, unknown>; geneIndex?: string; text?: Record<string, (string | null)[]> } = {}) {
   const store = new Map<string, Uint8Array>();
   const root = zarr.root(store);
   await zarr.create(root, { attributes: { spatialdata_attrs: { version: '0.2' } } });
@@ -79,7 +79,8 @@ async function plainStore({ withTable = true, sidecar, text = {} }: { withTable?
       const mask = await zarr.create(root.resolve(`${path}/mask`), { shape: [values.length], chunkShape: [values.length], dtype: 'bool' });
       await zarr.set(mask, null, { data: new zarr.BoolArray(values.map((v) => v === null)), shape: [values.length], stride: [1] });
     }
-    setStrings(store, 'tables/table/var/_index', ['ACTA2', 'EPCAM']);
+    await zarr.create(root.resolve('tables/table/var'), { attributes: { 'column-order': [], _index: geneIndex } });
+    setStrings(store, `tables/table/var/${geneIndex}`, ['ACTA2', 'EPCAM']);
     const spots = await zarr.create(root.resolve('tables/table/obsm/spatial'), { shape: [2, 2], chunkShape: [2, 2], dtype: 'float64' });
     await zarr.set(spots, null, { data: new Float64Array([0, 0, 100, 100]), shape: [2, 2], stride: [2, 1] });
   }
@@ -387,6 +388,13 @@ describe('openCheckpointStore', () => {
     await vi.waitFor(() => expect(keys()).toContain(NAMES));
     expect(await Promise.all([handle.source.searchVarNames(''), handle.source.searchVarNames('EP')])).toEqual([['ACTA2', 'EPCAM'], ['EPCAM']]);
     expect(keys().filter((k) => k === NAMES)).toHaveLength(1);
+  });
+
+  it('reads the genes of an index that has a name', async () => {
+    const { raw } = await plainStore({ geneIndex: 'gene_symbol' });
+    const handle = await openCheckpointStore(raw, 'plain');
+    expect(handle.fields.var_names_count).toBe(2);
+    expect(await handle.source.searchVarNames('EP')).toEqual(['EPCAM']);
   });
 
   it('asks for the gene names again after reading them failed', async () => {

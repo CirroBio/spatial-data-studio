@@ -264,10 +264,10 @@ export function StorePage({ item, entity }: { item: StoreItem | VersionItem; ent
       return <div className="sheet"><History entity={entity} openRef={refOfItem(item)} draft={wb.changes} /></div>;
     }
     if (reportOpen) {
-      return <div className="sheet sheet-report"><ReportView result={reportOpen} wb={wb} unit={unit} onStep={takeStep} /></div>;
+      return <div className="sheet sheet-report"><ReportView key={reportOpen.id} result={reportOpen} wb={wb} unit={unit} onStep={takeStep} /></div>;
     }
     if (figureOpen?.view.kind === 'chart') {
-      return <div className="sheet"><ChartFigure spec={figureOpen} wbKey={wb.key} handle={handle} /></div>;
+      return <div className="sheet"><ChartFigure key={figureOpen.id} spec={figureOpen} wbKey={wb.key} handle={handle} /></div>;
     }
     if (lens === 'composition' && displays.spatial) {
       return <Composition field={colorBy} overrides={overrides} across={across} wb={wb} unit={unit} />;

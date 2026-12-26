@@ -37,16 +37,25 @@ export function countGroups({ codes, categories }: { codes: Int32Array; categori
 }
 
 // A test of a single cell against the others calls any gene seen only in it a marker.
-const MIN_GROUP = 2;
+export const MIN_GROUP = 2;
 
-/** The groups with enough cells marked in `among` to test, and only those cells in them. */
-export function groupsAmong({ codes, categories }: { codes: Int32Array; categories: string[] }, among: Uint8Array): { codes: Int32Array; categories: string[] } {
+/** The groups with enough cells to test, and only those cells in them; only the cells marked
+ * in `among` when it is given. */
+export function groupsAmong({ codes, categories }: { codes: Int32Array; categories: string[] }, among: Uint8Array | null): { codes: Int32Array; categories: string[] } {
   const present = countGroups({ codes, categories }, among).flatMap((g, code) => (g.count >= MIN_GROUP ? [code] : []));
   const renumbered = new Map(present.map((code, i) => [code, i]));
   return {
-    codes: codes.map((code, cell) => (among[cell] ? renumbered.get(code) ?? -1 : -1)),
+    codes: codes.map((code, cell) => (!among || among[cell] ? renumbered.get(code) ?? -1 : -1)),
     categories: present.map((code) => categories[code]),
   };
+}
+
+/** Whether a column's groups, as they are now, are not those a test was run on: one has
+ * another number of cells, or is gone, or a new one is large enough to test. */
+export function groupsMoved(now: { label: string; count: number }[], tested: string[], sizes: number[]): boolean {
+  const sizeOf = new Map(tested.map((label, i) => [label, sizes[i]]));
+  return tested.some((label) => !now.some((g) => g.label === label))
+    || now.some(({ label, count }) => (sizeOf.has(label) ? sizeOf.get(label) !== count : count >= MIN_GROUP));
 }
 
 /** Cell positions as interleaved x, y, in the coordinates the tissue canvas draws. */

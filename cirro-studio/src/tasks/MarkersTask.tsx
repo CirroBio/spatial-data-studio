@@ -33,12 +33,13 @@ export default function MarkersTask({ wb, unit, startOn }: TaskProps) {
     try {
       const readInputs = async () => {
         const [read, among] = await Promise.all([readGroups(handle, column), filterMask(handle, filter)]);
-        const groups = among ? groupsAmong(read, among) : read;
+        const groups = groupsAmong(read, among);
+        const within = among ? ' in the filter' : '';
         const n = groups.categories.length;
         if (n > MAX_GROUPS) throw new Error(`“${column}” has ${n} groups; that looks like an identifier column.`);
-        if (n < 2) throw new Error(`“${column}” has ${n ? 'only one group' : 'no groups'}${among ? ` of two or more ${unit}s in the filter` : ''}, so there is nothing to set it apart from. Choose a column that divides the ${unit}s.`);
-        const single = among ? countGroups(read, among).filter((g) => g.count === 1).map((g) => g.label) : [];
-        const leftOut = single.length ? ` Left out, with one ${unit} each in the filter: ${allGroups(single)}.` : '';
+        if (n < 2) throw new Error(`“${column}” has ${n ? 'only one group' : 'no groups'} of two or more ${unit}s${within}, so there is nothing to set it apart from. Choose a column that divides the ${unit}s.`);
+        const single = countGroups(read, among).filter((g) => g.count === 1).map((g) => g.label);
+        const leftOut = single.length ? ` Left out, with one ${unit} each${within}: ${allGroups(single)}.` : '';
         return { obs: groups, leftOut, expression: await readExpression(wb.key, handle, job.prepareProgress) };
       };
       const { obs, leftOut, expression } = await job.prepare('Reading the expression matrix', readInputs());
