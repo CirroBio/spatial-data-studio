@@ -488,7 +488,20 @@ the cells you measured from: near them, some of their transcripts are assigned t
 cell. On Visium a spot holds several cells, so the mix still changes. The report gives no p-values: neighboring
 cells are alike, so a test that counts them as independent would pass nearly every gene.
 Distances are in microns when the dataset gives its scale in microns, as Xenium and
-MERSCOPE datasets do, and otherwise in the dataset's own units.
+MERSCOPE datasets do, and otherwise in the dataset's own units. For MERSCOPE this hasn't
+been checked on an instrument's own output yet, so check yours: zoom in until you can see
+single cells and compare one with the scale bar. A cell should be about 5 to 20 µm wide.
+
+<details>
+<summary>Where a MERSCOPE dataset's microns come from</summary>
+
+The cells' positions are in microns, and `images/micron_to_mosaic_pixel_transform.csv` says
+how many image pixels a micron is, about 9.26. Some datasets that were packed again for
+download have a stand-in for that file that says 1. The distances and the scale bar are
+still right for the cells then, but the image is drawn at another scale and doesn't line up
+with them. The app doesn't point this out.
+
+</details>
 
 With **Samples** chosen, each distance is to the nearest cell of the same sample. A cell in
 a sample that holds none of the first group has no distance and isn't followed.
