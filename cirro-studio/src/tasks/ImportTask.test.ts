@@ -70,7 +70,7 @@ const numbered = barcodes.map((b, i) => `${b},${1 + (i % 5)}`).join('\n');
 
 it('adds nothing while a row names a spot of each section', async () => {
   await load(`Barcode,Cluster\n${clusters}`);
-  expect(at.textContent).toContain('100 rows each name more than one spot');
+  expect(at.textContent).toContain('100 rows each name more than one spot. If names repeat from sample to sample');
   expect(add().disabled).toBe(true);
 });
 
@@ -96,7 +96,7 @@ it('goes by the file\'s own column of sections', async () => {
 
 it('gives a row to every spot it names once told that it is for them', async () => {
   await load('leiden,cell type\n0,T cell\n1,B cell\n2,T cell\n3,Tumor');
-  expect(at.textContent).toContain('4 rows each name more than one spot by leiden. If the rows are for every spot named, as with a row per cluster, tick that above.');
+  expect(at.textContent).toContain('4 rows each name more than one spot by leiden. If a row is for every spot it names');
   expect(add().disabled).toBe(true);
   await act(async () => [...at.querySelectorAll('label.check')].find((l) => l.textContent!.startsWith('Give a row'))!.querySelector('input')!.click());
   await act(async () => add().click());

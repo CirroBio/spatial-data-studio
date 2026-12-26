@@ -139,10 +139,13 @@ export default function ImportTask({ wb, name, unit }: TaskProps) {
   const names = chosen.map((c) => c.name.trim());
   const repeated = names.find((n, i) => names.indexOf(n) !== i);
   const taken = new Set(handle.fields.obs.map((f) => f.name));
+  // The likelier of the two comes first: a cell's own name is not the name of a group.
+  const ifSamples = 'If names repeat from sample to sample, choose the column that tells the samples apart.';
+  const ifEvery = `If a row is for every ${unit} it names, as in a table with a row per cluster, tick that.`;
   const blocker = !match ? null
     : match.matched === 0 ? `No row of the file names a ${unit} in this store.`
       : match.duplicates.length ? `${formatCount(match.duplicates.length)} key${match.duplicates.length === 1 ? '' : 's'} appear on more than one row (${match.duplicates.slice(0, 3).map(keyLabel).join(', ')}${match.duplicates.length > 3 ? '…' : ''}), so the ${unit} can't be given one value.${sampleKey ? '' : ' If they are of different samples, choose the column that tells them apart.'}`
-        : match.spreadRows && !forEvery ? `${match.spreadRows === 1 ? '1 row names' : `${formatCount(match.spreadRows)} rows each name`} more than one ${unit}${cellKey === INDEX ? '' : ` by ${cellKey}`}${sampleKey ? `, even with ${sampleKey}` : ''}. If ${match.spreadRows === 1 ? 'the row is' : 'the rows are'} for every ${unit} named, as with a row per cluster, tick that above. If names repeat from sample to sample, choose the column that tells the samples apart.`
+        : match.spreadRows && !forEvery ? `${match.spreadRows === 1 ? '1 row names' : `${formatCount(match.spreadRows)} rows each name`} more than one ${unit}${cellKey === INDEX ? '' : ` by ${cellKey}`}${sampleKey ? `, even with ${sampleKey}` : ''}. ${cellKey === INDEX ? `${ifSamples} ${ifEvery}` : `${ifEvery} ${ifSamples}`}`
         : names.some((n) => !n) ? 'Every column added needs a name.'
           : repeated ? `Two columns would be named “${repeated}”.`
             : null;
