@@ -4,6 +4,7 @@
 import { useCallback, useEffect } from 'react';
 import { reportError, useDataSource } from '@cirrobio/spatial-viewer';
 import { useAppStore } from '../store/sessionStore';
+import { useConditionLevels } from '../hooks/useConditionLevels';
 import { useFigure } from '../hooks/useFigure';
 import { displayFormat, downloadFigure, figureFormats, plotsWithFigures } from '../lib/figures';
 import { plotFault } from '../lib/savedResults';
@@ -12,6 +13,7 @@ import { SavedFault } from './DetailModal';
 export default function FigureLightbox() {
   const { sessionState, expandedPlotId, setExpandedPlotId } = useAppStore();
   const source = useDataSource();
+  const levels = useConditionLevels();
   const plots = plotsWithFigures(sessionState);
   const index = plots.findIndex((p) => p.id === expandedPlotId);
   const plot = index < 0 ? null : plots[index];
@@ -45,7 +47,7 @@ export default function FigureLightbox() {
 
   if (!plot || !sessionState) return null;
   const label = `${plot.namespace}.${plot.function}`;
-  const fault = plotFault(plot, sessionState.app_state);
+  const fault = plotFault(plot, sessionState.app_state, levels);
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black/90">

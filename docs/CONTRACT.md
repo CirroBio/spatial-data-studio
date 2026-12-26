@@ -268,7 +268,8 @@ PlotEntry = {id, namespace:"pl", function, params, status:"pending|queued|runnin
 ```
 `library_versions` also holds `{"<namespace>.<function>": "<revision>"}` for a function whose
 results a fix has changed (`Function.revision`); a finished entry without it was run before
-the fix, and the frontend says what is wrong with it (`frontend/src/lib/savedResults.ts`).
+the fix, and the frontend says what is wrong with it (`frontend/src/lib/savedResults.ts`). The
+assistant's tools give such an entry, and a plot of such a result, a `warning`.
 
 ### DisplaySpec  (app-defined, §9) — a `spatial_canvas | embedding_canvas` union
 ```jsonc

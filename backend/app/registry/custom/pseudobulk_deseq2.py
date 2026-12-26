@@ -205,18 +205,22 @@ key_added
 
 def _wrong_way_round(adata, stored: dict) -> str | None:
     """Failure message for a result saved before revision 2 whose fold changes are not
-    its contrast's, else None. Shrinkage then took the condition's first level as the
-    reference, whatever `ref_level` said."""
+    its contrast's, or can't be known to be, else None. Shrinkage then took the condition's
+    first level as the reference, whatever `ref_level` said."""
     if stored.get("revision") or not stored["params"]["shrink"]:
         return None
     condition_key, tested, ref = map(str, stored["contrast"])
-    first = min(tested, ref)
+    run_again = "Its p-values are right. Run 'Pseudobulk DE (DESeq2)' again."
+    levels = []
     if condition_key in adata.obs.columns:
-        first = str(adata.obs[condition_key].astype("category").cat.categories[0])
-    if first == ref:
+        levels = list(map(str, adata.obs[condition_key].astype("category").cat.categories))
+    if not {tested, ref} <= set(levels):
+        return ("this result was saved by an earlier version, which could give fold changes against the wrong "
+                f"condition, and '{condition_key}' doesn't say whether these are. {run_again}")
+    if levels[0] == ref:
         return None
-    return (f"this result was saved by an earlier version, which gave fold changes against '{first}' instead of "
-            f"'{ref}', so their direction or size is wrong. Its p-values are right. Run 'Pseudobulk DE (DESeq2)' again.")
+    return (f"this result was saved by an earlier version, which gave fold changes against '{levels[0]}' instead of "
+            f"'{ref}', so their direction or size is wrong. {run_again}")
 
 
 class PseudobulkDESeq2Plot(Function):

@@ -176,19 +176,23 @@ positive log2 fold change is higher in the tested level than in the reference. T
 plot step renders an MA plot and a volcano for a chosen cell type.
 
 **Results saved by releases up to v1.21.0** can have wrong fold changes when shrinkage
-was on (the default). They were computed against the condition's first level (the first
-by name, unless the column has an order of its own) instead of the chosen reference:
+was on (the default). They were computed against the condition's first level instead of
+the chosen reference. The first level is the first by name, unless the column has an
+order of its own, as a categorical column can:
 
-- *Tested level first by name, two conditions* (`case` against `control`): the sign of
-  every fold change is reversed.
-- *Three or more conditions*: the fold changes can be against a condition other than
-  the reference.
-- *Reference first by name, or both levels left blank*: right, unless the column has an
-  order of its own.
+- *The reference is the first level*: right. `case` against `control` is right where the
+  column's order is control, case.
+- *The tested level is the first, of two*: the sign of every fold change is reversed.
+- *Another level is the first, of three or more*: the fold changes are against that one.
 
-The p-values, test statistics and mean expression are right in every case. The app says
-so beside a saved result or figure, and the plot step won't draw a result it knows to be
-wrong. Run the step again, and replace any table or figure made from the earlier one.
+The p-values, test statistics and mean expression are right in every case, so an exported
+table shows whether its signs are reversed: `log2FoldChange` and `stat` then have opposite
+signs, and `log2FoldChange` is put right by giving it the sign of `stat`. Where the signs
+agree, two conditions are right as they are; with three or more, check which level is the
+first. The app goes by the column's order beside a saved result or figure, and says so
+when the column can't tell it. The plot step draws only a result it knows to be right. Run
+the step again where the fold changes are wrong, and replace any table or figure made from
+them.
 
 **Citation:** Love, Huber & Anders, *Moderated estimation of fold change and
 dispersion for RNA-seq data with DESeq2*, Genome Biol 15:550 (2014); pseudobulk

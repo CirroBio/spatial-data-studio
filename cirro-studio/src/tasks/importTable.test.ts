@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseDelimited } from '../reports/csv';
-import { buildColumn, cellTableCsv, coordinateHeaders, countMatches, float32Text, inferKind, matchRows, withinSample } from './importTable';
+import { buildColumn, cellTableCsv, coordinateHeaders, countMatches, float32Text, inferKind, matchRows, sampleColumn, withinSample } from './importTable';
 
 describe('inferKind', () => {
   it('reads numbers, with missing values among them, as numeric', () => {
@@ -56,6 +56,28 @@ describe('matchRows', () => {
 
     it('matches nothing by a missing sample', () => {
       expect(matchRows(withinSample(['c1'], ['']), withinSample(['c1'], 'NA')).matched).toBe(0);
+    });
+  });
+
+  describe('the file\'s own column of samples', () => {
+    // Sections 1 and 2 share 100 barcodes.
+    const barcodes = Array.from({ length: 100 }, (_, i) => `BC${i}`);
+    const cells = [...barcodes, ...barcodes];
+    const sections = cells.map((_, i) => (i < 100 ? '1' : '2'));
+
+    it('is not a column of clusters that are numbered as the samples are', () => {
+      const clusters = (n: number) => barcodes.map((_, i) => String(1 + (i % n)));
+      expect(sampleColumn(cells, sections, [barcodes, clusters(5)], 0)).toBe(-1);
+      // Even when each is the number of a sample: every row then names a cell, of the wrong one.
+      expect(sampleColumn(cells, sections, [barcodes, clusters(2)], 0)).toBe(-1);
+      expect(sampleColumn(cells, sections, [cells, cells.map((_, i) => String(1 + (i % 5)))], 0)).toBe(-1);
+    });
+
+    it('is the one that puts every row on a cell of its own', () => {
+      const clusters = cells.map((_, i) => String(1 + (i % 2)));
+      expect(sampleColumn(cells, sections, [cells, clusters, sections], 0)).toBe(2);
+      // Two that do are for the user to choose from.
+      expect(sampleColumn(cells, sections, [cells, sections, sections], 0)).toBe(-1);
     });
   });
 

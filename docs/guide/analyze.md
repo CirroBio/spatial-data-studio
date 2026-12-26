@@ -32,7 +32,8 @@ neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
   on more than one row can't be imported. Where samples were joined, a name can be that of a
   cell in each, as Visium barcodes are: the app then says how many rows name more than one
   cell, and adds nothing until you choose the column that tells the samples apart and the
-  sample the file is from (or the file's own column of samples), or tick that a row is for
+  sample the file is from (or the file's own column of samples, chosen for you only when it
+  puts every row on one cell), or tick that a row is for
   every cell it names, as in a table with a row per cluster. Text is free text, such as a note per cell,
   kept with the cells. It is listed under Color by like a grouping, but with a different
   value on nearly every cell it gives each cell its own color, so the tissue stays colored
@@ -239,7 +240,7 @@ How much higher a gene is depends on what they are:
 
 - **Counts** are normalized and log-transformed first, and the report gives log2 fold
   changes.
-- **Log-transformed values** give log2 fold changes as they are.
+- **Log-transformed values**, natural log or log2, give log2 fold changes too.
 - **Values that were never log-transformed**, such as protein intensities, also give log2
   fold changes: the ratio of the two means.
 - **Scaled values**, where each gene was set to a mean of zero and some values are below
@@ -247,14 +248,15 @@ How much higher a gene is depends on what they are:
   gene higher in a group when its adjusted p passes and its mean is higher. There is no
   cutoff on the size of the difference, so read down from the strongest.
 
-Counts, scaled values and large values are plain from the numbers. When they could be
-either, and the dataset has no record of a log-transform, the task asks you after the test.
+Counts, scaled values and very large values are plain from the numbers. When they could be
+more than one, and the dataset's record of a log-transform doesn't settle it, the task asks
+you after the test. scanpy and Seurat take the natural log; other tools often take log2.
 *Not sure* gives the difference in mean. The answer holds until you open another dataset,
 and the report says which it was.
 
-Versions up to 1.21.0 took every value that was not a count as log-transformed. On scaled
-values their reports found no markers, and on values that were never log-transformed their
-fold changes are far too large. Such a report, or a volcano saved from it, says so when
+Versions up to 1.21.0 took every value that was not a count as a natural log. On scaled
+values their reports found no markers, on values that were never log-transformed their
+fold changes are far too large, and on log2 values about 1.4 times too large. Such a report, or a volcano saved from it, says so when
 you open it, and shows the difference in mean or the corrected fold change. One whose
 values could be either says that too. The table kept with the data and any file you
 downloaded still hold the old numbers: run the analysis again, and remove the old report.
@@ -263,10 +265,11 @@ downloaded still hold the old numbers: run the analysis again, and remove the ol
 <summary>How the values are told apart</summary>
 
 Values are counts when they are whole numbers that reach above 1, scaled when any is below
-zero, and not log-transformed when any is above 13.8, the natural log of a million. For
-the rest, the app looks for scanpy's record of a log-transform, `uns["log1p"]`. A
-log-transform is taken to be the natural log of 1 plus the value, as scanpy's `log1p`
-makes it.
+zero, and not log-transformed when any is above 19.9, the log2 of a million. For the
+rest, the app looks for scanpy's record of a log-transform, `uns["log1p"]`, and its `base`:
+none is the natural log. Values above 13.8, the natural log of a million, can't be natural
+logs whatever the record says, so there the task asks. Either log is taken to be of 1 plus
+the value, as scanpy's `log1p` makes it.
 
 </details>
 

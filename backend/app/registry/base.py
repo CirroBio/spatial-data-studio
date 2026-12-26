@@ -194,7 +194,7 @@ class Function(ABC):
     documentation: str = ""
     # Raised when a fix changes what the function computes, and written in its records
     # (session._enqueue_job): a record without it was made before the fix, which the
-    # frontend says (frontend/src/lib/savedResults.ts).
+    # frontend says (frontend/src/lib/savedResults.ts), as the assistant's tools do.
     revision: str = ""
 
     def json_schema(self) -> dict:
