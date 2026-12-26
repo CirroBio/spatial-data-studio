@@ -2,7 +2,7 @@ import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { CheckpointHandle } from '@cirrobio/spatial-viewer';
 import { describe, expect, it, vi } from 'vitest';
-import { groupsAmong } from '../tasks/data';
+import { groupsAmong, groupsMoved } from '../tasks/data';
 import { describeFilter, filterMask, filterRecord, setCellFilter, useApplyFilter, useCellFilter, type CellFilter } from './cellFilter';
 import { carryDisplays } from './displayState';
 import { regionHost, useSelection, type Selection } from './selection';
@@ -108,6 +108,29 @@ describe('groupsAmong', () => {
     const { categories, codes } = groupsAmong(COLUMNS.core, Uint8Array.of(0, 1, 1, 1, 1, 1));
     expect(categories).toEqual(['A2', 'C3']);
     expect([...codes]).toEqual([-1, -1, 0, 0, 1, 1]);
+  });
+
+  it('leaves them out of a whole dataset too', () => {
+    expect(groupsAmong({ codes: Int32Array.of(0, 1, 1, 0, 2), categories: ['a', 'b', 'lone'] }, null))
+      .toEqual({ codes: Int32Array.of(0, 1, 1, 0, -1), categories: ['a', 'b'] });
+  });
+});
+
+describe('groupsMoved', () => {
+  const groups = ['T cell', 'Tumor', 'lone'];
+  const now = (...counts: number[]) => counts.map((count, i) => ({ label: [...groups, 'new'][i], count }));
+
+  it('is when cells changed group, or a group came or went, and not otherwise', () => {
+    expect(groupsMoved(now(300, 200, 1), groups, [300, 200, 1])).toBe(false);
+    // Cells moved between groups that are both still there.
+    expect(groupsMoved(now(280, 220, 1), groups, [300, 200, 1])).toBe(true);
+    expect(groupsMoved(now(300, 200), groups, [300, 200, 1])).toBe(true);
+    expect(groupsMoved(now(300, 200, 1, 40), groups, [300, 200, 1])).toBe(true);
+  });
+
+  it('is not for a group the test left out as too small', () => {
+    expect(groupsMoved(now(300, 200, 1), ['T cell', 'Tumor'], [300, 200])).toBe(false);
+    expect(groupsMoved(now(300, 200, 0), ['T cell', 'Tumor'], [300, 200])).toBe(false);
   });
 });
 

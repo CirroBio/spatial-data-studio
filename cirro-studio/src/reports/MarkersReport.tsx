@@ -6,10 +6,10 @@ import type { GeneTest } from '../analysis/rankGenes';
 import { formatCount, plural } from '../app/ui';
 import { DotPlot } from '../charts/DotPlot';
 import type { Paint, Tissue } from '../charts/TissueThumb';
-import { describeFilter, filterMask, type CellFilter } from '../item/cellFilter';
+import { allGroups, describeFilter, filterMask, type CellFilter } from '../item/cellFilter';
 import { useDisplays } from '../item/displayState';
 import { useColorKey } from '../item/useColorField';
-import { groupsAmong, readGroups } from '../tasks/data';
+import { countGroups, groupsMoved, MIN_GROUP, readGroups } from '../tasks/data';
 import { FORMATS, ResultTable, type Column } from '../tasks/parts';
 import type { Workbench } from '../workbench/workbench';
 import { cellsNotIndependent, DownloadCsv, FullTable, GENE_SET_SIZE, GroupCard, NO_COLOR, pct, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue } from './parts';
@@ -105,12 +105,12 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
     Promise.all([readGroups(handle, column), filterMask(handle, filter ?? [])]).then(([read, among]) => {
       if (!live) return;
       setCodes({ ...read, among });
-      setStale((among ? groupsAmong(read, among) : read).categories.join('\u0000') !== groups.join('\u0000'));
+      setStale(groupsMoved(countGroups(read, among), groups, sizes));
     }, () => live && setStale(true));
     return () => {
       live = false;
     };
-  }, [handle, column, groups, version, filter]);
+  }, [handle, column, groups, sizes, version, filter]);
 
   const kept = useMemo(() => geneTestsOf(table, table.columns.gene as string[]), [table]);
   const effect = useEffectSize(wb.key, handle, kept, result.meta.summary as unknown as MarkersSummary);
@@ -129,6 +129,7 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
     [byGroup, cutoffs.padj, effect.cutoff],
   );
   const distinct = new Set(significant.flatMap((s) => s.map((t) => t.gene)));
+  const tooSmall = groups.filter((_, i) => sizes[i] > 0 && sizes[i] < MIN_GROUP);
   const total = sizes.reduce((a, b) => a + b, 0);
 
   // Each group's top markers, two or three apiece, without repeats.
@@ -164,6 +165,12 @@ export default function MarkersReport({ result, table, wb, handle, unit, width }
   return (
     <div className="report-body">
       {effect.fault && <p className="notice notice-warning">{effect.fault}</p>}
+      {tooSmall.length > 0 && (
+        <p className="notice notice-warning">
+          An earlier version of the app kept this, and tested groups of one {unit}: {allGroups(tooSmall)}. Any gene seen only in that {unit} passes as a marker,
+          so take none from {tooSmall.length === 1 ? 'it' : 'them'}. Run it again to leave {tooSmall.length === 1 ? 'it' : 'them'} out.
+        </p>
+      )}
       <Stats stats={[
         { label: 'Groups', value: groups.length, note: `in ${column}` },
         { label: `${unit[0].toUpperCase()}${unit.slice(1)}s`, value: total },

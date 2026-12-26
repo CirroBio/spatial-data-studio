@@ -229,7 +229,8 @@ The task says which cells it will use, and the report's title and heading say wh
 used. **Composition** counts only the cells shown too. The analyses of clusters, neighbors,
 distances, quality and spatial patterns use every cell, whatever is shown, and say so:
 leaving cells out would change which cells are neighbors. Marker genes leaves out a group
-with a single cell in the filter, and the report names it.
+with a single cell, or a single one in the filter, and the report names it: any gene seen
+only in that cell would pass as its marker.
 
 ### Fold changes, or differences in mean
 
@@ -330,7 +331,8 @@ clusters to their marker genes, neighborhood enrichment or niches; from niches t
 column.
 The **Reports** menu over the view and the task drawer list every report kept here, and
 **Remove…** takes one out. A report draws only on what was kept and on data the app
-never changes, so it reads the same whenever it is opened. Picking a gene in a report
+never changes, so it reads the same whenever it is opened. Its maps show the groups as they
+are now: when cells have moved between them since the run, the report says so. Picking a gene in a report
 maps it on a thumbnail of the tissue, and from there on the tissue itself. The thumbnails
 are the same way round as the tissue view, and turn over with it when its axes are inverted
 in **Display**. A report's chart can be saved as a figure.
