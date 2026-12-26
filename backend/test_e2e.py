@@ -2255,7 +2255,7 @@ def run_close_save_failure_flow(client):
     attach()
     r, removed = close_with_save()
     assert r.status_code == 200, f"{r.status_code}: {r.text}"
-    assert removed == [{"session_id": sid, "reason": "closed"}], removed
+    assert removed == [{"session_id": sid, "reason": "closed", "warning": None}], removed
     assert MANAGER.get(sid) is None
     assert not any(os.path.exists(d) for d in temp_dirs), "close left temp dirs behind"
     assert sid not in PRESENCE.view()["sessions"], "close left a presence entry behind"
