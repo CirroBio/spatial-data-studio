@@ -22,7 +22,7 @@ export default function PlotDetail() {
   // Only a plot the session has a figure for renders — `figures` says so without a
   // fetch, so a pending/failed/invalidated plot never paints a stale figure.
   const figures = sessionState?.figures ?? {};
-  const { url: figureUrl, loading: figureLoading } = useFigure(
+  const { url: figureUrl, loading: figureLoading, error: figureError } = useFigure(
     item?.id ?? null, item ? displayFormat(figures, item.id) : null);
   const exportFormats = item ? figureFormats(figures, item.id) : [];
   const { fn, fields, editing, setEditing, submitting, rerun, runStaged, saveStaged, canEdit, editBlockedReason } =
@@ -156,6 +156,8 @@ export default function PlotDetail() {
             </div>
           ) : figureLoading ? (
             <div className="flex items-center justify-center h-32 text-muted text-sm">Loading figure...</div>
+          ) : figureError ? (
+            <div className="flex items-center justify-center h-32 text-danger text-sm px-4 text-center">{figureError}</div>
           ) : item.status === 'drawn' ? (
             <div className="flex items-center justify-center h-32 text-muted text-sm px-4 text-center">
               {canEdit

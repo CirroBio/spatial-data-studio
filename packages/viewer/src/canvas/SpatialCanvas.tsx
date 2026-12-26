@@ -577,7 +577,7 @@ export default function SpatialCanvas({
 
   // GPU-composited image via Viv (the sole image path). While the pyramid loads,
   // Viv renders its own coarse low-res background and streams detail as tiles arrive.
-  const { layers: vivLayers, tileProgress } = useVivImageLayer({
+  const { layers: vivLayers, tileProgress, error: pyramidError } = useVivImageLayer({
     imageInfo,
     element: display.encoding.image_layer,
     channels,
@@ -808,8 +808,11 @@ export default function SpatialCanvas({
     [invertX, invertY, controller],
   );
 
+  const imageFailure = imageError ?? pyramidError;
   const readFailure = readFailureMessage(coordsError, colorError, colorByName)
-    ?? (showImage && imageError ? `The tissue image couldn't be read: ${imageError}` : null);
+    ?? (!showImage ? null
+      : imageFailure ? `The tissue image couldn't be read: ${imageFailure}`
+      : tileProgress.error ? `Part of the tissue image couldn't be read: ${tileProgress.error}` : null);
 
   if (!viewState) {
     return (

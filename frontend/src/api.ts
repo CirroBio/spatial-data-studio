@@ -28,11 +28,23 @@ async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
     ...init,
     headers: { ...init?.headers, 'X-SDS-Client-Id': CLIENT_ID },
   });
-  if (!res.ok) {
-    const text = await res.text().catch(() => res.statusText);
-    throw new ApiError(res.status, `API ${path}: ${res.status} ${text}`);
-  }
+  if (!res.ok) throw await apiError(path, res);
   return res;
+}
+
+export async function apiError(path: string, res: Response): Promise<ApiError> {
+  // What the server has lost, which it says in words meant for the reader.
+  if (res.status === 410) return new ApiError(410, ((await res.json()) as { detail: string }).detail);
+  const text = await res.text().catch(() => res.statusText);
+  return new ApiError(res.status, `API ${path}: ${res.status} ${text}`);
+}
+
+// A file of an image's zarr store, for zarrita, which reads a 404 as an empty chunk.
+export async function fetchRasterFile(request: Request): Promise<Response> {
+  const res = await fetch(request);
+  if (res.status !== 410) return res;
+  // zarrita asks for a file's size first, by a HEAD, whose answer has no words in it.
+  throw await apiError(request.url, request.method === 'HEAD' ? await fetch(request.url) : res);
 }
 
 export async function getFunctions(): Promise<{ functions: FunctionEntry[]; library_versions: Record<string, string> }> {

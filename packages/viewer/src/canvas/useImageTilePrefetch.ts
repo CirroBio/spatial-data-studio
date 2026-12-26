@@ -154,8 +154,9 @@ export function useImageTilePrefetch(
           let remaining = selections.length;
           let warmed = true;
           for (const selection of selections) {
+            const request = { x, y, selection, signal: controller.signal, ahead: true };
             jobs.push(() =>
-              loader[level].getTile({ x, y, selection, signal: controller.signal })
+              loader[level].getTile(request)
                 .then(
                   () => { /* discard the decoded tile; the point is the browser cache entry */ },
                   () => { warmed = false; /* aborted, 404 fill chunk, or transient — deck will refetch */ },

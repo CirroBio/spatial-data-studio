@@ -935,8 +935,14 @@ is the first suspect.
   content-hashed checkpoint naming, a close-with-save whose save fails leaving the
   session open with its temp dirs and edit lock (409, no `session.removed`) and the
   same close cleaning all of it up once a save elsewhere lets it succeed
-  (`run_close_save_failure_flow`), a close-with-save over a `.zarr.tar.gz` refused with
-  the archive untouched (`run_archive_save_back_flow`), the loading window — the
+  (`run_close_save_failure_flow`), working files lost under an open session failing every
+  read and save rather than passing for blanks (`run_lost_working_files_flow`), a save that
+  doesn't read back whole leaving its target alone (`run_save_read_back_flow`), every kind
+  of file in turn removed, cut short or overwritten under an open session, with a save
+  writing what it held, failing, or naming the figures it left out, and an archive with
+  its store one folder down keeping its figures and logs (`run_damaged_store_flow`), a
+  close-with-save over a `.zarr.tar.gz` refused with the archive untouched
+  (`run_archive_save_back_flow`), the loading window — the
   history/display routes answering 409 while a gated checkpoint load runs, a close
   mid-load or mid-read discarding what it staged without re-announcing the session, and
   a bootstrap whose adoption raises ending `errored` (`run_loading_lifecycle_flow`) — a
@@ -1019,7 +1025,8 @@ is the first suspect.
   the archive) and reads it as the workflow's `spatialdata` type does, asserting the
   points are left out, the session and the sidecar open on the chosen table, and the
   wells are stitched into `obsm['spatial_global']` (and that world coordinates already
-  in `obsm['spatial']` are not stitched again). It then runs the workflow's
+  in `obsm['spatial']` are not stitched again). It opens that checkpoint from an
+  archive with the store one folder down and asserts its log is kept. It then runs the workflow's
   `nextflow/bin/dataset_metrics.py` on that checkpoint and asserts it summarises the
   chosen table rather than whichever sorts first.
 - `cd backend && PYTHONPATH=. python test_compression.py` — dataset-free unit test

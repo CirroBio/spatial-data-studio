@@ -32,6 +32,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from . import agent, vision
 from .. import datasets, recipes, snapshots
 from ..config import config, data_roots
+from ..persistence.working_files import LostWorkingFiles
 from ..registry.introspect import REGISTRY
 from ..registry.reader_paths import reader_namespace
 from ..sessions import save_request
@@ -237,6 +238,8 @@ async def _special_job_report(sess, job_id: str, wait: bool, timeout_s: float,
     out = {"job_id": job_id, "status": status, **extra}
     if status == "failed":
         out["log_tail"] = _log_tail(sess, job_id)
+    if warning := sess.job_warning(job_id):
+        out["warning"] = warning
     return out
 
 
@@ -404,10 +407,10 @@ async def close_session(session_id: str, save: bool = False) -> dict:
             raise RuntimeError(str(e))
     # A failed save raises here with the session still open, and the assistant stays
     # attached to it.
-    await in_executor(_mgr().close, session_id, save)
+    warning = await in_executor(_mgr().close, session_id, save)
     if agent.active_session_id() == session_id:
         agent.release()
-    return {"ok": True}
+    return {"ok": True, **({"warning": warning} if warning else {})}
 
 
 @mcp_server.tool()
@@ -594,7 +597,10 @@ async def view_plot(plot_id: str, session_id: str | None = None,
     rec = sess.find_record(plot_id)
     if rec is None:
         raise ValueError("no such plot (see list_plots)")
-    png = sess.figure(plot_id, "png")
+    try:
+        png = sess.figure(plot_id, "png")
+    except LostWorkingFiles:
+        png = None
     if (png is None or rec.get("status") == "invalidated") and redraw_if_missing:
         _writable(session_id)  # a redraw is a mutation (queued job + uns color cache)
         if not sess.redraw_plot(plot_id):

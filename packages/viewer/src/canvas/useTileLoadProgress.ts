@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { loadOmeZarr } from '@vivjs/loaders';
+import { formatError } from '../lib/format';
 
 type Loader = Awaited<ReturnType<typeof loadOmeZarr>>['data'];
 
@@ -12,7 +13,14 @@ type Loader = Awaited<ReturnType<typeof loadOmeZarr>>['data'];
 // Viv fetches one chunk per channel per tile (getTileData does `Promise.all(selections.map…)`),
 // so we refcount by spatial tile `level:x:y` and count distinct tiles — the granularity the
 // user expects, not one-per-channel (up to 6x for fluorescence).
-type Source = { getTile: (opts: { x?: number; y?: number }) => Promise<unknown> };
+export interface TileRequest {
+  x?: number; y?: number; selection?: { c?: number }; signal?: AbortSignal;
+  ahead?: boolean; // for a part that isn't on screen, so a failure is nothing to report
+}
+interface Source {
+  getTile: (opts: TileRequest) => Promise<unknown>;
+  getRaster: (opts: TileRequest) => Promise<unknown>; // a whole level, Viv's low-res background
+}
 
 // A loading "session" opens when the first tile starts and stays open until no tiles are in
 // flight AND at least this long has passed since it opened (so a burst that finishes in a few
@@ -22,17 +30,20 @@ const MIN_OPEN_MS = 1000;
 export interface TileLoadProgress {
   active: boolean;
   value: number; // 0..1: completed tiles / total requested this session
+  error: string | null; // why a part of the image isn't drawn, until that part is read
 }
+const IDLE: TileLoadProgress = { active: false, value: 0, error: null };
 
-/** Progress of the current image-tile loading session (viewport + prefetch fetches). */
+/** Progress and failures of the current image-tile loading session (viewport + prefetch fetches). */
 export function useTileLoadProgress(loader: Loader | null): TileLoadProgress {
-  const [progress, setProgress] = useState<TileLoadProgress>({ active: false, value: 0 });
+  const [progress, setProgress] = useState(IDLE);
 
   useEffect(() => {
-    setProgress({ active: false, value: 0 });
+    setProgress(IDLE);
     if (!loader) return;
 
     const inFlight = new Map<string, number>(); // level:x:y -> channel fetches outstanding
+    const failures = new Map<string, unknown>(); // part of the image -> why its read failed
     let requested = 0;   // distinct tiles requested since the session opened
     let completed = 0;   // distinct tiles finished since the session opened
     let open = false;
@@ -43,7 +54,12 @@ export function useTileLoadProgress(loader: Loader | null): TileLoadProgress {
     // Coalesce request/settle bursts into one state update per frame.
     const emit = () => {
       raf = 0;
-      setProgress({ active: open, value: requested > 0 ? completed / requested : 0 });
+      const [failure] = failures.values();
+      setProgress({
+        active: open,
+        value: requested > 0 ? completed / requested : 0,
+        error: failures.size > 0 ? formatError(failure) : null,
+      });
     };
     const schedule = () => { if (!raf) raf = requestAnimationFrame(emit); };
 
@@ -61,8 +77,19 @@ export function useTileLoadProgress(loader: Loader | null): TileLoadProgress {
       }
     };
 
+    const noting = (part: string, { selection, signal, ahead }: TileRequest, read: Promise<unknown>) => {
+      if (ahead) return read;
+      const key = `${part}:${selection?.c}`;
+      return read.then(
+        (v) => { if (failures.delete(key)) schedule(); return v; },
+        (e) => { if (!signal?.aborted) { failures.set(key, e); schedule(); } throw e; },
+      );
+    };
+
     const restores = (loader as unknown as Source[]).map((src, level) => {
       const original = src.getTile.bind(src);
+      const originalRaster = src.getRaster.bind(src);
+      src.getRaster = (opts) => noting(`${level}`, opts, originalRaster(opts));
       src.getTile = (opts) => {
         const key = `${level}:${opts?.x}:${opts?.y}`;
         const priorForKey = inFlight.get(key) ?? 0;
@@ -79,12 +106,12 @@ export function useTileLoadProgress(loader: Loader | null): TileLoadProgress {
           schedule();
           tryClose();
         };
-        return original(opts).then(
+        return noting(key, opts, original(opts)).then(
           (v) => { settle(); return v; },
           (e) => { settle(); throw e; },
         );
       };
-      return () => { src.getTile = original; };
+      return () => { src.getTile = original; src.getRaster = originalRaster; };
     });
 
     return () => {
