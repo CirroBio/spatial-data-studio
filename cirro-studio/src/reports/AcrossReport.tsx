@@ -11,18 +11,17 @@ import { useColorKey } from '../item/useColorField';
 import type { SamplesSummary } from '../tasks/data';
 import { ResultTable, type Column } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
+import { useKeptDistances, type DistanceUnit } from './distanceUnit';
 import { bandNames, DownloadCsv, FullTable, NO_COLOR, sampleStats, Section, showOnTissue, Stats, withUnit } from './parts';
 import type { ReportProps } from './ReportView';
 import { matrixOf, readResultTable } from './store';
 
-export type AcrossSummary = {
+export type AcrossSummary = DistanceUnit & {
   column: string;
   groups: string[];
   sizes: number[];
   // The upper end of each ring of distance, nearest first.
   edges: number[];
-  // What the store's coordinates measure, when it says.
-  unit: string | null;
   // The typical distance from a cell to its nearest neighbor.
   spacing: number;
   // The cells compared, and those of them the distances were measured from: a random share
@@ -65,7 +64,9 @@ const fold = (ratio: number) => {
 type PairRow = { from: string; to: string; near: number; reach: number; beyond: string; peak: number; peakAt: string };
 
 export default function AcrossReport({ result, table, wb, handle, unit, width }: ReportProps) {
-  const { column, groups, sizes, edges, unit: measure, spacing, compared, measured, samples } = result.meta.summary as AcrossSummary;
+  const { column, groups, sizes, edges: keptEdges, spacing, compared, measured, samples } = result.meta.summary as AcrossSummary;
+  const { unit: measure, scale, fault } = useKeptDistances(wb.key, handle, result.meta.summary as AcrossSummary);
+  const edges = useMemo(() => keptEdges.map((edge) => edge * scale), [keptEdges, scale]);
   const n = groups.length;
   const rings = useMemo(() => bandNames(edges, measure), [edges, measure]);
   const ringColumns = useMemo(() => edges.map((_edge, r) => `ring_${r + 1}`), [edges]);
@@ -133,11 +134,12 @@ export default function AcrossReport({ result, table, wb, handle, unit, width }:
   ];
   return (
     <div className="report-body">
+      {fault && <p className="notice notice-warning">{fault}</p>}
       <Stats stats={[
         { label: 'Groups', value: n, note: `in ${column}` },
         { label: `${unit[0].toUpperCase()}${unit.slice(1)}s`, value: total, note: measured < compared ? `distances measured from ${formatCount(measured)} of them, drawn at random` : undefined },
         { label: 'Distances', value: edges.length, note: `rings out to ${withUnit(farthest, measure)}` },
-        { label: 'Typical spacing', value: withUnit(spacing, measure), note: `from a ${unit} to the nearest${measure ? '' : ", in the dataset's own units"}` },
+        { label: 'Typical spacing', value: withUnit(spacing * scale, measure), note: `from a ${unit} to the nearest${measure ? '' : ", in the dataset's own units"}` },
         ...sampleStats(samples, unit).map((s) => ({ ...s, note: `in ${samples!.column}; pairs within each` })),
       ]} />
       {problem && <p className="notice notice-danger">{problem}</p>}

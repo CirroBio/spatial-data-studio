@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { useStudio } from '../app/studio';
 import { plural } from '../app/ui';
 import { SIGNIFICANCE } from '../charts/Volcano';
+import { onScale } from '../analysis/scale';
 import { describeError } from '../cirro/session';
 import { filterMask, filterRecord, useCellFilter } from '../item/cellFilter';
 import { useArmedSelection, useSelection } from '../item/selection';
@@ -15,6 +16,7 @@ import { readExpression } from './data';
 import { GroupPicker, groupInFull, groupLabel, JobStatus, membership, type GroupSpec } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
+import { SCALE_RECORD, useValueScale } from './useValueScale';
 
 export default function CompareTask({ wb, unit }: TaskProps) {
   const handle = wb.handle!;
@@ -28,6 +30,7 @@ export default function CompareTask({ wb, unit }: TaskProps) {
   useArmedSelection(wb.key, !a || a.kind === 'selection' || b?.kind === 'selection');
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
+  const { settle, question } = useValueScale(wb.key, handle);
 
   const run = async () => {
     if (!a || !b) return;
@@ -51,14 +54,17 @@ export default function CompareTask({ wb, unit }: TaskProps) {
         return { members, inA, inB, overlap, expression: await readExpression(wb.key, handle, job.prepareProgress) };
       };
       const { members, inA, inB, overlap, expression } = await job.prepare('Reading the expression matrix', readInputs());
-      const rows = await job.testGenes('compareGroups', expression, { membership: members });
-      if (!rows) return;
+      const tests = await job.testGenes('compareGroups', expression, { membership: members });
+      if (!tests) return;
+      const scale = await settle(expression);
+      const rows = onScale(tests, scale);
       const filtered = filterRecord(filter, unit);
       const summary: CompareSummary = {
         a: { label: groupLabel(a), size: inA, group: a },
         b: { label: groupLabel(b), size: inB, group: b },
         genes_tested: expression.genes.length,
         cutoffs: { padj: SIGNIFICANCE.padj, logfc: SIGNIFICANCE.logfc },
+        scale,
         ...filtered.summary,
       };
       // Cells drawn around on the tissue are kept with the result, so its report can show
@@ -76,8 +82,8 @@ export default function CompareTask({ wb, unit }: TaskProps) {
         kind: 'compare',
         title: `${summary.a.label} vs ${summary.b.label}${filtered.title}`,
         method: 'Wilcoxon rank-sum test, tie-corrected, Benjamini–Hochberg adjusted',
-        about: `Every gene compared between ${summary.a.label} (${inA} ${unit}s) and ${summary.b.label} (${inB}).${overlap}${filtered.about}`,
-        parameters: { group_a: groupInFull(a), group_b: groupInFull(b), ...filtered.parameters },
+        about: `Every gene compared between ${summary.a.label} (${inA} ${unit}s) and ${summary.b.label} (${inB}).${overlap}${SCALE_RECORD[scale].about}${filtered.about}`,
+        parameters: { group_a: groupInFull(a), group_b: groupInFull(b), values: SCALE_RECORD[scale].values, ...filtered.parameters },
         summary,
       }, session?.displayName ?? '');
       openReport(kept.id);
@@ -94,8 +100,9 @@ export default function CompareTask({ wb, unit }: TaskProps) {
         <p className="muted">Click around {unit}s on the tissue to select them, or pick groups from a column.</p>
       )}
       <JobStatus job={job} label="Testing every gene" />
+      {question}
       {problem && <p className="notice notice-danger">{problem}</p>}
-      <button type="button" className="button button-primary" disabled={!a || !b || job.running} onClick={() => void run()}>Compare</button>
+      <button type="button" className="button button-primary" disabled={!a || !b || job.running || question !== null} onClick={() => void run()}>Compare</button>
     </div>
   );
 }

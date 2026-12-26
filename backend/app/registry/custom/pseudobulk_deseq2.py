@@ -11,7 +11,7 @@ use (e.g. nhood_enrichment)."""
 from __future__ import annotations
 
 from ..base import CallResult, Function, ParamSpec, missing_layer, missing_obs_column, \
-    missing_uns_key, \
+    missing_uns_key, mixed_samples, \
     resolve_per_celltype, run_compute, run_plot
 from ._docs import custom_doc
 
@@ -38,6 +38,7 @@ _DOC = custom_doc("pseudobulk-de-with-deseq2")
 class PseudobulkDESeq2(Function):
     source = "custom"
     key = "custom.pseudobulk_deseq2"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"
@@ -63,14 +64,16 @@ Parameters
 ----------
 sample_key
     Per-cell sample/replicate id (categorical obs column). Needs several
-    samples per condition for the test to be statistically meaningful.
+    samples per condition for the test to be statistically meaningful, and
+    each sample must hold a single condition: to compare regions within
+    sections, name the section and the region together.
 condition_key
     Per-cell condition (categorical obs column) forming the contrast.
 celltype_key
     Per-cell type/cluster (categorical obs column); one DESeq2 fit per level.
 tested_level, ref_level
-    The two condition values forming the contrast (log2FoldChange is tested
-    vs. ref). Leave both blank to auto-infer when condition_key has exactly 2
+    The two condition values forming the contrast (a positive log2FoldChange is
+    higher in tested than in ref). Leave both blank to auto-infer when condition_key has exactly 2
     levels (the alphabetically/numerically later level becomes tested, the
     earlier one ref, matching this app's Milo differential-abundance step).
 batch_key
@@ -142,6 +145,11 @@ key_added
         if err:
             return CallResult(status="failed", error=err)
 
+        error = (mixed_samples(adata, sample_key, condition_key)
+                 or (mixed_samples(adata, sample_key, batch_key) if batch_key else None))
+        if error:
+            return CallResult(status="failed", error=error)
+
         counts = adata.layers[layer] if layer else adata.X
         if not pb_compute.looks_like_raw_counts(counts):
             where = f"layer '{layer}'" if layer else "adata.X"
@@ -150,7 +158,7 @@ key_added
                                     "negative or non-integer values (looks normalized/log-transformed). "
                                     "Point 'layer' at a raw-counts layer, or run this step before normalizing.")
 
-        levels = adata.obs[condition_key].astype(str).unique().tolist()
+        levels = adata.obs[condition_key].dropna().astype(str).unique().tolist()
         if tested_level or ref_level:
             if not (tested_level and ref_level):
                 return CallResult(status="failed",
@@ -189,14 +197,50 @@ key_added
                 },
                 "params": result.params,
                 "contrast": result.contrast,
+                "revision": self.revision,
             }
 
         return run_compute(session, mutate)
+
+    def earlier_fault(self, adata, params: dict) -> bool:
+        if not params.get("shrink", True):
+            return False
+        tested, ref = ((params.get(p) or "").strip() for p in ("tested_level", "ref_level"))
+        levels = _condition_levels(adata, params["condition_key"])
+        if not tested and not ref and len(levels) == 2:
+            ref, tested = sorted(levels)
+        return not {tested, ref} <= set(levels) or levels[0] != ref
+
+
+def _condition_levels(adata, condition_key: str) -> list[str]:
+    """The condition's levels in the column's order, by name for text; none without the column."""
+    if condition_key not in adata.obs.columns:
+        return []
+    return list(map(str, adata.obs[condition_key].astype("category").cat.categories))
+
+
+def _wrong_way_round(adata, stored: dict) -> str | None:
+    """Failure message for a result saved before revision 2 whose fold changes are not
+    its contrast's, or can't be known to be, else None. Shrinkage then took the condition's
+    first level as the reference, whatever `ref_level` said."""
+    if stored.get("revision") or not stored["params"]["shrink"]:
+        return None
+    condition_key, tested, ref = map(str, stored["contrast"])
+    run_again = "Its p-values are right. Run 'Pseudobulk DE (DESeq2)' again."
+    levels = _condition_levels(adata, condition_key)
+    if not {tested, ref} <= set(levels):
+        return ("this result was saved by an earlier version, which could give fold changes against the wrong "
+                f"condition, and '{condition_key}' doesn't say whether these are. {run_again}")
+    if levels[0] == ref:
+        return None
+    return (f"this result was saved by an earlier version, which gave fold changes against '{levels[0]}' instead of "
+            f"'{ref}', so their direction or size is wrong. {run_again}")
 
 
 class PseudobulkDESeq2Plot(Function):
     source = "custom"
     key = "custom.pseudobulk_deseq2_plot"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"
@@ -243,8 +287,10 @@ alpha
             return CallResult(status="failed", error=error)
         cell_type, error = resolve_per_celltype(adata, key_added, cell_type,
                                                 default=lambda per_celltype: sorted(per_celltype)[0])
+        error = error or _wrong_way_round(adata, adata.uns[key_added])
         if error:
             return CallResult(status="failed", error=error)
+        _, tested, ref = adata.uns[key_added]["contrast"]
 
         def fn(ad):
             import matplotlib.pyplot as plt
@@ -258,7 +304,7 @@ alpha
             fig, axes = plt.subplots(1, 2, figsize=(11, 4.5))
             pb_plot.plot_ma(result, alpha=alpha, ax=axes[0])
             pb_plot.plot_volcano(result, alpha=alpha, ax=axes[1])
-            fig.suptitle(f"Pseudobulk DE — {cell_type}", y=1.03)
+            fig.suptitle(f"Pseudobulk DE — {cell_type}, {tested} vs. {ref}", y=1.03)
             fig.tight_layout()
             return fig
 

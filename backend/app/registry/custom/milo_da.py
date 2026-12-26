@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..base import (CallResult, Function, ParamSpec, missing_obs_column, missing_uns_key,
+from ..base import (CallResult, Function, ParamSpec, missing_obs_column, missing_uns_key, mixed_samples,
                     resolve_obsm_key, run_compute, run_plot)
 from ._docs import custom_doc
 
@@ -32,6 +32,7 @@ _DOC = custom_doc("milo-differential-abundance")
 class MiloDifferentialAbundance(Function):
     source = "custom"
     key = "custom.milo_differential_abundance"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"
@@ -114,6 +115,9 @@ key_added
             return CallResult(status="failed",
                               error=f"condition_key '{condition_key}' has {n_levels} levels; "
                                     "Milo differential abundance needs exactly 2")
+        error = mixed_samples(adata, sample_key, condition_key)
+        if error:
+            return CallResult(status="failed", error=error)
 
         if not adata.obsm:
             return CallResult(status="failed",
@@ -154,6 +158,7 @@ key_added
 class MiloDifferentialAbundancePlot(Function):
     source = "custom"
     key = "custom.milo_differential_abundance_plot"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"

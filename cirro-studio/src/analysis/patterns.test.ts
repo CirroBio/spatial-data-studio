@@ -30,6 +30,9 @@ describe('spatialPatterns', () => {
     // The larger pattern is numbered first.
     expect(Array.from(labels)).toEqual([1, 1, 1, -1, 0, 0, 0, 0, 0, -1]);
     expect(spatialPatterns(cscFromDense(dense), genes, tissue)).toEqual(labels);
+    // Scaled to a mean of zero, as sc.pp.scale leaves them, the genes are laid out as they were.
+    const scaled = dense.map((row) => row.map((v) => (v - 3) / 2));
+    expect(spatialPatterns(cscFromDense(scaled), genes, tissue)).toEqual(labels);
   });
 });
 

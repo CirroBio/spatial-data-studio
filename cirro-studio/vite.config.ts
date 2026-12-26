@@ -77,6 +77,7 @@ export default defineConfig(({ mode }) => ({
     include: ['src/**/*.test.ts'],
     // See frontend/vitest.config.ts: the viewer entry re-exports the canvases, and
     // @geoarrow/deck.gl-layers' extensionless imports only resolve through Vite.
-    server: { deps: { inline: [/@geoarrow\/deck\.gl-layers/] } },
+    // svg2pdf.js' main file, which Node takes, can't be imported.
+    server: { deps: { inline: [/@geoarrow\/deck\.gl-layers/, /svg2pdf\.js/] } },
   },
 }));
