@@ -29,7 +29,11 @@ neighbors it looks at ([Neighbors and samples](#neighbors-and-samples)).
   one the cells already have, and the position columns of a downloaded table, start
   left out; tick one to add it, and an annotation of the same name is replaced in the
   next version. A file that names a cell
-  on more than one row can't be imported. Text is free text, such as a note per cell,
+  on more than one row can't be imported. Where samples were joined, a name can be that of a
+  cell in each, as Visium barcodes are: the app then says how many rows name more than one
+  cell, and adds nothing until you choose the column that tells the samples apart and the
+  sample the file is from (or the file's own column of samples), or tick that a row is for
+  every cell it names, as in a table with a row per cluster. Text is free text, such as a note per cell,
   kept with the cells. It is listed under Color by like a grouping, but with a different
   value on nearly every cell it gives each cell its own color, so the tissue stays colored
   by the first column imported as numbers or groups. To start a file from the cells' own names,

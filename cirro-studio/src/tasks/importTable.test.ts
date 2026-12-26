@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseDelimited } from '../reports/csv';
-import { buildColumn, cellTableCsv, coordinateHeaders, countMatches, float32Text, inferKind, matchRows } from './importTable';
+import { buildColumn, cellTableCsv, coordinateHeaders, countMatches, float32Text, inferKind, matchRows, withinSample } from './importTable';
 
 describe('inferKind', () => {
   it('reads numbers, with missing values among them, as numeric', () => {
@@ -24,6 +24,39 @@ describe('matchRows', () => {
     expect(m.matched).toBe(2);
     expect(m.unmatchedRows).toBe(1);
     expect(m.duplicates).toEqual(['c1']);
+  });
+
+  // The same barcodes are printed on every Visium capture area, and joining sections keeps them.
+  describe('in a store of two sections that share their barcodes', () => {
+    const barcodes = Array.from({ length: 3000 }, (_, i) => `BC${String(i).padStart(4, '0')}-1`);
+    const cells = [...barcodes, ...barcodes];
+    const sections = cells.map((_, i) => (i < 3000 ? 'S1' : 'S2'));
+    const label = barcodes.map((_, i) => (i < 900 ? 'Tumor' : 'Stroma'));
+
+    it('counts the rows that name a spot of each', () => {
+      expect(matchRows(cells, barcodes)).toMatchObject({ matched: 6000, spreadRows: 3000, duplicates: [] });
+      expect(matchRows(barcodes, barcodes).spreadRows).toBe(0);
+    });
+
+    it('labels only the section the file is of', () => {
+      const m = matchRows(withinSample(cells, sections), withinSample(barcodes, 'S1'));
+      expect(m).toMatchObject({ matched: 3000, spreadRows: 0, unmatchedRows: 0 });
+      const col = buildColumn(label, m.rowOfCell, 'categorical');
+      if (col.kind !== 'categorical') throw new Error('not groups');
+      const tumor = col.categories.indexOf('Tumor');
+      expect(col.codes.slice(0, 3000).filter((c) => c === tumor)).toHaveLength(900);
+      expect(col.codes.slice(3000).every((c) => c === -1)).toBe(true);
+    });
+
+    it('takes a file of both sections by its own column of them', () => {
+      const m = matchRows(withinSample(cells, sections), withinSample(cells, sections.map((s) => ` ${s}`)));
+      expect(m).toMatchObject({ matched: 6000, spreadRows: 0, duplicates: [] });
+      expect([m.rowOfCell[0], m.rowOfCell[3000]]).toEqual([0, 3000]);
+    });
+
+    it('matches nothing by a missing sample', () => {
+      expect(matchRows(withinSample(['c1'], ['']), withinSample(['c1'], 'NA')).matched).toBe(0);
+    });
   });
 
   it('counts the keys that name a cell', () => {

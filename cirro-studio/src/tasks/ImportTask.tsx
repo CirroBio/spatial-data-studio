@@ -3,7 +3,7 @@
 // groups or text. The store's own table of cells downloads from here too, as the names to
 // match against.
 import { downloadBlob } from '@cirrobio/spatial-viewer';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatCount } from '../app/ui';
 import { describeError } from '../cirro/session';
 import { importedFrom } from '../item/changes';
@@ -12,7 +12,7 @@ import { csvFileName, parseDelimited, type DelimitedTable } from '../reports/csv
 import { applyEdit } from '../workbench/workbench';
 import { freeName, readCoords, readObs } from './data';
 import {
-  allNumeric, buildColumn, cellTableCsv, coordinateHeaders, countMatches, inferKind, isBlank, matchRows, type ImportKind,
+  allNumeric, buildColumn, cellTableCsv, coordinateHeaders, countMatches, inferKind, isBlank, isMissing, keyLabel, matchRows, MAX_GROUPS, withinSample, type ImportKind,
 } from './importTable';
 import type { TaskProps } from './TaskPanel';
 import { useSpatialTask } from './useSpatialTask';
@@ -23,6 +23,11 @@ const KIND_LABELS: Record<ImportKind, string> = { numeric: 'Numbers', categorica
 const INDEX = '';
 
 interface ColumnChoice { include: boolean; name: string; kind: ImportKind; numeric: boolean }
+
+// The samples of the file's rows, as the select's value: one sample for them all, or a
+// column of the file's by its place.
+const ONE_SAMPLE = 'one:';
+const FILE_COLUMN = 'column:';
 
 interface LoadedFile { name: string; table: DelimitedTable }
 
@@ -35,6 +40,13 @@ export default function ImportTask({ wb, name, unit }: TaskProps) {
   const [cellKey, setCellKey] = useState(INDEX);
   const [fileKey, setFileKey] = useState(0);
   const [labels, setLabels] = useState<string[] | null>(null);
+  // Where names repeat from sample to sample: the store's column of samples, what each cell
+  // has in it, and which sample the file's rows are from.
+  const [sampleKey, setSampleKey] = useState('');
+  const [samples, setSamples] = useState<string[] | null>(null);
+  const [rowsFrom, setRowsFrom] = useState('');
+  // Whether a row that names several cells is meant for them all.
+  const [forEvery, setForEvery] = useState(false);
   const [choices, setChoices] = useState<ColumnChoice[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -61,6 +73,22 @@ export default function ImportTask({ wb, name, unit }: TaskProps) {
     return () => { live = false; };
   }, [cellKey, file]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    if (!file || !sampleKey) return;
+    let live = true;
+    setSamples(null);
+    setRowsFrom('');
+    cellLabels(sampleKey).then((l) => {
+      if (!live) return;
+      setSamples(l);
+      const known = new Set(l);
+      const named = file.table.columns.map((values) => countMatches(known, values));
+      const most = Math.max(...named);
+      if (most > 0) setRowsFrom(`${FILE_COLUMN}${named.indexOf(most)}`);
+    }, (e) => { if (live) setProblem(describeError(e)); });
+    return () => { live = false; };
+  }, [sampleKey, file]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const load = async (picked: File) => {
     setProblem(null);
     setDone(null);
@@ -82,6 +110,8 @@ export default function ImportTask({ wb, name, unit }: TaskProps) {
       }
       setCellKey(best.cell);
       setFileKey(best.file);
+      setSampleKey('');
+      setForEvery(false);
       // A column the store has already, or the positions of the store's own table, is
       // added only when asked for: a downloaded table comes back with every one of them. So
       // is a column with nothing in it.
@@ -98,14 +128,24 @@ export default function ImportTask({ wb, name, unit }: TaskProps) {
     }
   };
 
-  const match = file && labels ? matchRows(labels, file.table.columns[fileKey]) : null;
+  const sampleNames = useMemo(() => [...new Set(samples)].filter((s) => !isMissing(s)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })), [samples]);
+  const match = useMemo(() => {
+    if (!file || !labels) return null;
+    const keys = file.table.columns[fileKey];
+    if (!sampleKey) return matchRows(labels, keys);
+    if (!samples || !rowsFrom) return null;
+    const from = rowsFrom.startsWith(ONE_SAMPLE) ? rowsFrom.slice(ONE_SAMPLE.length) : file.table.columns[Number(rowsFrom.slice(FILE_COLUMN.length))];
+    return matchRows(withinSample(labels, samples), withinSample(keys, from));
+  }, [file, labels, fileKey, sampleKey, samples, rowsFrom]);
+  const ambiguous = match !== null && (match.spreadRows > 0 || match.duplicates.length > 0);
   const chosen = choices.map((c, i) => ({ ...c, i })).filter((c) => c.include && c.i !== fileKey);
   const names = chosen.map((c) => c.name.trim());
   const repeated = names.find((n, i) => names.indexOf(n) !== i);
   const taken = new Set(handle.fields.obs.map((f) => f.name));
   const blocker = !match ? null
     : match.matched === 0 ? `No row of the file names a ${unit} in this store.`
-      : match.duplicates.length ? `${formatCount(match.duplicates.length)} key${match.duplicates.length === 1 ? '' : 's'} appear on more than one row (${match.duplicates.slice(0, 3).join(', ')}${match.duplicates.length > 3 ? '…' : ''}), so the ${unit} can't be given one value.`
+      : match.duplicates.length ? `${formatCount(match.duplicates.length)} key${match.duplicates.length === 1 ? '' : 's'} appear on more than one row (${match.duplicates.slice(0, 3).map(keyLabel).join(', ')}${match.duplicates.length > 3 ? '…' : ''}), so the ${unit} can't be given one value.${sampleKey ? '' : ' If they are of different samples, choose the column that tells them apart.'}`
+        : match.spreadRows && !forEvery ? `${match.spreadRows === 1 ? '1 row names' : `${formatCount(match.spreadRows)} rows each name`} more than one ${unit}: ${sampleKey ? `they are not told apart by ${sampleKey}` : 'names repeat in this store'}. Choose the column that tells its samples apart, or say that a row is for every ${unit} it names.`
         : names.some((n) => !n) ? 'Every column added needs a name.'
           : repeated ? `Two columns would be named “${repeated}”.`
             : null;
@@ -181,19 +221,50 @@ export default function ImportTask({ wb, name, unit }: TaskProps) {
         <>
           <label className="field">
             <span>The column naming each {unit}</span>
-            <select className="select" value={fileKey} onChange={(e) => setFileKey(Number(e.target.value))}>
+            <select className="select" value={fileKey} onChange={(e) => { setFileKey(Number(e.target.value)); setForEvery(false); }}>
               {file.table.header.map((h, i) => <option key={i} value={i}>{h || `Column ${i + 1}`}</option>)}
             </select>
           </label>
           <label className="field">
             <span>Matched to</span>
-            <select className="select" value={cellKey} onChange={(e) => setCellKey(e.target.value)}>
+            <select className="select" value={cellKey} onChange={(e) => { setCellKey(e.target.value); setForEvery(false); }}>
               <option value={INDEX}>The {unit} names (obs index)</option>
               {handle.fields.obs.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
             </select>
           </label>
+          {(ambiguous || sampleKey) && (
+            <label className="field">
+              <span>Samples told apart by</span>
+              <select className="select" value={sampleKey} onChange={(e) => { setSampleKey(e.target.value); setForEvery(false); }}>
+                <option value="">Nothing: the name is enough</option>
+                {handle.fields.obs.map((f) => <option key={f.name} value={f.name}>{f.name}</option>)}
+              </select>
+            </label>
+          )}
+          {sampleKey && samples && (
+            <label className="field">
+              <span>The file's rows are from</span>
+              <select className="select" value={rowsFrom} onChange={(e) => setRowsFrom(e.target.value)}>
+                <option value="" disabled>Choose…</option>
+                {sampleNames.length <= MAX_GROUPS && (
+                  <optgroup label="One sample">
+                    {sampleNames.map((s) => <option key={s} value={`${ONE_SAMPLE}${s}`}>{s}</option>)}
+                  </optgroup>
+                )}
+                <optgroup label="The sample in the file's column">
+                  {file.table.header.map((h, i) => i === fileKey ? null : <option key={i} value={`${FILE_COLUMN}${i}`}>{h || `Column ${i + 1}`}</option>)}
+                </optgroup>
+              </select>
+            </label>
+          )}
+          {match !== null && match.spreadRows > 0 && (
+            <label className="check">
+              <input type="checkbox" checked={forEvery} onChange={(e) => setForEvery(e.target.checked)} />
+              Give a row's values to every {unit} it names
+            </label>
+          )}
           <p className="answer-small" aria-live="polite">
-            {!match ? 'Matching…' : <>
+            {!match ? (samples && !rowsFrom ? "Choose the sample the file's rows are from." : 'Matching…') : <>
               {formatCount(match.matched)} of {formatCount(handle.fields.n_obs)} {unit}s matched
               {match.unmatchedRows > 0 && `; ${formatCount(match.unmatchedRows)} ${match.unmatchedRows === 1 ? 'row names' : 'rows name'} no ${unit} here`}
             </>}
