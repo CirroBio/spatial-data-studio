@@ -2363,7 +2363,10 @@ corollary: this one process is a single point of failure.
   stale 8 GiB default (8192 MiB only if physical memory can't be read).
 - **RAM-backed working set (`WORK_DIR`).** The live session working set — the unpacked
   `.zarr.zip` extract dir and the per-session normalized raster caches — lives under
-  `WORK_DIR` (`SDS_WORK_DIR`, default the system temp dir). Point it at a tmpfs mount and
+  `WORK_DIR` (`SDS_WORK_DIR`, default the system temp dir), in a folder of the server's own
+  (`app/workdir.py`). The server holds a lock on that folder while it runs and removes it
+  when it stops. A crash or a kill leaves the folder without its lock, and the next server to
+  start there removes it, never one whose server is still running. Point it at a tmpfs mount and
   set `SDS_WORK_DIR_IN_RAM=1` to hold that working set in RAM, so tile/chunk reads are
   served from memory instead of disk. tmpfs pages count against the cgroup limit but not
   process RSS, so the admission math adds the current `WORK_DIR` usage to the app's

@@ -26,6 +26,7 @@ from .deps import (get_session, get_writable_session, claim_lock, get_manager, i
 from .routers import imaging as imaging_router, cirro as cirro_router
 from .routers import snapshots as snapshots_router, recipes as recipes_router
 from .mcp.server import mcp_server
+from .workdir import own_work_dir
 
 _log = logging.getLogger(__name__)
 
@@ -40,22 +41,23 @@ async def lifespan(app: FastAPI):
     _log.info("cpu allocation: %.2f cores (source: %s); compute pool=%d workers, n_threads=%d",
               config.CPU_LIMIT, config.CPU_LIMIT_SOURCE,
               config.COMPUTE_POOL_WORKERS, config.N_THREADS)
-    REGISTRY.build()
-    deps.set_manager(SessionManager(REGISTRY))
-    BUS.bind_loop(asyncio.get_running_loop())
-    _READY = True
-    sampler = asyncio.create_task(_resource_loop())
-    PREWARM.start()
-    _submit_prewarm_tasks()
-    # The MCP sub-app (mounted at /api/mcp below) has its own session manager whose
-    # run() must bracket the serving lifetime — Starlette does not run a mounted
-    # app's lifespan, so it nests here.
-    async with mcp_server.session_manager.run():
-        try:
-            yield
-        finally:
-            sampler.cancel()
-            PREWARM.stop()
+    with own_work_dir():
+        REGISTRY.build()
+        deps.set_manager(SessionManager(REGISTRY))
+        BUS.bind_loop(asyncio.get_running_loop())
+        _READY = True
+        sampler = asyncio.create_task(_resource_loop())
+        PREWARM.start()
+        _submit_prewarm_tasks()
+        # The MCP sub-app (mounted at /api/mcp below) has its own session manager whose
+        # run() must bracket the serving lifetime — Starlette does not run a mounted
+        # app's lifespan, so it nests here.
+        async with mcp_server.session_manager.run():
+            try:
+                yield
+            finally:
+                sampler.cancel()
+                PREWARM.stop()
 
 
 def _submit_prewarm_tasks():
