@@ -960,7 +960,9 @@ is the first suspect.
   truth (`run_pseudobulk_acceptance_flow`: DE recall and log-fold-change correlation,
   FDR control among the non-DE genes, exact `aggregate_pseudobulk` counts, and
   PCA/condition separation — skipped with a printed reason when `pydeseq2`/`sklearn`
-  are absent), viewer
+  are absent), the steps that compare samples or regions against answers read off the
+  simulated cells (`run_condition_comparison_checks`: contrast direction and size, mixed
+  samples refused, unlabelled cells left out, Milo's fold changes centered), viewer
   presence + the per-session edit lock (auto-lock on attach, 423 for everyone else,
   release → take, and the heartbeat timeout freeing a lock — `run_session_lock_flow`),
   a saved version opened as in a Cirro workspace (`run_version_flow`: a hand-written

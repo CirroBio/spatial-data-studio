@@ -12,11 +12,12 @@ import { useColorKey } from '../item/useColorField';
 import { readObs, type SamplesSummary } from '../tasks/data';
 import { ResultTable, type Column, type GroupSpec } from '../tasks/parts';
 import { storeOf } from '../workbench/workbench';
-import { DownloadCsv, FullTable, GENE_SET_SIZE, NO_COLOR, pct, sampleStats, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue, withUnit } from './parts';
+import { useKeptDistances, type DistanceUnit } from './distanceUnit';
+import { bandNames, DownloadCsv, FullTable, GENE_SET_SIZE, NO_COLOR, pct, sampleStats, ScoreGenes, Section, showOnTissue, Stats, usePickedGene, useTissue, withUnit } from './parts';
 import type { ReportProps } from './ReportView';
 import { matrixOf, readResultTable, type DataFrame } from './store';
 
-export type DistanceSummary = {
+export type DistanceSummary = DistanceUnit & {
   // The cells measured from, and those followed away from them, by name and number.
   from: string;
   from_group: GroupSpec;
@@ -29,8 +30,6 @@ export type DistanceSummary = {
   // Half of the cells followed are within it.
   median: number;
   distance_column: string;
-  // What the store's coordinates measure, when it says.
-  unit: string | null;
   // The column whose groups were counted in each band.
   group_column: string | null;
   coords: string;
@@ -53,8 +52,9 @@ const FALL_COLOR = 'var(--sds-div-neg)';
 const fmtRho = (v: number) => v.toFixed(2);
 
 export default function DistanceReport({ result, table, wb, handle, unit, width }: ReportProps) {
-  const { from, from_size: fromSize, follow, followed, distance_column: distanceColumn, median, no_distance: noDistance, from_group: fromGroup, unit: measure, group_column: groupColumn, coords, samples } = result.meta.summary as DistanceSummary;
-  const bands = table.index;
+  const { from, from_size: fromSize, follow, followed, distance_column: distanceColumn, median, no_distance: noDistance, from_group: fromGroup, group_column: groupColumn, coords, samples } = result.meta.summary as DistanceSummary;
+  const { unit: measure, scale, fault } = useKeptDistances(wb.key, handle, result.meta.summary as DistanceSummary);
+  const bands = useMemo(() => bandNames(Array.from(table.columns.upper as ArrayLike<number>, (edge) => edge * scale), measure), [table, scale, measure]);
   const bandColumns = useMemo(() => bands.map((_, b) => `band_${b + 1}`), [bands]);
   const displays = useDisplays(wb.key, wb.handle);
   const tissue = useTissue(wb, coords);
@@ -99,9 +99,9 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
     const medians = groups.columns.median_distance as ArrayLike<number>;
     return {
       names: present.map((g) => groups.index[g]), colors: present.map((g) => color.get(groups.index[g]) ?? NO_COLOR), counts,
-      medians: present.map((g) => ({ label: groups.index[g], value: medians[g], color: color.get(groups.index[g]) ?? NO_COLOR })).sort((a, b) => a.value - b.value),
+      medians: present.map((g) => ({ label: groups.index[g], value: medians[g] * scale, color: color.get(groups.index[g]) ?? NO_COLOR })).sort((a, b) => a.value - b.value),
     };
-  }, [groups, bandColumns, bands, key]);
+  }, [groups, bandColumns, bands, key, scale]);
 
   const means = useMemo(() => genes && matrixOf(genes, bandColumns), [genes, bandColumns]);
   const rows = useMemo((): GeneRow[] => {
@@ -128,7 +128,7 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
     return { genes: shown.map((r) => r.gene), values };
   }, [means, rising, falling, rows, bands]);
   const [picked, setPicked] = useState<string | null>(null);
-  const values = usePickedGene(wb, picked);
+  const pickedGene = usePickedGene(wb, picked);
 
   const units = `${unit}s`;
   const heatW = Math.min(width - 2, HEAT_LABELS_W + bands.length * HEAT_CELL + 10);
@@ -140,10 +140,11 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
   ];
   return (
     <div className="report-body">
+      {fault && <p className="notice notice-warning">{fault}{scale !== 1 && ` The column “${distanceColumn}” still holds pixels.`}</p>}
       <Stats stats={[
         { label: 'Measured from', value: from, note: `${formatCount(fromSize)} ${units}${fromGroup.kind === 'category' ? `, in ${fromGroup.column}` : ''}` },
         { label: 'Followed', value: followed, note: `${units}, of ${follow}${noDistance ? `; ${formatCount(noDistance)} more are in no sample with ${from}` : ''}` },
-        { label: 'Half are within', value: withUnit(median, measure), note: measure ? undefined : "in the dataset's own units" },
+        { label: 'Half are within', value: withUnit(median * scale, measure), note: measure ? undefined : "in the dataset's own units" },
         ...(genes ? [
           { label: 'Genes that rise', value: rising.length, note: `correlation of ${RHO_NOTABLE} or more` },
           { label: 'Genes that fall', value: falling.length, note: `−${RHO_NOTABLE} or less` },
@@ -163,10 +164,10 @@ export default function DistanceReport({ result, table, wb, handle, unit, width 
                 <figcaption className="muted">Distance to {from}, near to far</figcaption>
               </figure>
             )}
-            {values && picked && (
+            {pickedGene && picked && (
               <figure className="group-card-thumb">
-                <TissueThumb tissue={tissue} paint={{ kind: 'values', values }} width={THUMB_W} label={`${picked}, log1p`} />
-                <figcaption className="muted">{picked}, log1p · <button type="button" className="link-button" onClick={() => showOnTissue(wb.key, `X:${picked}`)}>Show on the tissue</button></figcaption>
+                <TissueThumb tissue={tissue} paint={{ kind: 'values', values: pickedGene.values }} width={THUMB_W} label={pickedGene.caption} />
+                <figcaption className="muted">{pickedGene.caption} · <button type="button" className="link-button" onClick={() => showOnTissue(wb.key, `X:${picked}`)}>Show on the tissue</button></figcaption>
               </figure>
             )}
           </div>

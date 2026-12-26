@@ -435,6 +435,47 @@ def run_pseudobulk_acceptance_flow(client):
                   timeout=300)
         status, _ = hist_status(st, "pseudobulk_deseq2")
         assert status == "completed", f"custom.pseudobulk_deseq2 {status}"
+        record = next(r for r in st["app_state"]["compute_history"] if r["function"] == "pseudobulk_deseq2")
+        assert record["library_versions"]["custom.pseudobulk_deseq2"] == "2", record["library_versions"]
+
+        def warned(tool, **arguments):
+            """Whether the assistant is told that an earlier version made what it reads."""
+            answer, content = mcp_call(client, tool, {"session_id": sid, **arguments})
+            return "run by an earlier release" in (json.dumps(answer) if answer else content[-1]["text"])
+
+        # A figure an earlier version drew is this one's once it is redrawn.
+        client.post(f"/api/sessions/{sid}/jobs", json={
+            "namespace": "custom", "function": "pseudobulk_deseq2_plot", "params": {"key_added": "pseudobulk_de"}})
+        plot = MANAGER.get(sid).app_state["plots"][-1]
+        assert wait_job(client, sid, plot["id"])["status"] == "drawn"
+        assert not any(warned(tool) for tool in ("get_session", "list_jobs", "list_plots"))
+        # An earlier version ran it with shrinkage, against the condition's first level, which
+        # is right while that is the reference.
+        cells = MANAGER.get(sid).active_table().obs
+        by_name, reversed_order = (cells["condition"].astype("category").cat.reorder_categories(order)
+                                   for order in (["control", "treated"], ["treated", "control"]))
+        run = MANAGER.get(sid).app_state["compute_history"][-1]
+        del plot["library_versions"]["custom.pseudobulk_deseq2_plot"], run["library_versions"]["custom.pseudobulk_deseq2"]
+        cells["condition"] = by_name
+        assert not any(warned(tool) for tool in ("get_session", "list_jobs", "list_plots"))
+        cells["condition"] = reversed_order
+        run["params"]["shrink"] = False
+        assert not any(warned(tool) for tool in ("get_session", "list_jobs", "list_plots"))
+        run["params"]["shrink"] = True
+        # The plot reads the default key when it names none.
+        plot["params"] = {**plot["params"], "key_added": None}
+        assert all(warned(tool) for tool in ("get_session", "list_jobs", "list_plots"))
+        assert warned("get_job", job_id=plot["id"]) and warned("view_plot", plot_id=plot["id"])
+        cells["condition"] = by_name
+        assert client.post(f"/api/sessions/{sid}/plots/{plot['id']}/redraw").status_code == 200
+        assert wait_job(client, sid, plot["id"])["status"] == "drawn"
+        assert plot["library_versions"]["custom.pseudobulk_deseq2_plot"] == "2", plot["library_versions"]
+        assert not warned("view_plot", plot_id=plot["id"])
+        cells["condition"] = reversed_order
+        assert warned("view_plot", plot_id=plot["id"])
+        cells["condition"] = by_name
+        run["library_versions"]["custom.pseudobulk_deseq2"] = "2"
+        print("[ok] the assistant is warned of an earlier version's result where it is wrong, and only there")
 
         stored = MANAGER.get(sid).active_table().uns["pseudobulk_de"]
         assert list(stored["contrast"]) == ["condition", "treated", "control"], stored["contrast"]
@@ -498,6 +539,113 @@ def run_pseudobulk_acceptance_flow(client):
     assert ari > 0.5, f"pseudobulk PCA does not separate conditions (ARI {ari:.4f})"
 
     print(f"[ok] pseudobulk acceptance criteria all met in {time.time() - t_flow:.1f}s")
+
+
+def run_condition_comparison_checks():
+    """The steps that compare samples or regions, on simulated counts whose answer is read
+    straight off the cells: `custom.pseudobulk_deseq2` gives the asked contrast's direction
+    and size whatever the levels and the column are called, and refuses a sample that holds
+    two conditions; its plot refuses a result an earlier version saved the wrong way round;
+    `custom.region_feature_kruskal` compares regions only; and Milo's fold changes stay at
+    zero when samples of different sizes don't differ."""
+    import types
+    import anndata as ad
+    import numpy as np
+    import pandas as pd
+    from app.registry.custom.milo_da import MiloDifferentialAbundance
+    from app.registry.custom.pseudobulk_deseq2 import PseudobulkDESeq2, PseudobulkDESeq2Plot
+    from app.registry.custom.region_feature_kruskal import RegionFeatureKruskal
+
+    rng = np.random.default_rng(0)
+    n_genes, changed, per_sample = 200, slice(0, 10), 60
+    base = rng.gamma(2, 0.6, n_genes) + 0.3
+
+    def session_of(adata):
+        return types.SimpleNamespace(active_table=lambda: adata, sdata=None)
+
+    def table(groups, fold):
+        """One block of cells per (sample, group); the first ten genes are `fold[group]`
+        times the baseline."""
+        rows, obs = [], []
+        for sample, group in groups:
+            mean = base * rng.lognormal(0, 0.1, n_genes)
+            mean[changed] *= fold[group]
+            rows.append(rng.poisson(mean, (per_sample, n_genes)))
+            obs += [(sample, group, "T")] * per_sample
+        frame = pd.DataFrame(obs, columns=["patient", "group", "type"], index=[str(i) for i in range(len(obs))])
+        return ad.AnnData(np.vstack(rows).astype("float32"), obs=frame.astype("category"),
+                          var=pd.DataFrame(index=[f"g{i}" for i in range(n_genes)]))
+
+    def raw_log2_ratio(adata, tested, ref):
+        mean = {g: adata.X[(adata.obs["group"] == g).to_numpy()][:, changed].mean() for g in (tested, ref)}
+        return float(np.log2(mean[tested] / mean[ref]))
+
+    def run_de(adata, tested, ref, column="group"):
+        return PseudobulkDESeq2().execute({"sample_key": "patient", "condition_key": column, "celltype_key": "type",
+                                           "tested_level": tested, "ref_level": ref}, session_of(adata))
+
+    two = table([(f"s{i}", "case" if i < 4 else "control") for i in range(8)], {"case": 4, "control": 1})
+    three = table([(f"s{i}", "ABC"[i // 4]) for i in range(12)], {"A": 1, "B": 4, "C": 8})
+    two.obs["condition"] = two.obs["group"]
+    for adata, tested, ref, column in ((two, "case", "control", "condition"), (two, "case", "control", "group"),
+                                       (two, "control", "case", "group"), (three, "C", "B", "group"), (three, "A", "B", "group")):
+        result = run_de(adata, tested, ref, column)
+        assert result.status == "completed", result.error
+        stored = result.changed_facets["uns"]["pseudobulk_de"]
+        values = stored["per_celltype"]["T"]["values"]
+        found, expected = float(np.median(values["log2FoldChange"][changed])), raw_log2_ratio(adata, tested, ref)
+        assert abs(found - expected) < 0.25, f"{tested} vs {ref}: log2 fold change {found:.2f}, means give {expected:.2f}"
+        assert np.sign(np.median(values["stat"][changed])) == np.sign(expected), (tested, ref)
+    print("[ok] pseudobulk fold changes have the asked contrast's direction and size, for two and three levels")
+
+    old = {**run_de(two, "case", "control").changed_facets["uns"]["pseudobulk_de"]}
+    del old["revision"]
+    two.uns["pseudobulk_de"] = old
+    drawn = PseudobulkDESeq2Plot().execute({}, session_of(two))
+    assert drawn.status == "failed" and "against 'case' instead of 'control'" in drawn.error, drawn.error
+    two.uns["pseudobulk_de"] = {**old, "contrast": ["group", "control", "case"]}
+    drawn = PseudobulkDESeq2Plot().execute({}, session_of(two))
+    assert drawn.status == "drawn", drawn.error
+    # The column's own order decided it, not the names'.
+    two.obs["group"] = two.obs["group"].cat.reorder_categories(["control", "case"])
+    two.uns["pseudobulk_de"] = old
+    drawn = PseudobulkDESeq2Plot().execute({}, session_of(two))
+    assert drawn.status == "drawn", drawn.error
+    unknown = two.copy()
+    del unknown.obs["group"]
+    drawn = PseudobulkDESeq2Plot().execute({}, session_of(unknown))
+    assert drawn.status == "failed" and "doesn't say whether" in drawn.error, drawn.error
+    print("[ok] the pseudobulk plot refuses a saved result whose fold changes are the wrong way round, and only that")
+
+    within = table([(f"s{i}", region) for i in range(4) for region in ("core", "margin")], {"core": 4, "margin": 1})
+    refused = run_de(within, "core", "margin")
+    assert refused.status == "failed" and "4 of 4 'patient' samples" in refused.error, refused.error
+    refused = MiloDifferentialAbundance().execute({"sample_key": "patient", "condition_key": "group"}, session_of(within))
+    assert refused.status == "failed" and "4 of 4 'patient' samples" in refused.error, refused.error
+    print("[ok] pseudobulk and Milo refuse a sample that holds two conditions")
+
+    # Ten genes differ only in the cells outside both regions.
+    regions = table([("s0", "core"), ("s1", "margin"), ("s2", "outside")], {"core": 1, "margin": 1, "outside": 8})
+    regions.obs["drawn"] = regions.obs["group"].cat.rename_categories({"outside": "unassigned"})
+    regions.obs["labelled"] = regions.obs["group"].where(regions.obs["group"] != "outside")
+    for column, extra, expected in (("drawn", {}, ["core", "margin"]), ("labelled", {}, ["core", "margin"]),
+                                    ("drawn", {"include_unassigned": True}, ["core", "margin", "unassigned"])):
+        result = RegionFeatureKruskal().execute({"celltype_key": "type", "region_key": column, **extra}, session_of(regions))
+        assert result.status == "completed", result.error
+        compared = list(result.changed_facets["uns"]["region_kruskal"]["per_celltype"]["T"]["regions"])
+        assert compared == expected, (column, extra, compared)
+    print("[ok] the region test leaves out cells with no region, and unassigned ones unless asked")
+
+    sizes = [400] * 3 + [2000] * 3
+    blob = ad.AnnData(obs=pd.DataFrame({
+        "patient": np.repeat([f"s{i}" for i in range(6)], sizes),
+        "group": np.repeat(["control"] * 3 + ["treated"] * 3, sizes)}, index=[str(i) for i in range(sum(sizes))]))
+    blob.obsm["X_pca"] = rng.normal(size=(blob.n_obs, 10))
+    result = MiloDifferentialAbundance().execute({"sample_key": "patient", "condition_key": "group"}, session_of(blob))
+    assert result.status == "completed", result.error
+    drift = float(np.median(result.changed_facets["uns"]["milo"]["results"]["logFC"]))
+    assert abs(drift) < 0.1, f"Milo's median log2 fold change is {drift:.2f} where nothing differs"
+    print(f"[ok] Milo's fold changes stay at zero for samples of 400 and 2,000 cells (median {drift:+.3f})")
 
 
 def run_zarr_import_flow(client):
@@ -784,6 +932,11 @@ def wait_job(client, sid, job_id, timeout=180):
             return js
         time.sleep(0.5)
     raise TimeoutError(f"job {job_id} did not finish")
+
+
+def job_log(client, sid, job_id):
+    """What a job left to read, the reason when it failed: its status alone doesn't say."""
+    return client.get(f"/api/sessions/{sid}/jobs/{job_id}/log").text
 
 
 def fetch_arrow(client, sid, field):
@@ -3070,7 +3223,7 @@ def run_filter_reshape_flow(client):
     out = os.path.join(str(config.DATA_DIR), "filter_reshape_session.zarr.zip")
     sv = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()
     js = wait_job(client, sid, sv["job_id"])
-    assert js["status"] == "completed", f"save after filter failed: {js.get('error')}"
+    assert js["status"] == "completed", f"save after filter failed: {job_log(client, sid, js['job_id'])}"
     print(f"[ok] saved filtered session (write validation passed)")
     assert client.delete(f"/api/sessions/{sid}").status_code == 200
 
@@ -3749,7 +3902,7 @@ def run_filter_rank_genes_save_flow(client):
         sv = client.post(f"/api/sessions/{sid}/save", json={"path": path}).json()
         js = wait_job(client, sid, sv["job_id"])
         assert js["status"] == "completed", \
-            f"save after filter_rank_genes_groups failed: {js.get('error')}"
+            f"save after filter_rank_genes_groups failed: {job_log(client, sid, js['job_id'])}"
 
     sid = new_session(client, DATA)  # visium_hne carries obs['leiden']
     rank_and_filter(sid)
@@ -4175,7 +4328,7 @@ def run_cosmx_empty_fov_save_flow(client):
         out = os.path.join(staging, "empty_fov.zarr.zip")
         sv = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()
         js = wait_job(client, sid, sv["job_id"])
-        assert js["status"] == "completed", f"save with an emptied FOV failed: {js.get('error')}"
+        assert js["status"] == "completed", f"save with an emptied FOV failed: {job_log(client, sid, js['job_id'])}"
         reopened = new_session(client, out)
         back = MANAGER.get(reopened)
         assert set(transform.region_names(back.active_table())) == kept
@@ -5052,6 +5205,7 @@ def main():
         if have_modules(("pydeseq2", "sklearn"), "pseudobulk acceptance flow",
                         "install them to score custom.pseudobulk_deseq2 against planted DE"):
             run_pseudobulk_acceptance_flow(client)
+            run_condition_comparison_checks()
         if have_fixture(XENIUM_TMA, "zarr-import flow"):
             run_zarr_import_flow(client)
         run_version_flow(client)

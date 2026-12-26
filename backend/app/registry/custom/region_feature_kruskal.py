@@ -10,6 +10,7 @@ from __future__ import annotations
 from ..base import CallResult, Function, ParamSpec, missing_layer, missing_obs_column, \
     missing_uns_key, \
     resolve_per_celltype, run_compute, run_plot
+from ...sessions.regions import UNASSIGNED
 from ._docs import custom_doc
 
 _CELLTYPE_PARAM = ParamSpec(
@@ -88,6 +89,7 @@ def _kruskal_by_region(sub_expr, region_labels, genes, min_cells, n_top):
 class RegionFeatureKruskal(Function):
     source = "custom"
     key = "custom.region_feature_kruskal"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"
@@ -103,7 +105,8 @@ across the region groups with the Kruskal-Wallis H-test — the non-parametric,
 multi-sample analogue of one-way ANOVA, so it needs no distributional assumption
 and handles more than two regions. p-values are Benjamini-Hochberg FDR-adjusted
 across genes, and the top genes per cell type are stored for the matching
-"Region feature differences (Kruskal-Wallis) (plot)" step.
+"Region feature differences (Kruskal-Wallis) (plot)" step. Cells with no cell
+type or no region are left out.
 
 The test compares individual cells across regions within one section, so the
 p-values are descriptive of this sample, not a between-replicate inferential
@@ -116,6 +119,9 @@ celltype_key
     Cell-type/cluster column (categorical obs). One test set is run per level.
 region_key
     Region set (categorical obs column); the groups each gene is compared across.
+include_unassigned
+    Also compare the cells outside every region, which the app labels
+    "unassigned" when regions are drawn. Off, they are left out.
 layer
     Layer holding the expression to test; blank uses `.X`. Use normalized/log
     expression (e.g. after normalize_total + log1p), not raw counts.
@@ -129,6 +135,8 @@ key_added
     params = [
         _CELLTYPE_PARAM,
         _REGION_PARAM,
+        ParamSpec("include_unassigned", {"type": "boolean", "default": False}, "checkbox", None, required=False,
+                  tooltip="also compare the cells outside every region, labelled 'unassigned'"),
         ParamSpec("layer", {"type": "string"}, "layer_key", None, required=False,
                   tooltip="expression layer to test (blank = .X); use normalized/log values"),
         ParamSpec("min_cells", {"type": "integer", "default": 10}, "number", None, required=False,
@@ -142,6 +150,7 @@ key_added
     def execute(self, params: dict, session) -> CallResult:
         celltype_key = params.get("celltype_key")
         region_key = params.get("region_key")
+        include_unassigned = bool(params.get("include_unassigned"))
         layer = (params.get("layer") or "").strip() or None
         min_cells = int(params.get("min_cells") or 10)
         n_top = int(params.get("n_top") or 50)
@@ -158,8 +167,12 @@ key_added
         def mutate(ad):
             genes = list(map(str, ad.var_names))
             matrix = ad.layers[layer] if layer else ad.X
-            celltypes = ad.obs[celltype_key].astype(str).to_numpy()
-            regions = ad.obs[region_key].astype(str).to_numpy()
+            labelled = ad.obs[[celltype_key, region_key]].notna().all(axis=1)
+            if not include_unassigned:
+                labelled &= ad.obs[region_key] != UNASSIGNED
+            matrix = matrix[labelled.to_numpy()]
+            celltypes = ad.obs.loc[labelled, celltype_key].astype(str).to_numpy()
+            regions = ad.obs.loc[labelled, region_key].astype(str).to_numpy()
 
             per_celltype, skipped = {}, {}
             for ct in dict.fromkeys(celltypes):
@@ -177,6 +190,7 @@ key_added
             ad.uns[key_added] = {
                 "per_celltype": per_celltype,
                 "params": {"celltype_key": celltype_key, "region_key": region_key,
+                           "include_unassigned": include_unassigned,
                            "layer": layer, "min_cells": min_cells, "n_top": n_top},
                 "skipped": skipped,
             }
@@ -187,6 +201,7 @@ key_added
 class RegionFeatureKruskalPlot(Function):
     source = "custom"
     key = "custom.region_feature_kruskal_plot"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"
