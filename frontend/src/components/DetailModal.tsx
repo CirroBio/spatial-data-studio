@@ -29,6 +29,12 @@ export function DetailHeader({ title, status, onClose, children }: DetailHeaderP
   );
 }
 
+// What an earlier version of the app got wrong in the result shown (lib/savedResults.ts).
+export function SavedFault({ fault }: { fault: string | null }) {
+  if (!fault) return null;
+  return <p role="note" className="rounded border border-warn/40 bg-warn/10 text-warn text-xs leading-relaxed p-3">{fault}</p>;
+}
+
 // Parameters block shared by ComputeDetail/PlotDetail; callers keep their own
 // outer wrapper since the two views embed it in different layouts.
 export function ParametersSection({ params }: { params: Record<string, unknown> }) {

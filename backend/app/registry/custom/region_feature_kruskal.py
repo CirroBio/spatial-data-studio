@@ -201,6 +201,7 @@ key_added
 class RegionFeatureKruskalPlot(Function):
     source = "custom"
     key = "custom.region_feature_kruskal_plot"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"

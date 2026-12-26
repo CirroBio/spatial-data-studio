@@ -266,6 +266,9 @@ HistEntry = {id, namespace, function, params, status:"pending|queued|running|com
 PlotEntry = {id, namespace:"pl", function, params, status:"pending|queued|running|drawn|invalidated|failed",
              references:["obs:leiden"], library_versions:{squidpy,scanpy,spatialdata_io}}
 ```
+`library_versions` also holds `{"<namespace>.<function>": "<revision>"}` for a function whose
+results a fix has changed (`Function.revision`); a finished entry without it was run before
+the fix, and the frontend says what is wrong with it (`frontend/src/lib/savedResults.ts`).
 
 ### DisplaySpec  (app-defined, §9) — a `spatial_canvas | embedding_canvas` union
 ```jsonc

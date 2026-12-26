@@ -5,6 +5,7 @@
 import { useAppStore } from '../store/sessionStore';
 import { useFigure } from '../hooks/useFigure';
 import { displayFormat } from '../lib/figures';
+import { plotFault } from '../lib/savedResults';
 import StatusBadge from './StatusBadge';
 import type { PlotEntry } from '../types';
 
@@ -39,6 +40,7 @@ export default function PlotGallery() {
             key={plot.id}
             plot={plot}
             format={displayFormat(sessionState.figures, plot.id, true)}
+            fault={plotFault(plot, sessionState.app_state)}
             onOpen={open}
           />
         ))}
@@ -47,9 +49,10 @@ export default function PlotGallery() {
   );
 }
 
-function PlotCard({ plot, format, onOpen }: {
+function PlotCard({ plot, format, fault, onOpen }: {
   plot: PlotEntry;
   format: ReturnType<typeof displayFormat>;
+  fault: string | null;
   onOpen: (plot: PlotEntry, hasFigure: boolean) => void;
 }) {
   const { url, loading } = useFigure(plot.id, format);
@@ -76,6 +79,7 @@ function PlotCard({ plot, format, onOpen }: {
         <span className="text-xs font-mono text-text truncate">{plot.function}</span>
         <StatusBadge status={plot.status} size="xs" />
       </span>
+      {fault && <span className="px-2 pb-1.5 text-[11px] text-warn">Drawn by an earlier version: open it to see what to check.</span>}
     </button>
   );
 }

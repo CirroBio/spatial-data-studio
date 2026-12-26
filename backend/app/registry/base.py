@@ -193,7 +193,7 @@ class Function(ABC):
     citation: str = ""
     documentation: str = ""
     # Raised when a fix changes what the function computes, and written in its records
-    # (session._make_record): a record without it was made before the fix, which the
+    # (session._enqueue_job): a record without it was made before the fix, which the
     # frontend says (frontend/src/lib/savedResults.ts).
     revision: str = ""
 

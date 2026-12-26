@@ -222,6 +222,7 @@ def _wrong_way_round(adata, stored: dict) -> str | None:
 class PseudobulkDESeq2Plot(Function):
     source = "custom"
     key = "custom.pseudobulk_deseq2_plot"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"

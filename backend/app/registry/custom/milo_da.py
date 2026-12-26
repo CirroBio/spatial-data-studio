@@ -158,6 +158,7 @@ key_added
 class MiloDifferentialAbundancePlot(Function):
     source = "custom"
     key = "custom.milo_differential_abundance_plot"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"

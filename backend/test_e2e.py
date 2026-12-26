@@ -438,6 +438,16 @@ def run_pseudobulk_acceptance_flow(client):
         record = next(r for r in st["app_state"]["compute_history"] if r["function"] == "pseudobulk_deseq2")
         assert record["library_versions"]["custom.pseudobulk_deseq2"] == "2", record["library_versions"]
 
+        # A figure an earlier version drew is this one's once it is redrawn.
+        client.post(f"/api/sessions/{sid}/jobs", json={
+            "namespace": "custom", "function": "pseudobulk_deseq2_plot", "params": {"key_added": "pseudobulk_de"}})
+        plot = MANAGER.get(sid).app_state["plots"][-1]
+        assert wait_job(client, sid, plot["id"])["status"] == "drawn"
+        del plot["library_versions"]["custom.pseudobulk_deseq2_plot"]
+        assert client.post(f"/api/sessions/{sid}/plots/{plot['id']}/redraw").status_code == 200
+        assert wait_job(client, sid, plot["id"])["status"] == "drawn"
+        assert plot["library_versions"]["custom.pseudobulk_deseq2_plot"] == "2", plot["library_versions"]
+
         stored = MANAGER.get(sid).active_table().uns["pseudobulk_de"]
         assert list(stored["contrast"]) == ["condition", "treated", "control"], stored["contrast"]
         assert list(stored["per_celltype"]) == ["T"], list(stored["per_celltype"])
@@ -541,14 +551,16 @@ def run_condition_comparison_checks():
         mean = {g: adata.X[(adata.obs["group"] == g).to_numpy()][:, changed].mean() for g in (tested, ref)}
         return float(np.log2(mean[tested] / mean[ref]))
 
-    def run_de(adata, tested, ref):
-        return PseudobulkDESeq2().execute({"sample_key": "patient", "condition_key": "group", "celltype_key": "type",
+    def run_de(adata, tested, ref, column="group"):
+        return PseudobulkDESeq2().execute({"sample_key": "patient", "condition_key": column, "celltype_key": "type",
                                            "tested_level": tested, "ref_level": ref}, session_of(adata))
 
     two = table([(f"s{i}", "case" if i < 4 else "control") for i in range(8)], {"case": 4, "control": 1})
     three = table([(f"s{i}", "ABC"[i // 4]) for i in range(12)], {"A": 1, "B": 4, "C": 8})
-    for adata, tested, ref in ((two, "case", "control"), (two, "control", "case"), (three, "C", "B"), (three, "A", "B")):
-        result = run_de(adata, tested, ref)
+    two.obs["condition"] = two.obs["group"]
+    for adata, tested, ref, column in ((two, "case", "control", "condition"), (two, "case", "control", "group"),
+                                       (two, "control", "case", "group"), (three, "C", "B", "group"), (three, "A", "B", "group")):
+        result = run_de(adata, tested, ref, column)
         assert result.status == "completed", result.error
         stored = result.changed_facets["uns"]["pseudobulk_de"]
         values = stored["per_celltype"]["T"]["values"]

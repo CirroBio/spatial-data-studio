@@ -6,6 +6,8 @@ import { reportError, useDataSource } from '@cirrobio/spatial-viewer';
 import { useAppStore } from '../store/sessionStore';
 import { useFigure } from '../hooks/useFigure';
 import { displayFormat, downloadFigure, figureFormats, plotsWithFigures } from '../lib/figures';
+import { plotFault } from '../lib/savedResults';
+import { SavedFault } from './DetailModal';
 
 export default function FigureLightbox() {
   const { sessionState, expandedPlotId, setExpandedPlotId } = useAppStore();
@@ -43,6 +45,7 @@ export default function FigureLightbox() {
 
   if (!plot || !sessionState) return null;
   const label = `${plot.namespace}.${plot.function}`;
+  const fault = plotFault(plot, sessionState.app_state);
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-black/90">
@@ -75,6 +78,8 @@ export default function FigureLightbox() {
           </button>
         </div>
       </div>
+
+      {fault && <div className="px-4 pb-3 shrink-0"><SavedFault fault={fault} /></div>}
 
       <div className="flex-1 flex items-center gap-2 px-2 pb-4 min-h-0">
         <NavButton direction="prev" disabled={plots.length < 2} onClick={() => step(-1)} />

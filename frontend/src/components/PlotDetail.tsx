@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../store/sessionStore';
 import { getJobLog, redrawPlot } from '../api';
-import { DetailHeader, ParametersSection } from './DetailModal';
+import { DetailHeader, ParametersSection, SavedFault } from './DetailModal';
 import AnsiLog from './AnsiLog';
 import RerunEditor from './RerunEditor';
 import { useRerunEditor } from '../hooks/useRerunEditor';
 import { useFigure } from '../hooks/useFigure';
 import { displayFormat, downloadFigure, figureFormats } from '../lib/figures';
+import { plotFault } from '../lib/savedResults';
 import { reportError, useDataSource } from '@cirrobio/spatial-viewer';
 
 export default function PlotDetail() {
@@ -26,6 +27,7 @@ export default function PlotDetail() {
   const { fn, fields, editing, setEditing, submitting, rerun, runStaged, saveStaged, canEdit, editBlockedReason } =
     useRerunEditor(item, () => setSelectedPlotId(null));
   const isPending = item?.status === 'pending';
+  const fault = item && sessionState ? plotFault(item, sessionState.app_state) : null;
 
   useEffect(() => {
     if (!activeSessionId || !selectedPlotId || !item) return;
@@ -138,6 +140,7 @@ export default function PlotDetail() {
         />
       ) : (
         <div className="flex-1 overflow-y-auto">
+          {fault && <div className="px-4 pt-4"><SavedFault fault={fault} /></div>}
           {figureUrl ? (
             <div className="p-4">
               <button

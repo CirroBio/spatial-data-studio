@@ -613,7 +613,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
       if (effectClass === 'plot') {
         const plots = app.plots.some((p) => p.id === base.id)
           ? app.plots.map((p) => (p.id === base.id ? { ...p, status: 'queued' as const } : p))
-          : [...app.plots, { ...base, status: 'queued' as const, references: [] }];
+          : [...app.plots, { ...base, status: 'queued' as const, library_versions: s.libraryVersions, references: [] }];
         return { sessionState: { ...s.sessionState, app_state: { ...app, plots } } };
       }
       const compute_history = app.compute_history.some((h) => h.id === base.id)

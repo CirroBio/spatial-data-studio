@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../store/sessionStore';
 import { getJobLog } from '../api';
-import { DetailHeader, ParametersSection } from './DetailModal';
+import { computeFault } from '../lib/savedResults';
+import { DetailHeader, ParametersSection, SavedFault } from './DetailModal';
 import AnsiLog from './AnsiLog';
 import RerunEditor from './RerunEditor';
 import { useRerunEditor } from '../hooks/useRerunEditor';
@@ -84,6 +85,7 @@ export default function ComputeDetail() {
         />
       ) : (
         <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+          <SavedFault fault={computeFault(item)} />
           <section>
             <ParametersSection params={item.params} />
           </section>

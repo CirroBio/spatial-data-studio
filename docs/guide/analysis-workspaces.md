@@ -245,6 +245,10 @@ pseudobulk differential expression (DESeq2), and region feature differences
 (Kruskal-Wallis). Each is described in
 [Analysis methods](../../backend/app/registry/custom/README.md).
 
+When a release corrects a method, a result or figure that an earlier release made says
+what is wrong with it where you open it, in the **Compute** and **Plots** panels and the
+full-size figure. Files exported from it earlier can't say so: make them again.
+
 ## Save checkpoints and snapshots
 
 Save a checkpoint you can reopen later — naming the session, picking the folder the file
