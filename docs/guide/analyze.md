@@ -452,7 +452,9 @@ run. It takes the view open now, the tissue or the cell map, with its colors and
 column (89 mm), two columns (183 mm) or a 16:9 slide wide, and the task names the file it
 downloaded; a download of the tissue has a scale bar when the data is in microns. **Keep with the data** saves the figure with the version
 instead. A long legend takes more columns before the page grows, and a page stops at
-240 mm: groups that still don't fit are left out of the legend, and the task says how many.
+240 mm: groups that still don't fit are left out of the legend, and the task says how many. A PDF can
+show Latin, Greek and Cyrillic letters and the usual symbols; when the title or legend has
+another character, such as a Chinese one, the task names it, and the PNG and SVG show it.
 A color of more than 100 groups has no legend. A color by a number has a colorbar over the
 same range as the view, with ≥ or ≤ at an end the values run past.
 
