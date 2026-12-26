@@ -60,6 +60,7 @@ textarea.input { resize: vertical; }
 .notice-danger { border-color: var(--sds-color-danger); color: var(--sds-color-danger); }
 .notice-warning { border-color: var(--sds-color-warning); color: var(--sds-color-warning); }
 .notice-info { border-color: var(--sds-color-accent); }
+.notice-info > p + .button-row { margin-top: var(--sds-space-2); }
 .seg { display: inline-flex; border: 1px solid var(--sds-color-border); border-radius: 999px; overflow: hidden; background: var(--sds-color-surface-raised); }
 .seg button { font: inherit; font-size: var(--sds-text-sm); color: var(--sds-color-text-muted); background: none; border: 0; padding: 3px var(--sds-space-3); cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--sds-color-surface); color: var(--sds-color-text); font-weight: var(--sds-weight-semibold); }

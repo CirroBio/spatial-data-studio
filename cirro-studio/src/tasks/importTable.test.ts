@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseDelimited } from '../reports/csv';
-import { buildColumn, cellTableCsv, coordinateHeaders, countMatches, float32Text, inferKind, matchRows } from './importTable';
+import { buildColumn, cellTableCsv, coordinateHeaders, countMatches, float32Text, inferKind, matchRows, sampleColumn, withinSample } from './importTable';
 
 describe('inferKind', () => {
   it('reads numbers, with missing values among them, as numeric', () => {
@@ -24,6 +24,64 @@ describe('matchRows', () => {
     expect(m.matched).toBe(2);
     expect(m.unmatchedRows).toBe(1);
     expect(m.duplicates).toEqual(['c1']);
+  });
+
+  // The same barcodes are printed on every Visium capture area, and joining sections keeps them.
+  describe('in a store of two sections that share their barcodes', () => {
+    const barcodes = Array.from({ length: 3000 }, (_, i) => `BC${String(i).padStart(4, '0')}-1`);
+    const cells = [...barcodes, ...barcodes];
+    const sections = cells.map((_, i) => (i < 3000 ? 'S1' : 'S2'));
+    const label = barcodes.map((_, i) => (i < 900 ? 'Tumor' : 'Stroma'));
+
+    it('counts the rows that name a spot of each', () => {
+      expect(matchRows(cells, barcodes)).toMatchObject({ matched: 6000, spreadRows: 3000, duplicates: [] });
+      expect(matchRows(barcodes, barcodes).spreadRows).toBe(0);
+    });
+
+    it('labels only the section the file is of', () => {
+      const m = matchRows(withinSample(cells, sections), withinSample(barcodes, 'S1'));
+      expect(m).toMatchObject({ matched: 3000, spreadRows: 0, unmatchedRows: 0 });
+      const col = buildColumn(label, m.rowOfCell, 'categorical');
+      if (col.kind !== 'categorical') throw new Error('not groups');
+      const tumor = col.categories.indexOf('Tumor');
+      expect(col.codes.slice(0, 3000).filter((c) => c === tumor)).toHaveLength(900);
+      expect(col.codes.slice(3000).every((c) => c === -1)).toBe(true);
+    });
+
+    it('takes a file of both sections by its own column of them', () => {
+      const m = matchRows(withinSample(cells, sections), withinSample(cells, sections.map((s) => ` ${s}`)));
+      expect(m).toMatchObject({ matched: 6000, spreadRows: 0, duplicates: [] });
+      expect([m.rowOfCell[0], m.rowOfCell[3000]]).toEqual([0, 3000]);
+    });
+
+    it('matches nothing by a missing sample', () => {
+      expect(matchRows(withinSample(['c1'], ['']), withinSample(['c1'], 'NA')).matched).toBe(0);
+    });
+  });
+
+  describe('the file\'s own column of samples', () => {
+    // Sections 1 and 2 share 100 barcodes.
+    const barcodes = Array.from({ length: 100 }, (_, i) => `BC${i}`);
+    const cells = [...barcodes, ...barcodes];
+    const sections = cells.map((_, i) => (i < 100 ? '1' : '2'));
+
+    it('is not a column of clusters that are numbered as the samples are', () => {
+      const clusters = (n: number) => barcodes.map((_, i) => String(1 + (i % n)));
+      expect(sampleColumn(cells, sections, [barcodes, clusters(5)], 0)).toBe(-1);
+      // Even when each is the number of a sample: every row then names a cell, of the wrong one.
+      expect(sampleColumn(cells, sections, [barcodes, clusters(2)], 0)).toBe(-1);
+      expect(sampleColumn(cells, sections, [cells, cells.map((_, i) => String(1 + (i % 5)))], 0)).toBe(-1);
+    });
+
+    it('is the one that puts every row on a cell of its own', () => {
+      const clusters = cells.map((_, i) => String(1 + (i % 2)));
+      expect(sampleColumn(cells, sections, [cells, clusters, sections], 0)).toBe(2);
+      // A row it says no sample of, or an unknown one, would be left out without a word.
+      const but = (value: string) => sections.map((s, i) => (i === 150 ? value : s));
+      for (const value of ['', 'NA', '3']) expect(sampleColumn(cells, sections, [cells, but(value)], 0)).toBe(-1);
+      // Two that do are for the user to choose from.
+      expect(sampleColumn(cells, sections, [cells, sections, sections], 0)).toBe(-1);
+    });
   });
 
   it('counts the keys that name a cell', () => {

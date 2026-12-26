@@ -1,8 +1,9 @@
-// Differential expression as a volcano: log2 fold change across, −log10 adjusted p up,
+// Differential expression as a volcano: the size of the difference (`axis`) across, −log10 adjusted p up,
 // genes past both thresholds colored by direction, the strongest named. A gene clicks
 // through to the tissue colored by it.
 import { scaleLinear } from 'd3-scale';
 
+// `logfc` holds the size of the difference, whatever `axis` says that is.
 export interface VolcanoPoint { gene: string; logfc: number; padj: number; score: number }
 
 // A gene is called changed below adjusted p `padj` at |log2 fold change| `logfc` or more;
@@ -17,15 +18,15 @@ const LABEL_CHAR = 5.8;
 // The smallest adjusted p plotted, so p = 0 (underflow) still has a place on the plot.
 const P_FLOOR = 1e-300;
 
-export function Volcano({ points, cutoffs, width, height, onPick, picked }: {
-  points: VolcanoPoint[]; cutoffs: VolcanoCutoffs; width: number; height: number; onPick?: (gene: string) => void; picked?: string | null;
+export function Volcano({ points, cutoffs, axis, width, height, onPick, picked }: {
+  points: VolcanoPoint[]; cutoffs: VolcanoCutoffs; axis: { label: string; title: string }; width: number; height: number; onPick?: (gene: string) => void; picked?: string | null;
 }) {
   const m = { top: 20, right: 12, bottom: 34, left: 42 };
   const y = (p: VolcanoPoint) => -Math.log10(Math.max(p.padj, P_FLOOR));
   // The axis spans the bulk of the genes: a gene one side doesn't express at all has a
   // fold change in the tens, and is pinned to the edge rather than squashing the rest.
   const spread = points.map((p) => Math.abs(p.logfc)).filter(Number.isFinite).sort((a, b) => a - b);
-  const maxX = Math.max(1.5, Math.min(spread[spread.length - 1] ?? 0, 1.25 * (spread[Math.floor(spread.length * 0.98)] ?? 0)));
+  const maxX = Math.max(cutoffs.logfc ? 1.5 : 0, Math.min(spread[spread.length - 1] ?? 0, 1.25 * (spread[Math.floor(spread.length * 0.98)] ?? 0))) || 1.5;
   const clampX = (v: number) => Math.max(-maxX, Math.min(maxX, v));
   const maxY = Math.max(2, ...points.map(y));
   const sx = scaleLinear().domain([-maxX, maxX]).range([m.left, width - m.right]).nice();
@@ -66,13 +67,13 @@ export function Volcano({ points, cutoffs, width, height, onPick, picked }: {
       <line x1={m.left} x2={width - m.right} y1={sy(-Math.log10(cutoffs.padj))} y2={sy(-Math.log10(cutoffs.padj))} className="chart-guide" />
       <line x1={sx(cutoffs.logfc)} x2={sx(cutoffs.logfc)} y1={m.top} y2={height - m.bottom} className="chart-guide" />
       <line x1={sx(-cutoffs.logfc)} x2={sx(-cutoffs.logfc)} y1={m.top} y2={height - m.bottom} className="chart-guide" />
-      <text x={(m.left + width - m.right) / 2} y={height - 4} textAnchor="middle" className="chart-title">log2 fold change</text>
+      <text x={(m.left + width - m.right) / 2} y={height - 4} textAnchor="middle" className="chart-title">{axis.title}</text>
       <text transform={`translate(11,${(m.top + height - m.bottom) / 2}) rotate(-90)`} textAnchor="middle" className="chart-title">−log10 adjusted p</text>
       {points.map((p) => (
         <circle key={p.gene} cx={sx(clampX(p.logfc))} cy={sy(y(p))} r={p.gene === picked ? 4.5 : 2.6}
           fill={color(p)} fillOpacity={p.gene === picked ? 1 : 0.75} stroke={p.gene === picked ? 'var(--sds-color-text)' : 'none'}
           onClick={() => onPick?.(p.gene)} style={{ cursor: onPick ? 'pointer' : undefined }}>
-          <title>{`${p.gene}: log2FC ${p.logfc.toFixed(2)}, adjusted p ${p.padj.toPrecision(2)}`}</title>
+          <title>{`${p.gene}: ${axis.label} ${p.logfc.toFixed(2)}, adjusted p ${p.padj.toPrecision(2)}`}</title>
         </circle>
       ))}
       {labels.map(({ p, x, y: ly, start }) => (

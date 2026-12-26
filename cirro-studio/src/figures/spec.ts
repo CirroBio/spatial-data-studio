@@ -6,6 +6,7 @@
 import type { AsyncReadable } from '@zarrita/storage';
 import * as zarr from 'zarrita';
 import type { DisplaySpec } from '@cirrobio/spatial-viewer';
+import type { ValueScale } from '../analysis/scale';
 import { describeError } from '../cirro/session';
 import type { CellFilter } from '../item/cellFilter';
 import { FIGURES, UNS_ROOT } from '../stack/manifest';
@@ -14,7 +15,8 @@ import { applyEdit } from '../workbench/workbench';
 export const FIGURE_FORMAT = 'spatial-data-studio.figure';
 
 export type ChartSpec =
-  | { type: 'volcano'; result: string; labels: number; padj: number; logfc: number }
+  // `scale` as in the result's summary (reports/effect.ts).
+  | { type: 'volcano'; result: string; labels: number; padj: number; logfc: number; scale?: ValueScale }
   // `marks`: a table shaped like `result` whose values under `below` get a dot.
   | { type: 'heatmap'; result: string; marks?: { result: string; below: number } }
   // Stacked bars of a counts table (rows: the bars, columns: their segments, in

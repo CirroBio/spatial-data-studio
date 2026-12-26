@@ -101,8 +101,8 @@ function canvasLabel(view: string, encoding: { color_by: string | null; legend_t
   return by ? `${view}, cells colored by ${by}` : view;
 }
 
-export function SpatialLens({ display, wbKey, selecting, slots, unit, onFigure }: {
-  display: SpatialDisplaySpec; wbKey: string; selecting: boolean; slots: ControlSlots; unit: 'µm' | null; onFigure: (() => void) | null;
+export function SpatialLens({ display, wbKey, selecting, slots, microns, onFigure }: {
+  display: SpatialDisplaySpec; wbKey: string; selecting: boolean; slots: ControlSlots; microns: number | null; onFigure: (() => void) | null;
 }) {
   return (
     <div className="lens-canvas" ref={(el) => setViewCanvas(wbKey, 'spatial', el)} role="figure" aria-label={canvasLabel('Tissue', display.encoding)}>
@@ -113,7 +113,7 @@ export function SpatialLens({ display, wbKey, selecting, slots, unit, onFigure }
             <>
               <FitWhenAsked wbKey={wbKey} slot="spatial" fit={api.onFit} />
               {slots.settings && createPortal(<SpatialSettings api={panels} docked />, slots.settings)}
-              {slots.tools && createPortal(<SpatialTools api={panels} wbKey={wbKey} unit={unit} onFigure={onFigure} />, slots.tools)}
+              {slots.tools && createPortal(<SpatialTools api={panels} wbKey={wbKey} microns={microns} onFigure={onFigure} />, slots.tools)}
             </>
           );
         }} />

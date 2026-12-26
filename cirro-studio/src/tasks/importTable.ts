@@ -47,6 +47,8 @@ export interface RowMatch {
   rowOfCell: Int32Array;
   // Cells with a row in the file.
   matched: number;
+  // File rows that name more than one cell, as names repeat where samples were joined.
+  spreadRows: number;
   // File rows that name no cell in the store.
   unmatchedRows: number;
   // Keys that more than one file row holds; a cell can only take one row's values.
@@ -59,6 +61,19 @@ export function countMatches(cellLabels: ReadonlySet<string>, fileKeys: readonly
   for (const k of fileKeys) if (cellLabels.has(k.trim())) n += 1;
   return n;
 }
+
+// Between a name and its sample in one key; no exported table holds it.
+const KEY_SEPARATOR = '\u0000';
+
+/** Names that hold only within their sample, a sample for each or one for all; a name or a
+ * sample that is missing names nothing. */
+export const withinSample = (names: readonly string[], samples: readonly string[] | string): string[] => names.map((name, i) => {
+  const sample = typeof samples === 'string' ? samples : samples[i];
+  return isMissing(name) || isMissing(sample) ? '' : `${name.trim()}${KEY_SEPARATOR}${sample.trim()}`;
+});
+
+/** A key as the user knows it. */
+export const keyLabel = (key: string) => key.replace(KEY_SEPARATOR, ' in ');
 
 /** Each cell's row in the file, by the cell's label and the file's key column. */
 export function matchRows(cellLabels: readonly string[], fileKeys: readonly string[]): RowMatch {
@@ -73,14 +88,32 @@ export function matchRows(cellLabels: readonly string[], fileKeys: readonly stri
   const rowOfCell = new Int32Array(cellLabels.length).fill(-1);
   let matched = 0;
   const used = new Set<number>();
+  const spread = new Set<number>();
   cellLabels.forEach((label, cell) => {
     const row = rowOf.get(label);
     if (row === undefined) return;
     rowOfCell[cell] = row;
+    if (used.has(row)) spread.add(row);
     used.add(row);
     matched += 1;
   });
-  return { rowOfCell, matched, unmatchedRows: rowOf.size - used.size, duplicates: [...duplicates] };
+  return { rowOfCell, matched, spreadRows: spread.size, unmatchedRows: rowOf.size - used.size, duplicates: [...duplicates] };
+}
+
+/** The file's column that says which sample each row is of, or -1 where that is for the user
+ * to say. The values alone don't settle it: clusters are numbered as samples can be. So the
+ * names must repeat in the file, and this one column must put every row on one cell. */
+export function sampleColumn(cellLabels: readonly string[], samples: readonly string[], columns: readonly string[][], keyColumn: number): number {
+  const keys = columns[keyColumn];
+  if (!matchRows(cellLabels, keys).duplicates.length) return -1;
+  const known = new Set(samples);
+  const cells = withinSample(cellLabels, samples);
+  const found = columns.flatMap((values, i) => {
+    if (i === keyColumn || countMatches(known, values) < values.length) return [];
+    const { duplicates, spreadRows, unmatchedRows } = matchRows(cells, withinSample(keys, values));
+    return duplicates.length || spreadRows || unmatchedRows ? [] : [i];
+  });
+  return found.length === 1 ? found[0] : -1;
 }
 
 /** A file column as an obs column of `kind`, a value per cell; a cell with no row, or a

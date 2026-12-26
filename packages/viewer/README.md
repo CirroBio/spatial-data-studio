@@ -100,7 +100,9 @@ script. Nothing needs `'unsafe-eval'`: the script reads Zarr compressed with zst
   cell's name (the `obs` index), or an `obs` column's values as text, for a host that
   matches a table of cells from elsewhere to the store's cells. `countGroups(column)`
   returns how many groups a categorical `obs` column has, from metadata alone, and null for
-  any other column, plain text included.
+  any other column, plain text included. `worldPerSpatialUnit` is how many of the canvas's
+  units one unit of the table's own `obsm/spatial` is drawn as, for a host that states
+  lengths: a store may keep microns and draw them among the image's pixels.
   A host that assembles the zarrita store itself — the web app stacks saved versions
   over a base store — opens it with `openCheckpointStore(store, id)` instead;
   `openZarrStore(target, refreshUrl, folder)` is the store `openCheckpoint` would have

@@ -5,7 +5,7 @@ const COUNT_SAMPLE_SIZE = 10_000;
 
 /** The largest of a spread sample of the nonzeros, or null when any of them is not a
  * non-negative integer. */
-export function largestCount(m: ExpressionMatrix): number | null {
+export function largestCount(m: Pick<ExpressionMatrix, 'data'>): number | null {
   const { data } = m;
   const step = Math.max(1, Math.floor(data.length / COUNT_SAMPLE_SIZE));
   let max = 0;
@@ -52,6 +52,18 @@ export function logNormalize(
   const out = inPlace ? data : new Float32Array(data.length);
   for (let p = 0; p < data.length; p++) out[p] = Math.log1p((data[p] * target) / (totals[indices[p]] || 1));
   return { nCells: m.nCells, genes: m.genes, indptr: m.indptr, indices: m.indices, data: out };
+}
+
+/** A gene's value in every cell as a map of it shows them: log1p of what is stored or, for
+ * a gene with values below zero (scaled data), how far each is above its lowest. */
+export function mapValues(m: ExpressionMatrix, gene: number): { values: Float32Array; logged: boolean } {
+  const values = new Float32Array(m.nCells);
+  let lowest = 0;
+  for (let p = m.indptr[gene]; p < m.indptr[gene + 1]; p++) {
+    values[m.indices[p]] = m.data[p];
+    if (m.data[p] < lowest) lowest = m.data[p];
+  }
+  return { values: values.map(lowest < 0 ? (v) => v - lowest : Math.log1p), logged: lowest === 0 };
 }
 
 /** Index of each name in `m.genes`, matched exactly and then case-insensitively (so a

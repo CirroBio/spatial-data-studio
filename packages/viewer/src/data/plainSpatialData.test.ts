@@ -12,7 +12,7 @@ import {
   IDENTITY, autoDisplays, cellIndexOf, deriveSidecar, elementTransforms, invert,
   multiply, reconcileImage, transformToAffine, UnrenderableStoreError, type Affine3, type Contents,
 } from './plainSpatialData';
-import { openCheckpoint, openCheckpointStore } from './checkpointSource';
+import { levelsAsPandas, openCheckpoint, openCheckpointStore, uniformScale } from './checkpointSource';
 
 const PX_PER_UM = 4.7;
 const xy = (name: string) => ({ name, axes: [{ name: 'x' }, { name: 'y' }] });
@@ -48,8 +48,9 @@ function setStrings(store: Map<string, Uint8Array>, path: string, values: string
 }
 
 /** A minimal consolidated Zarr v3 SpatialData store, in memory. Without a table it is an
- *  image that has not been segmented yet: no tables group at all. */
-async function plainStore({ withTable = true } = {}) {
+ *  image that has not been segmented yet: no tables group at all. With `sidecar`, a store
+ *  the app saved. `text` adds text columns, a null making one AnnData's nullable kind. */
+async function plainStore({ withTable = true, sidecar, text = {} }: { withTable?: boolean; sidecar?: Record<string, unknown>; text?: Record<string, (string | null)[]> } = {}) {
   const store = new Map<string, Uint8Array>();
   const root = zarr.root(store);
   await zarr.create(root, { attributes: { spatialdata_attrs: { version: '0.2' } } });
@@ -67,6 +68,17 @@ async function plainStore({ withTable = true } = {}) {
     const codes = await zarr.create(root.resolve('tables/table/obs/cluster/codes'), { shape: [2], chunkShape: [2], dtype: 'int8' });
     await zarr.set(codes, null, { data: new Int8Array([1, 0]), shape: [2], stride: [1] });
     setStrings(store, 'tables/table/obs/barcode', ['AAAC', 'AAAG']);
+    for (const [name, values] of Object.entries(text)) {
+      const path = `tables/table/obs/${name}`;
+      if (!values.includes(null)) {
+        setStrings(store, path, values as string[]);
+        continue;
+      }
+      await zarr.create(root.resolve(path), { attributes: { 'encoding-type': 'nullable-string-array' } });
+      setStrings(store, `${path}/values`, values.map((v) => v ?? ''));
+      const mask = await zarr.create(root.resolve(`${path}/mask`), { shape: [values.length], chunkShape: [values.length], dtype: 'bool' });
+      await zarr.set(mask, null, { data: new zarr.BoolArray(values.map((v) => v === null)), shape: [values.length], stride: [1] });
+    }
     setStrings(store, 'tables/table/var/_index', ['ACTA2', 'EPCAM']);
     const spots = await zarr.create(root.resolve('tables/table/obsm/spatial'), { shape: [2, 2], chunkShape: [2, 2], dtype: 'float64' });
     await zarr.set(spots, null, { data: new Float64Array([0, 0, 100, 100]), shape: [2, 2], stride: [2, 1] });
@@ -92,6 +104,8 @@ async function plainStore({ withTable = true } = {}) {
   const pixels = await zarr.create(root.resolve('images/dapi/s0'), { shape: [1, size, size], chunkShape: [1, size, size], dtype: 'uint16' });
   const ramp = Uint16Array.from({ length: size * size }, (_, i) => i % 1000);
   await zarr.set(pixels, null, { data: ramp, shape: [1, size, size], stride: [size * size, size, 1] });
+
+  if (sidecar) await zarr.create(root.resolve('viewer'), { attributes: sidecar });
 
   // Consolidate the way spatialdata does: every node's metadata inline in the root.
   const decoder = new TextDecoder();
@@ -306,6 +320,28 @@ describe('autoDisplays', () => {
 });
 
 describe('openCheckpointStore', () => {
+  it('says how large a unit of the stored positions is drawn', async () => {
+    // Saved by the app: microns placed among the image's pixels, 0.108 µm each.
+    const scale = 1 / 0.108;
+    const saved = (coords_transform: number[], world_key = 'spatial') => plainStore({
+      sidecar: {
+        sidecar_version: 2, table_keys: ['table'], images: {}, shapes: {}, shapes_transform: {},
+        coords_transform: { table: coords_transform }, world_key: { table: world_key },
+      },
+    });
+    const { raw } = await saved([scale, 0, 50, 0, scale, 30]);
+    const handle = await openCheckpointStore(raw, 'saved');
+    expect(handle.worldPerSpatialUnit).toBeCloseTo(scale, 9);
+    const drawn = (await handle.source.getFieldData('obsm:spatial')).getChild('d0')!.toArray() as Float32Array;
+    expect((drawn[1] - drawn[0]) / handle.worldPerSpatialUnit!).toBeCloseTo(100, 3);
+
+    // Opened as it was read, positions are drawn as stored.
+    expect((await openCheckpointStore((await plainStore()).raw, 'plain')).worldPerSpatialUnit).toBe(1);
+    // Stitched from several regions, or without cells, no one number says it.
+    expect((await openCheckpointStore((await saved([1, 0, 0, 0, 1, 0], 'spatial_global')).raw, 'stitched')).worldPerSpatialUnit).toBeNull();
+    expect((await openCheckpointStore((await plainStore({ withTable: false })).raw, 'image')).worldPerSpatialUnit).toBeNull();
+  });
+
   /** An open store, and the keys read from it since. */
   async function openLogged() {
     const { raw } = await plainStore();
@@ -323,6 +359,27 @@ describe('openCheckpointStore', () => {
     expect(keys()).toEqual([]);
   });
 
+  it("gives a text column's levels by name, as pandas has them, and draws them in row order", async () => {
+    const text = {
+      case_control: ['control', 'case', 'control'], treated_control: ['treated', 'control', 'treated'],
+      capital: ['case', 'Control', 'case'], blank: ['WT', '', 'KO'], missing: ['WT', null, 'KO'],
+    };
+    const { source } = await openCheckpointStore((await plainStore({ text })).raw, 'text');
+    const read = async (name: string) => {
+      const table = await source.getFieldData(`obs:${name}`);
+      return { drawn: JSON.parse(table.schema.metadata.get('categories')!), levels: levelsAsPandas(table) };
+    };
+    // The levels are `pd.Series(values).astype("category").cat.categories`.
+    expect(await read('case_control')).toEqual({ drawn: ['control', 'case'], levels: ['case', 'control'] });
+    expect(await read('treated_control')).toEqual({ drawn: ['treated', 'control'], levels: ['control', 'treated'] });
+    expect(await read('capital')).toEqual({ drawn: ['case', 'Control'], levels: ['Control', 'case'] });
+    expect(await read('blank')).toEqual({ drawn: ['WT', '', 'KO'], levels: ['', 'KO', 'WT'] });
+    expect(await read('missing')).toEqual({ drawn: ['WT', 'NaN', 'KO'], levels: ['KO', 'WT'] });
+    // A categorical has an order of its own, and a number none.
+    expect((await read('cluster')).levels).toEqual(['tumor', 'stroma', 'immune']);
+    expect(levelsAsPandas(await source.getFieldData('obs:cell_id'))).toBeNull();
+  });
+
   it('reads gene names once the coordinates have landed, and once for everyone who asks', async () => {
     const NAMES = '/tables/table/var/_index/c/0';
     const { handle, keys } = await openLogged();
@@ -337,6 +394,17 @@ describe('openCheckpointStore', () => {
     get.mockRejectedValueOnce(new Error('HTTP 503'));
     await expect(handle.source.searchVarNames('')).rejects.toThrow('HTTP 503');
     expect(await handle.source.searchVarNames('')).toEqual(['ACTA2', 'EPCAM']);
+  });
+});
+
+describe('uniformScale', () => {
+  it('is the one factor of a scale, turned or flipped, and none of a stretch or a shear', () => {
+    expect(uniformScale([2, 0, 5, 0, 2, 7])).toBe(2);
+    expect(uniformScale([0, -3, 0, 3, 0, 0])).toBe(3);
+    expect(uniformScale([1, 0, 0, 0, -1, 0])).toBe(1);
+    expect(uniformScale([2, 0, 0, 0, 3, 0])).toBeNull();
+    expect(uniformScale([1, 0.5, 0, 0, Math.sqrt(0.75), 0])).toBeNull();
+    expect(uniformScale([0, 0, 0, 0, 0, 0])).toBeNull();
   });
 });
 

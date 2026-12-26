@@ -281,6 +281,28 @@ function encodeCategories(values: string[]): { codes: Int32Array; categories: st
   return { codes, categories };
 }
 
+// A text column as an obs read returns it. Its levels stay in row order, which kept reports
+// hold their groups against; `row_order`, and the name a missing value was given, let
+// `levelsAsPandas` tell them from a categorical's.
+function textColumn(values: string[], mask?: Float64Array): Table {
+  const { codes, categories } = encodeCategories(mask ? values.map((v, i) => (mask[i] ? MISSING_LEVEL : v)) : values);
+  return withMetadata(makeTable({ code: codes }), new Map([
+    ['kind', 'categorical'],
+    ['categories', JSON.stringify(categories)],
+    ['row_order', 'true'],
+    ...(mask?.some(Boolean) ? [['missing', MISSING_LEVEL] as const] : []),
+  ]));
+}
+
+/** The levels of an obs column in the order its values have on the backend, null for a
+ * numeric one: a categorical's own, or a text column's by name, with none for a missing value. */
+export function levelsAsPandas({ schema: { metadata } }: Table): string[] | null {
+  const categories = metadata.get('categories');
+  if (!categories) return null;
+  const levels = JSON.parse(categories) as string[];
+  return metadata.has('row_order') ? levels.filter((level) => level !== metadata.get('missing')).sort() : levels;
+}
+
 // A whole uint8 array — a persisted figure, written as one chunk so this is a single
 // range read of the zip entry.
 async function readBytes(root: Root, path: string): Promise<Uint8Array<ArrayBuffer>> {
@@ -334,6 +356,12 @@ export interface CheckpointHandle {
   // How many groups a categorical obs column sorts the cells into, from metadata alone;
   // null for any other column, plain text among them, whose groups only its values tell.
   countGroups(column: string): Promise<number | null>;
+  // How many of the canvas's units one unit of `obsm/spatial`, as stored, is drawn as. A
+  // reader that keeps positions in microns may place them among the image's pixels (as
+  // MERSCOPE's does), so what the drawn coordinates measure is known only through this.
+  // Null when no one number says it: no table, positions stitched from several regions, or
+  // an affine that stretches the two axes differently.
+  worldPerSpatialUnit: number | null;
   // The `tables/<key>` the source reads, so a host can point another AnnData reader
   // at the same table.
   tableKey: string;
@@ -720,7 +748,8 @@ export async function openCheckpointStore(
     return childrenOf(contents, path).includes('categories') ? arrayLength(root, `${path}/categories`) : null;
   }
 
-  return { source, appState, figures: sidecar.figures ?? {}, fields, readShapeAnnotations, readCellLabels, countGroups, tableKey: table };
+  const worldPerSpatialUnit = table && worldKey === 'spatial' ? uniformScale(sidecar.coords_transform[table]) : null;
+  return { source, appState, figures: sidecar.figures ?? {}, fields, readShapeAnnotations, readCellLabels, countGroups, worldPerSpatialUnit, tableKey: table };
 }
 
 // The inventory the Color By / obsm pickers read, in the shape `GET /api/sessions/{id}`
@@ -798,6 +827,20 @@ async function arrayLength(root: Root, path: string): Promise<number> {
   }
 }
 
+// Coefficients within this fraction of the scale are the same: a fitted alignment is not exact.
+const SCALE_TOLERANCE = 0.01;
+
+/** The one factor an affine (`[a, b, c, d, e, f]`) scales every length by, or null when it
+ * scales some directions more than others. */
+export function uniformScale(affine: number[] | undefined): number | null {
+  if (!affine) return 1;
+  const [a, b, , d, e] = affine;
+  const scale = Math.hypot(a, d);
+  const same = (x: number, y: number) => Math.abs(x - y) <= SCALE_TOLERANCE * scale;
+  // The axes stay as long as each other and at a right angle.
+  return scale > 0 && same(Math.hypot(b, e), scale) && same((a * b + d * e) / scale, 0) ? scale : null;
+}
+
 // obsm -> d0/d1(/d2) float32, matching `resolve_field`'s obsm branch. The live route
 // additionally applies the points->global affine to the world key's coordinates; the
 // sidecar bakes both the affine and which key that is, so the same mapping happens here.
@@ -826,6 +869,8 @@ async function readObsm(
 // AnnData's nullable arrays: a group of `values` plus a boolean `mask` (true = missing).
 const NULLABLE_NUMERIC = new Set(['nullable-integer', 'nullable-boolean']);
 const NULLABLE_STRING = 'nullable-string-array';
+// A missing value reads as its own level, as the backend's categorical read shows NaN.
+const MISSING_LEVEL = 'NaN';
 
 // AnnData writes a categorical obs column as a group of `codes` + `categories`, a
 // nullable column as a group of `values` + `mask`, and a plain column as an array.
@@ -839,12 +884,7 @@ async function readObs(root: Root, table: string, key: string): Promise<Table> {
       readTyped(root, `${path}/mask`, Float64Array),
     ]);
     if (encoding === NULLABLE_STRING) {
-      // A missing value reads as its own level, as the backend's categorical read shows NaN.
-      const { codes, categories } = encodeCategories((values as string[]).map((v, i) => (mask[i] ? 'NaN' : v)));
-      return withMetadata(makeTable({ code: codes }), new Map([
-        ['kind', 'categorical'],
-        ['categories', JSON.stringify(categories)],
-      ]));
+      return textColumn(values as string[], mask);
     }
     const numbers = Float64Array.from(values as Float64Array, (v, i) => (mask[i] ? NaN : v));
     return withMetadata(makeTable({ value: numbers }), new Map([['kind', 'numeric']]));
@@ -859,11 +899,7 @@ async function readObs(root: Root, table: string, key: string): Promise<Table> {
     ]));
   }
   if (isStringArray(node)) {
-    const { codes, categories } = encodeCategories(await readStrings(root, path));
-    return withMetadata(makeTable({ code: codes }), new Map([
-      ['kind', 'categorical'],
-      ['categories', JSON.stringify(categories)],
-    ]));
+    return textColumn(await readStrings(root, path));
   }
   const values = await readTyped(root, path, Float64Array);
   return withMetadata(makeTable({ value: values }), new Map([['kind', 'numeric']]));

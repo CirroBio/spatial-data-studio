@@ -33,7 +33,7 @@ const { tested, results, figures, host } = vi.hoisted(() => ({
 vi.mock('./data', async (original) => ({
   ...(await original<typeof import('./data')>()),
   readGroups: async (_: unknown, column: string) => ({ kind: 'categorical', ...COLUMNS[column] }),
-  readExpression: async () => ({ genes: ['G'] }),
+  readExpression: async () => ({ genes: ['G'], cellTotals: new Float64Array(10) }),
   readCoords: async () => new Float32Array(20),
 }));
 vi.mock('./useJob', () => ({
@@ -64,7 +64,7 @@ vi.mock('../figures/spec', async (original) => ({
     return { id: 'f', width_mm: 0, title: '', ...figure };
   },
 }));
-vi.mock('../figures/scaleBar', () => ({ storeReader: async () => null, coordinateUnit: () => 'µm' }));
+vi.mock('../figures/scaleBar', () => ({ storeReader: async () => null, micronsPerUnit: () => 1 }));
 vi.mock('../app/studio', () => ({ useStudio: () => ({ session: null }) }));
 vi.mock('../workbench/workbench', () => ({ applyEdit: async () => undefined, baseOf: () => 'base', storeOf: () => null }));
 const DISPLAYS = { spatial: { encoding: { color_by: null, coords: 'obsm:spatial' } }, embedding: null };

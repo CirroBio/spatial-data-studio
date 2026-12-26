@@ -9,6 +9,7 @@ import { runInWorker, type RunOptions } from './client';
 import { addCellTotals, largestCount, looksLikeCounts } from './matrix';
 import type { OpArgs, OpResult } from './ops';
 import type { GeneTest } from './rankGenes';
+import { NO_RANGE, widenRange, type ValueRange, type ValueScale } from './scale';
 import { benjaminiHochberg } from './stats';
 
 export interface GeneBlocks {
@@ -21,6 +22,11 @@ export interface GeneBlocks {
   // Each cell's total over every gene, or null when the values are not counts. The first
   // run over the blocks fills it in, so later ones over the same object skip that pass.
   cellTotals?: Float64Array | null;
+  // The lowest and highest value over every gene, of values that are not counts, filled in
+  // by the first run to finish.
+  range?: ValueRange;
+  // What the user said the values are, when the data doesn't.
+  chosenScale?: ValueScale;
 }
 
 // The nonzeros of a block of a held matrix: enough to be worth starting a worker for, and
@@ -120,9 +126,11 @@ export async function runInBlocks<O extends GeneTestOp>(op: O, blocks: GeneBlock
   const cancel = () => stop.abort();
   let first: ExpressionMatrix | null = null;
   const tested = new Float64Array(blocks.count);
+  let range = NO_RANGE;
   const testBlock = async (b: number) => {
     const matrix = first ?? await blocks.read(b);
     first = null;
+    if (!blocks.cellTotals && !blocks.range) range = widenRange(range, matrix);
     const reached = (fraction: number) => {
       tested[b] = fraction;
       onProgress?.(tested.reduce((sum, f) => sum + f, 0) / blocks.count, TESTING);
@@ -142,6 +150,7 @@ export async function runInBlocks<O extends GeneTestOp>(op: O, blocks: GeneBlock
     }
     const results = await mapLimit(blockNumbers(blocks), blocks.atOnce, testBlock, stop.signal);
     stop.signal.throwIfAborted();
+    if (!blocks.cellTotals) blocks.range ??= range;
     return POOL[op](results);
   } finally {
     stop.abort();

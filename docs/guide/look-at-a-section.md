@@ -48,8 +48,8 @@ can't be opened; the others open as usual.
 
 Beside the tabs are **Filter cells** ([Show only some cells](#show-only-some-cells)),
 **Color by** (the same box as in the Display drawer, below: type a
-gene's or an annotation's name and pick it), a scale bar (when the store says its
-coordinates are microns), zoom out and in, **Fit to data** and **Save as a figure**, the
+gene's or an annotation's name and pick it), a scale bar (when the store gives its
+scale in microns), zoom out and in, **Fit to data** and **Save as a figure**, the
 camera ([Keep a figure](analyze.md#keep-a-figure)), which stay in reach when the drawers
 are away; when the view is narrow they move under the tabs, and the tabs take a second row
 rather than run off the view. On **Composition** the same place holds

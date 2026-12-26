@@ -162,11 +162,54 @@ def _log_tail(sess, job_id: str) -> str | None:
     return log[-LOG_TAIL_CHARS:]
 
 
+def _with_warning(rec: dict, history: list, adata) -> dict:
+    """`rec`, with what the app tells a person who opens it: that what it computed, or what
+    its plot shows, was made by a release whose method was wrong for it."""
+    fn = REGISTRY.get(f"{rec['namespace']}.{rec['function']}")
+    if fn is None or not fn.revision or adata is None:
+        return rec
+    runs = [rec]
+    if fn.key.endswith("_plot"):
+        if rec["status"] not in ("drawn", "invalidated"):
+            return rec
+        plotted = REGISTRY.get(fn.key.removesuffix("_plot"))
+
+        def result_key(made: dict) -> str:
+            default = next(p.schema["default"] for p in plotted.params if p.name == "key_added")
+            return made["params"].get("key_added") or default
+
+        runs = [h for h in history if f"{h['namespace']}.{h['function']}" == plotted.key
+                and h["status"] == "completed" and result_key(h) == result_key(rec)]
+        # An earlier release's figure can be of any of them; a redrawn one is of the last.
+        if fn.key in rec["library_versions"]:
+            runs = runs[-1:]
+        fn = plotted
+    if any(h["status"] == "completed" and fn.key not in h["library_versions"]
+           and fn.earlier_fault(adata, h["params"]) for h in runs):
+        return {**rec, "warning": f"{fn.key} was run by an earlier release and its results can be wrong: the "
+                                  f"method has been corrected since. What was wrong: {fn.documentation}. "
+                                  "Tell the user, and run it again before relying on it."}
+    return rec
+
+
 def _record(sess, job_id: str) -> dict | None:
     rec = sess.find_record(job_id)
     if rec is None:
         return None
-    return {k: v for k, v in rec.items() if k != "_log"}
+    return _with_warning({k: v for k, v in rec.items() if k != "_log"}, _history(sess), _table(sess))
+
+
+def _history(sess) -> list:
+    return list(sess.app_state.get("compute_history", []))
+
+
+def _table(sess):
+    return sess.active_table() if sess.sdata is not None and sess.active_table_key else None
+
+
+def _entries(sess, app_state: dict, kind: str) -> list:
+    history = app_state.get("compute_history", [])
+    return [_with_warning(rec, history, _table(sess)) for rec in app_state.get(kind, [])]
 
 
 def _job_report(sess, job_id: str, status: str) -> dict:
@@ -249,13 +292,13 @@ async def get_session(session_id: str | None = None, history_limit: int = 25) ->
     sess = _sess(session_id)
     state = await read_locked(sess, _mgr().state, sess)
     app_state = state["app_state"]
-    history = app_state.get("compute_history", [])
+    history = _entries(sess, app_state, "compute_history")
     return {
         "summary": state["summary"],
         "fields": state["fields"],
         "queue": state["queue"],
         "displays": app_state.get("displays", []),
-        "plots": app_state.get("plots", []),
+        "plots": _entries(sess, app_state, "plots"),
         "regions": app_state.get("regions", []),
         "compute_history": history[-history_limit:],
         "compute_history_total": len(history),
@@ -471,10 +514,10 @@ async def list_jobs(session_id: str | None = None, limit: int = 30) -> dict:
     agent.bind_agent()
     sess = _sess(session_id)
     state = await read_locked(sess, _mgr().state, sess)
-    history = state["app_state"].get("compute_history", [])
+    history = _entries(sess, state["app_state"], "compute_history")
     return {"queue": state["queue"],
             "compute_history": history[-limit:], "compute_history_total": len(history),
-            "plots": state["app_state"].get("plots", [])}
+            "plots": _entries(sess, state["app_state"], "plots")}
 
 
 @mcp_server.tool()
@@ -535,7 +578,7 @@ async def list_plots(session_id: str | None = None) -> dict:
     state = await read_locked(sess, _mgr().state, sess)
     available = state["figures"]
     plots = [{**p, "figure_available": "png" in available.get(p["id"], {})}
-             for p in state["app_state"].get("plots", [])]
+             for p in _entries(sess, state["app_state"], "plots")]
     return {"plots": plots}
 
 
@@ -567,6 +610,9 @@ async def view_plot(plot_id: str, session_id: str | None = None,
                          % rec.get("status"))
     caption = {"plot_id": plot_id, "function": f"{rec['namespace']}.{rec['function']}",
                "params": rec.get("params", {}), "status": rec.get("status")}
+    warning = _with_warning(rec, _history(sess), _table(sess)).get("warning")
+    if warning:
+        caption["warning"] = warning
     return [Image(data=png, format="png"), _meta_block(caption)]
 
 

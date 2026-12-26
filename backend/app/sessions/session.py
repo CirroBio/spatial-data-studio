@@ -351,6 +351,11 @@ class Session:
     def _enqueue_job(self, entry_id: str, ec: str, descriptor: dict):
         self._jobs[entry_id] = {"kind": ec, "descriptor": descriptor, "status": "queued"}
         fn = self.manager.registry.get(f"{descriptor['namespace']}.{descriptor['function']}")
+        if fn is not None and fn.revision:
+            # Here, not when the record is made: a staged step or a redraw can be an earlier
+            # version's record, run by this one.
+            rec = self._find_record(entry_id, ec)
+            rec["library_versions"] = {**rec["library_versions"], fn.key: fn.revision}
         if fn is not None and fn.read_lane:
             # Extract: run it concurrently on a table snapshot instead of behind the serial
             # mutation queue, so an extract of existing data doesn't wait out a running

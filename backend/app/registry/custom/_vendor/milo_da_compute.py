@@ -239,13 +239,14 @@ def test_da(counts: np.ndarray, condition: np.ndarray, *, prior_count: float = 1
     COMPUTATIONAL APPROACH
         Build a design [intercept, condition]; offset = log(library size per
         sample). Add `prior_count` to counts to stabilize sparse neighborhoods,
-        then fit the NB GLM per neighborhood.
+        scaled to each sample's library size so that it adds the same proportion to
+        every sample, then fit the NB GLM per neighborhood.
 
     Parameters
     ----------
     counts       (M, n_samples) count matrix from count_cells.
     condition    (n_samples,) condition code per SAMPLE (two levels, 0 = reference).
-    prior_count  pseudocount added to every entry to tame extreme fold-changes.
+    prior_count  pseudocount for a sample of average size, to tame extreme fold-changes.
 
     Returns
     -------
@@ -261,7 +262,7 @@ def test_da(counts: np.ndarray, condition: np.ndarray, *, prior_count: float = 1
     libsize = counts.sum(axis=0)                          # libsize = total cells per sample (column sums)
     libsize[libsize == 0] = 1.0                           # guard against empty samples
     offset = np.log(libsize)                              # offset = log library size per sample
-    y_all = counts + prior_count                          # y_all = stabilized counts
+    y_all = counts + prior_count * libsize / libsize.mean()  # y_all = stabilized counts
     M = counts.shape[0]                                   # M = number of neighborhoods
     logFC = np.empty(M)                                   # logFC = per-neighborhood effect sizes
     pval = np.empty(M)                                    # pval = per-neighborhood p-values

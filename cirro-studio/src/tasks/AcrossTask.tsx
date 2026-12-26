@@ -4,12 +4,12 @@
 import { useState } from 'react';
 import { ACROSS_REACH, ACROSS_RINGS } from '../analysis/defaults';
 import { describeError } from '../cirro/session';
-import { coordinateUnit, storeReader } from '../figures/scaleBar';
+import { micronsPerUnit, storeReader } from '../figures/scaleBar';
 import type { AcrossSummary } from '../reports/AcrossReport';
 import { openReport } from '../reports/parts';
 import { keepResult, type KeptTable } from '../reports/store';
 import { storeOf } from '../workbench/workbench';
-import { readNeighborhoods } from './data';
+import { inMicrons, readNeighborhoods } from './data';
 import { ColumnSelect, JobStatus, SampleSelect } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -31,9 +31,10 @@ export default function AcrossTask({ wb, unit, startOn }: TaskProps) {
       const [{ groups, xy, samples: within }, reader] = await job.prepare('Reading the groups and positions', Promise.all([
         readNeighborhoods(handle, column, coords, samples.column ?? '', 1, MAX_GROUPS), storeReader(storeOf(wb.key)),
       ]));
+      const microns = micronsPerUnit(reader, handle);
       const names = groups.categories;
       const n = names.length;
-      const r = await job.run('acrossDistances', { codes: groups.codes, nCategories: n, xy, samples: within?.codes, reach, rings: ACROSS_RINGS });
+      const r = await job.run('acrossDistances', { codes: groups.codes, nCategories: n, xy: inMicrons(xy, microns), samples: within?.codes, reach, rings: ACROSS_RINGS });
       if (!r) return;
       const sizes = names.map(() => 0);
       for (const c of groups.codes) if (c >= 0) sizes[c] += 1;
@@ -44,7 +45,7 @@ export default function AcrossTask({ wb, unit, startOn }: TaskProps) {
         columns: Object.fromEntries(Array.from(r.edges, (_, ring) => [`ring_${ring + 1}`, Float32Array.from(pairs, (_, p) => values[p * ACROSS_RINGS + ring])])),
       });
       const summary: AcrossSummary = {
-        column, groups: names, sizes, edges: Array.from(r.edges), unit: coordinateUnit(reader), spacing: r.spacing, compared: r.compared, measured: r.measured, coords, samples: within?.summary,
+        column, groups: names, sizes, edges: Array.from(r.edges), unit: microns ? 'µm' : null, microns_per_unit: microns, spacing: r.spacing, compared: r.compared, measured: r.measured, coords, samples: within?.summary,
       };
       const kept = await keepResult(wb.key, handle.tableKey, { table: byRing(r.ratio), z: byRing(r.z) }, {
         kind: 'across',
