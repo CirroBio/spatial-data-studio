@@ -1,6 +1,7 @@
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { standaloneSvg } from '../figures/export';
 import { SIGNIFICANCE, Volcano, type VolcanoPoint } from './Volcano';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -46,9 +47,17 @@ it('draws a gene past the axis at its end, marked, and says so', () => {
   expect(x('A1')).toBeGreaterThanOrEqual(x('S179'));
   expect(x('B0')).toBeLessThanOrEqual(x('S0'));
   expect(of('A1').textContent).toContain('log2FC 28.00');
-  expect(at.textContent).toContain('triangles: beyond the axis');
   draw(shared);
   expect(at.textContent).not.toContain('beyond the axis');
+});
+
+it('counts the triangles under the axis, since those of one p-value lie on each other', () => {
+  draw([...shared, ...oneSided]);
+  expect(at.textContent).toContain('20 triangles: beyond the axis');
+  // As the file of a saved figure has it.
+  expect(standaloneSvg(at.querySelector('svg')!)).toContain('20 triangles: beyond the axis');
+  draw([...shared, oneSided[0]]);
+  expect(at.textContent).toContain('1 triangle: beyond the axis');
 });
 
 it('places every gene the axis has room for at its own value', () => {
@@ -63,8 +72,14 @@ it('spans every gene when none is in both groups', () => {
   expect(x('A1') - x('B0')).toBeGreaterThan(WIDTH / 2);
 });
 
-it('counts every gene toward the axis for a difference in mean, which has no such extremes', () => {
+it('counts every gene toward the axis for a difference in mean', () => {
   const lacking = Array.from({ length: 100 }, (_, i) => point(`D${i}`, 2.5, 0.4, 0));
   const { of } = draw([...shared.map((p) => ({ ...p, logfc: p.logfc / 4 })), ...lacking], { ...SIGNIFICANCE, logfc: 0 }, { label: 'Difference', title: 'difference in mean' });
   expect(isBeyond(of('D0'))).toBe(false);
+});
+
+it('draws an outlying difference in mean past the axis too', () => {
+  const { of } = draw([...Array.from({ length: 200 }, (_, i) => point(`S${i}`, (i - 100) / 1000)), point('Far', 9)], { ...SIGNIFICANCE, logfc: 0 }, { label: 'Difference', title: 'difference in mean' });
+  expect(isBeyond(of('Far'))).toBe(true);
+  expect(at.textContent).toContain('1 triangle: beyond the axis');
 });

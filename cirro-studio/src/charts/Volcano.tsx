@@ -2,6 +2,7 @@
 // genes past both thresholds colored by direction, the strongest named. A gene clicks
 // through to the tissue colored by it.
 import { scaleLinear } from 'd3-scale';
+import { plural } from '../app/ui';
 
 // `logfc` holds the size of the difference, whatever `axis` says that is; `fracA` and `fracB`
 // the share of each side's cells that have the gene.
@@ -26,7 +27,8 @@ export function Volcano({ points, cutoffs, axis, width, height, onPick, picked }
   const y = (p: VolcanoPoint) => -Math.log10(Math.max(p.padj, P_FLOOR));
   // The axis spans the bulk of the genes that both sides have: a gene one side lacks has a
   // fold change in the tens, however little the other has, and would squash the rest. A gene
-  // past the axis is a triangle at its end. A difference in mean has no such extremes.
+  // past the axis is a triangle at its end. A gene one side lacks has a difference in mean
+  // like any other's, so there every gene counts.
   const inBoth = cutoffs.logfc ? points.filter((p) => p.fracA > 0 && p.fracB > 0) : points;
   const spread = (inBoth.length ? inBoth : points).map((p) => Math.abs(p.logfc)).filter(Number.isFinite).sort((a, b) => a - b);
   const maxX = Math.max(cutoffs.logfc ? 1.5 : 0, Math.min(spread[spread.length - 1] ?? 0, 1.25 * (spread[Math.floor(spread.length * 0.98)] ?? 0))) || 1.5;
@@ -35,9 +37,10 @@ export function Volcano({ points, cutoffs, axis, width, height, onPick, picked }
   const [, end] = sx.domain();
   const clampX = (v: number) => Math.max(-end, Math.min(end, v));
   const beyond = (p: VolcanoPoint) => Math.abs(p.logfc) > end;
-  const hasBeyond = points.some(beyond);
-  // Room for the line under the axis title that says what a triangle is.
-  const bottom = hasBeyond ? 47 : 34;
+  const nBeyond = points.filter(beyond).length;
+  // Room for the line under the axis title that says what a triangle is, and how many there
+  // are: those of one p-value lie on each other.
+  const bottom = nBeyond ? 47 : 34;
   const sy = scaleLinear().domain([0, maxY]).range([height - bottom, m.top]).nice();
   const up = (p: VolcanoPoint) => p.padj < cutoffs.padj && p.logfc >= cutoffs.logfc;
   const down = (p: VolcanoPoint) => p.padj < cutoffs.padj && p.logfc <= -cutoffs.logfc;
@@ -76,7 +79,7 @@ export function Volcano({ points, cutoffs, axis, width, height, onPick, picked }
       <line x1={sx(cutoffs.logfc)} x2={sx(cutoffs.logfc)} y1={m.top} y2={height - bottom} className="chart-guide" />
       <line x1={sx(-cutoffs.logfc)} x2={sx(-cutoffs.logfc)} y1={m.top} y2={height - bottom} className="chart-guide" />
       <text x={(m.left + width - m.right) / 2} y={height - bottom + 30} textAnchor="middle" className="chart-title">{axis.title}</text>
-      {hasBeyond && <text x={(m.left + width - m.right) / 2} y={height - 4} textAnchor="middle" className="chart-title">triangles: beyond the axis</text>}
+      {nBeyond > 0 && <text x={(m.left + width - m.right) / 2} y={height - 4} textAnchor="middle" className="chart-title">{plural(nBeyond, ['triangle', 'triangles'])}: beyond the axis</text>}
       <text transform={`translate(11,${(m.top + height - bottom) / 2}) rotate(-90)`} textAnchor="middle" className="chart-title">−log10 adjusted p</text>
       {points.map((p) => {
         const isPicked = p.gene === picked;
