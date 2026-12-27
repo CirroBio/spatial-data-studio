@@ -34,7 +34,7 @@ folder (point `?checkpoint=` at the folder with a trailing `/`), such as nf-core
 spatialdata-io output. It finds the table, places the images against the cells, and starts
 on the displays a new session would: the spatial view colored by the first categorical
 column over the first image, and a UMAP (or other embedding) view when the table has one.
-Such a store must be Zarr v3 with consolidated metadata (what spatialdata 0.3 and later
+Such a store must be Zarr v3 with consolidated metadata (what spatialdata 0.6 and later
 write), and its table needs `obsm["spatial"]`; when one of those is missing the viewer
 says which instead of opening an empty view. A store with images and no table at all —
 multiplexed imaging not yet segmented, say — opens on the image alone, with its channel

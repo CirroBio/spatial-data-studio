@@ -432,7 +432,7 @@ async function requireZarrV3Root(store: AsyncReadable): Promise<void> {
   if (await store.get('/.zgroup') ?? await store.get('/.zmetadata')) {
     throw new UnrenderableStoreError(
       'This is a Zarr v2 store, and the viewer reads SpatialData stores written as Zarr v3 '
-      + '(spatialdata 0.3 and later). If it is a SpatialData store, re-save it with a current '
+      + '(spatialdata 0.6 and later). If it is a SpatialData store, re-save it with a current '
       + 'spatialdata to view it.');
   }
   throw new UnrenderableStoreError('This is not a zarr store: it has no zarr.json at its root.');
