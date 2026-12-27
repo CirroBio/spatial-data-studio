@@ -97,6 +97,8 @@ and numbers to `float32` precision, a missing value empty. Gene expression is no
   groups counts in the first. A column with more than 1,000 groups, such as one of cell
   IDs, can't be compared. The report shows the
   volcano beside maps of where the two groups are, and each side's strongest genes.
+  A triangle at the volcano's edge is a gene past the end of its axis, usually one that no
+  cell of one group has; the table and the triangle's tooltip give its number.
 
 Both tests need to know what the values are to say how large a difference is; see
 [Fold changes, or differences in mean](#fold-changes-or-differences-in-mean).
