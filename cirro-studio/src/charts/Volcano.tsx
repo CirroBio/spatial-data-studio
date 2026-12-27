@@ -41,6 +41,10 @@ export function Volcano({ points, cutoffs, axis, width, height, onPick, picked }
   // Room for the line under the axis title that says what a triangle is, and how many there
   // are: those of one p-value lie on each other.
   const bottom = nBeyond ? 47 : 34;
+  const beyondLine = `${plural(nBeyond, ['triangle', 'triangles'])}: beyond the axis`;
+  // Under the middle of the plot, or of the whole picture where the line would run off its right.
+  const plotMiddle = (m.left + width - m.right) / 2;
+  const beyondX = Math.max(width / 2, Math.min(plotMiddle, width - (beyondLine.length * LABEL_CHAR) / 2));
   const sy = scaleLinear().domain([0, maxY]).range([height - bottom, m.top]).nice();
   const up = (p: VolcanoPoint) => p.padj < cutoffs.padj && p.logfc >= cutoffs.logfc;
   const down = (p: VolcanoPoint) => p.padj < cutoffs.padj && p.logfc <= -cutoffs.logfc;
@@ -78,8 +82,8 @@ export function Volcano({ points, cutoffs, axis, width, height, onPick, picked }
       <line x1={m.left} x2={width - m.right} y1={sy(-Math.log10(cutoffs.padj))} y2={sy(-Math.log10(cutoffs.padj))} className="chart-guide" />
       <line x1={sx(cutoffs.logfc)} x2={sx(cutoffs.logfc)} y1={m.top} y2={height - bottom} className="chart-guide" />
       <line x1={sx(-cutoffs.logfc)} x2={sx(-cutoffs.logfc)} y1={m.top} y2={height - bottom} className="chart-guide" />
-      <text x={(m.left + width - m.right) / 2} y={height - bottom + 30} textAnchor="middle" className="chart-title">{axis.title}</text>
-      {nBeyond > 0 && <text x={(m.left + width - m.right) / 2} y={height - 4} textAnchor="middle" className="chart-title">{plural(nBeyond, ['triangle', 'triangles'])}: beyond the axis</text>}
+      <text x={plotMiddle} y={height - bottom + 30} textAnchor="middle" className="chart-title">{axis.title}</text>
+      {nBeyond > 0 && <text x={beyondX} y={height - 4} textAnchor="middle" className="chart-title">{beyondLine}</text>}
       <text transform={`translate(11,${(m.top + height - bottom) / 2}) rotate(-90)`} textAnchor="middle" className="chart-title">−log10 adjusted p</text>
       {points.map((p) => {
         const isPicked = p.gene === picked;

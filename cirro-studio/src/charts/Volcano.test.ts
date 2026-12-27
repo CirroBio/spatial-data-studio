@@ -24,8 +24,8 @@ afterEach(() => {
   at.remove();
 });
 
-function draw(points: VolcanoPoint[], cutoffs = SIGNIFICANCE, axis = LOG2FC) {
-  act(() => root.render(createElement(Volcano, { points, cutoffs, axis, width: WIDTH, height: 400 })));
+function draw(points: VolcanoPoint[], cutoffs = SIGNIFICANCE, axis = LOG2FC, width = WIDTH) {
+  act(() => root.render(createElement(Volcano, { points, cutoffs, axis, width, height: 400 })));
   const of = (gene: string) => [...at.querySelectorAll('title')].find((t) => t.textContent!.startsWith(`${gene}:`))!.parentElement!;
   // A point is a circle, or a triangle moved to its place.
   const x = (gene: string) => Number(of(gene).getAttribute('cx') ?? /translate\(([-\d.]+)/.exec(of(gene).getAttribute('transform')!)![1]);
@@ -58,6 +58,21 @@ it('counts the triangles under the axis, since those of one p-value lie on each 
   expect(standaloneSvg(at.querySelector('svg')!)).toContain('20 triangles: beyond the axis');
   draw([...shared, oneSided[0]]);
   expect(at.textContent).toContain('1 triangle: beyond the axis');
+});
+
+it('keeps the line about the triangles whole in a narrow figure', () => {
+  // The line for 511 triangles is 146 px wide in the chart's font.
+  const HALF = 73;
+  const line = () => Number([...at.querySelectorAll('.chart-title')].find((t) => t.textContent!.includes('beyond the axis'))!.getAttribute('x'));
+  const many = Array.from({ length: 511 }, (_, i) => point(`A${i}`, 28, 0.1, 0));
+  for (const width of [150, 180, 198]) {
+    draw([...shared, ...many], SIGNIFICANCE, LOG2FC, width);
+    expect(line() + HALF).toBeLessThanOrEqual(width);
+    expect(line() - HALF).toBeGreaterThanOrEqual(0);
+  }
+  // With room for it, under the axis title.
+  draw([...shared, ...many]);
+  expect(line()).toBe(Number([...at.querySelectorAll('.chart-title')].find((t) => t.textContent === 'log2 fold change')!.getAttribute('x')));
 });
 
 it('places every gene the axis has room for at its own value', () => {

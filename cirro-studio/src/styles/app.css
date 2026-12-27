@@ -651,7 +651,7 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 .report-next { display: flex; flex-wrap: wrap; gap: var(--sds-space-2) var(--sds-space-3); align-items: center; }
 .report-row { display: flex; gap: var(--sds-space-4); flex-wrap: wrap; align-items: flex-start; }
 .report-thumbs { display: flex; flex-direction: column; gap: var(--sds-space-2); align-items: flex-start; }
-.report-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--sds-space-6); align-items: start; }
+.report-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: var(--sds-space-6); align-items: start; }
 .report-table summary { cursor: pointer; color: var(--sds-color-accent); font-size: var(--sds-text-sm); }
 .report-table[open] summary { margin-bottom: var(--sds-space-2); }
 .field-inline { display: flex; gap: var(--sds-space-2); align-items: center; margin-bottom: var(--sds-space-2); }

@@ -1,5 +1,5 @@
-// Reports reopened after cells moved between the groups they compared, in a dataset of
-// columns held here.
+// Reports reopened after cells moved between the groups they compared, or in a narrower
+// window, in a dataset of columns held here.
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { CheckpointHandle } from '@cirrobio/spatial-viewer';
@@ -52,11 +52,11 @@ afterEach(() => {
   COLUMN.codes = Int32Array.of(0, 0, 0, 1, 1, 1);
 });
 
-async function read(Report: typeof CompareReport, { table, summary }: { table: unknown; summary: Record<string, unknown> }) {
+async function read(Report: typeof CompareReport, { table, summary }: { table: unknown; summary: Record<string, unknown> }, width = 600) {
   const handle = { fields: { n_obs: 6, obs: [], has_x: true }, tableKey: 'table', source: {} } as unknown as CheckpointHandle;
   const props: ReportProps = {
     result: { id: 'r', path: ['r'], meta: { title: '', parameters: { groupby: 'type' }, summary } } as unknown as KeptResult,
-    table: table as DataFrame, wb: { key: 'k', handle, dataVersions: {}, changes: [] } as unknown as Workbench, handle, unit: 'cell', width: 600,
+    table: table as DataFrame, wb: { key: 'k', handle, dataVersions: {}, changes: [] } as unknown as Workbench, handle, unit: 'cell', width,
   };
   await act(async () => root.render(createElement(Report, props)));
   return at.textContent!;
@@ -76,4 +76,22 @@ it('says which groups of an earlier version\'s report had one cell', async () =>
   const text = await read(MarkersReport, { ...markers, summary: { ...markers.summary, sizes: [1, 5] } });
   expect(text).toMatch(/tested groups of one cell: Stroma\./);
   expect(text).not.toContain('changed since this ran');
+});
+
+it('says why a comparison has no volcano where there is no room for one, and offers nothing of it', async () => {
+  const volcano = () => at.querySelector('[aria-label="Volcano plot"]');
+  const NEEDS_ROOM = 'The volcano needs more room';
+  const wide = await read(CompareReport, compare, 391);
+  expect(volcano()).not.toBeNull();
+  expect(wide).toContain('Pick a gene to map it');
+  expect(wide).toContain('Save the volcano as a figure');
+  expect(wide).not.toContain(NEEDS_ROOM);
+  const narrow = await read(CompareReport, compare, 390);
+  expect(volcano()).toBeNull();
+  expect(narrow).toContain(NEEDS_ROOM);
+  expect(narrow).not.toContain('Right of zero');
+  expect(narrow).not.toContain('Pick a gene to map it');
+  expect(narrow).not.toContain('Save the volcano as a figure');
+  // What the p-values leave out holds for the lists and the table too.
+  expect(narrow).toContain('counts each cell as independent');
 });

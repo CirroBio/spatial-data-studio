@@ -98,6 +98,7 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
     { key: 'fracB', label: effect.detects ? b.label : `Above zero, ${b.label}`, format: FORMATS.pct },
   ];
   const volcanoW = Math.min(640, width - THUMB_W - 40);
+  const hasVolcano = volcanoW > 200;
   const thumbs: { label: string; paint: Paint | null }[] = [
     { label: `Where ${a.label} is`, paint: sides ? { kind: 'group', member: (c) => sides[c] === 1, color: SIDE_COLORS[0] } : null },
     { label: `Where ${b.label} is`, paint: sides ? { kind: 'group', member: (c) => sides[c] === 2, color: SIDE_COLORS[1] } : null },
@@ -114,8 +115,8 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
         { label: `Higher in ${b.label}`, value: higher[1].length },
       ]} />
       <Section title="Every gene"
-        note={`Right of zero, higher in ${a.label}; left, higher in ${b.label}. Higher up, more certain. Pick a gene to map it. ${cellsNotIndependent(unit)}`}
-        actions={(
+        note={`${hasVolcano ? `Right of zero, higher in ${a.label}; left, higher in ${b.label}. Higher up, more certain. Pick a gene to map it. ` : ''}${cellsNotIndependent(unit)}`}
+        actions={hasVolcano && (
           <button type="button" className="button button-small" disabled={figure !== null} onClick={() => void saveFigure()}>
             {figure === 'saved' ? 'Saved as a figure' : 'Save the volcano as a figure'}
           </button>
@@ -127,12 +128,12 @@ export default function CompareReport({ result, table, wb, handle, unit, width }
         )}
         {problem && <p className="notice notice-danger">{problem}</p>}
         <div className="report-row">
-          {volcanoW > 200 && (
+          {hasVolcano ? (
             <div className="task-chart" style={{ width: volcanoW }}>
               <Volcano points={tests} cutoffs={{ ...cutoffs, logfc: effect.cutoff, labels: SIGNIFICANCE.labels }} axis={effect} width={volcanoW - 2} height={Math.round(volcanoW * 0.7)}
                 onPick={setPicked} picked={picked} />
             </div>
-          )}
+          ) : <p className="notice">The volcano needs more room: close Tasks or widen the window.</p>}
           {tissue && (
             <div className="report-thumbs">
               {thumbs.map((t) => t.paint && (

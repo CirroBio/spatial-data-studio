@@ -105,7 +105,8 @@ and numbers to `float32` precision, a missing value empty. Gene expression is no
   most are genes that no cell of one group has, but a gene that both groups have can be one
   too. With differences in mean, it is a gene whose difference is far larger than the rest.
   Triangles with the same p-value lie on each other, so the line under the axis says how
-  many there are. The table and a triangle's tooltip give the gene's own value.
+  many there are. The table and a triangle's tooltip give the gene's own value. Where the
+  report is too narrow for the volcano, it says so: close **Tasks** or widen the window.
 
 Both tests need to know what the values are to say how large a difference is; see
 [Fold changes, or differences in mean](#fold-changes-or-differences-in-mean).
