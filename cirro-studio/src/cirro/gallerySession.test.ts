@@ -33,11 +33,12 @@ const ANSWERS: Record<string, unknown> = {
 const launchedWith = (params: Record<string, string>) =>
   ({ ...CONTEXT, launch: { link: 'https://gallery.example.org/', params } }) as Context;
 
-function fakeGallery(context: Context = CONTEXT) {
+function fakeGallery(context: Context = CONTEXT, projects?: { id: string; canWrite?: boolean | null }[]) {
   const requests: { method: string; path: string }[] = [];
   const gallery: GalleryHost = {
     call: async <T>(method: string, params: Record<string, unknown> = {}): Promise<T> => {
       if (method === 'context') return context as T;
+      if (method === 'listProjects' && projects) return { items: projects, cursor: null } as T;
       if (method !== 'api.request') throw new Error(`unexpected ${method}`);
       const { method: verb, path } = params as { method: string; path: string };
       requests.push({ method: verb, path });
@@ -69,9 +70,21 @@ describe('gallerySession', () => {
       signOut: null,
       gallery,
     });
-    // Roles come from users.*, which the gallery refuses: none are asked for.
-    expect(await session.projectAccess()).toEqual(new Map());
     expect(requests).toEqual([{ method: 'GET', path: '/info' }]);
+  });
+
+  it('is read-only in a project the user can only view, which may be writable where the gallery doesn\'t know', async () => {
+    const { gallery } = fakeGallery(CONTEXT, [{ id: PROJECT, canWrite: false }, { id: 'mine', canWrite: true }, { id: 'unknown', canWrite: null }, { id: 'older-gallery' }]);
+    const { session } = await gallerySession(gallery);
+    const access = await session.projectAccess();
+    expect(access.get(PROJECT)).toBe('read');
+    expect(['mine', 'unknown', 'older-gallery'].map((id) => access.get(id) ?? 'write')).toEqual(['write', 'write', 'write']);
+    expect(session.openProject({ id: PROJECT, name: 'Pipeline Development', access: access.get(PROJECT)! }).saveTarget).toBe('this browser');
+  });
+
+  it('counts projects as writable when the gallery can\'t list them', async () => {
+    const { session } = await gallerySession(fakeGallery().gallery);
+    expect(await session.projectAccess()).toEqual(new Map());
   });
 
   it('is read-only on public data, where nobody is signed in and nothing has a page in Cirro', async () => {

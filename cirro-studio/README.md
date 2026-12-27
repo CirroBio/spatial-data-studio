@@ -308,9 +308,12 @@ What changes inside the gallery:
   after the first version saved there this visit, so opening a project never asks to
   change it. Until then nothing is written, and the next visit finds it again.
 - **Workspaces.** Opening one asks the gallery's `openWorkspace`, which connects itself.
-- **Left out.** The gallery refuses `users.*`, so every project counts as writable until
-  a save is refused, and the user is named by username only. There is no logging out:
-  the gallery owns the sign-in.
+- **Roles.** The gallery refuses `users.*`, where roles are read, but its `listProjects`
+  says which projects the user can only view: those are read-only (`projectAccess`), so
+  nothing that would change them is offered. One whose role the gallery doesn't know, or
+  any in a gallery too old to say, counts as writable until a save is refused.
+- **Left out.** The user is named by username only. There is no logging out: the gallery
+  owns the sign-in.
 - **Public data.** The gallery can open the app on a publication, with nobody signed in:
   its context says `user.loggedIn: false` and gives `''` as the tenant's address. The
   session's `signedIn` is then false. Its projects are read-only (`projectAccess`), so
