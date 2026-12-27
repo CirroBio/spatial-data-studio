@@ -456,6 +456,8 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 }
 .task-panel-head h2 { font-size: var(--sds-text-lg); }
 .task-body { display: grid; gap: var(--sds-space-3); align-content: start; }
+/* A run button can name a column, however long, and would widen the panel past the drawer. */
+.task-body > .button { white-space: normal; overflow-wrap: anywhere; }
 .field-list { list-style: none; margin: 0; padding: 0; display: grid; }
 .field-row { display: grid; grid-template-columns: 1fr auto; gap: 2px var(--sds-space-2); padding: 6px 0; border-bottom: 1px solid var(--sds-color-border); font-size: var(--sds-text-sm); }
 .field-name { font-weight: var(--sds-weight-medium); overflow-wrap: anywhere; }
