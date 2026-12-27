@@ -135,6 +135,7 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
   color: var(--sds-color-text-muted); font-size: var(--sds-text-xs); white-space: nowrap;
   border: 1px solid var(--sds-color-border); border-radius: 999px; padding: 1px 8px; flex: none;
 }
+.shell-breadcrumb .shell-access { flex: none; }
 .shell-access > .topbar-button:hover { color: var(--sds-color-text); border-color: var(--sds-color-text-muted); }
 .shell-access-panel { width: 300px; padding: var(--sds-space-3); display: grid; gap: var(--sds-space-2); font-size: var(--sds-text-sm); white-space: normal; }
 .shell-access-panel .button { justify-self: start; }
