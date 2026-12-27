@@ -22,7 +22,7 @@ const P_FLOOR = 1e-300;
 export function Volcano({ points, cutoffs, axis, width, height, onPick, picked }: {
   points: VolcanoPoint[]; cutoffs: VolcanoCutoffs; axis: { label: string; title: string }; width: number; height: number; onPick?: (gene: string) => void; picked?: string | null;
 }) {
-  const m = { top: 20, right: 12, bottom: 34, left: 42 };
+  const m = { top: 20, right: 12, left: 42 };
   const y = (p: VolcanoPoint) => -Math.log10(Math.max(p.padj, P_FLOOR));
   // The axis spans the bulk of the genes that both sides have: a gene one side lacks has a
   // fold change in the tens, however little the other has, and would squash the rest. A gene
@@ -35,7 +35,10 @@ export function Volcano({ points, cutoffs, axis, width, height, onPick, picked }
   const [, end] = sx.domain();
   const clampX = (v: number) => Math.max(-end, Math.min(end, v));
   const beyond = (p: VolcanoPoint) => Math.abs(p.logfc) > end;
-  const sy = scaleLinear().domain([0, maxY]).range([height - m.bottom, m.top]).nice();
+  const hasBeyond = points.some(beyond);
+  // Room for the line under the axis title that says what a triangle is.
+  const bottom = hasBeyond ? 47 : 34;
+  const sy = scaleLinear().domain([0, maxY]).range([height - bottom, m.top]).nice();
   const up = (p: VolcanoPoint) => p.padj < cutoffs.padj && p.logfc >= cutoffs.logfc;
   const down = (p: VolcanoPoint) => p.padj < cutoffs.padj && p.logfc <= -cutoffs.logfc;
   // The strongest genes are named first, on the side away from the center unless that runs
@@ -57,8 +60,8 @@ export function Volcano({ points, cutoffs, axis, width, height, onPick, picked }
     <svg width={width} height={height} className="chart" role="img" aria-label="Volcano plot">
       {sx.ticks(6).map((t) => (
         <g key={`x${t}`}>
-          <line x1={sx(t)} x2={sx(t)} y1={height - m.bottom} y2={height - m.bottom + 4} className="chart-axis" />
-          <text x={sx(t)} y={height - m.bottom + 15} textAnchor="middle" className="chart-tick">{t}</text>
+          <line x1={sx(t)} x2={sx(t)} y1={height - bottom} y2={height - bottom + 4} className="chart-axis" />
+          <text x={sx(t)} y={height - bottom + 15} textAnchor="middle" className="chart-tick">{t}</text>
         </g>
       ))}
       {sy.ticks(5).map((t) => (
@@ -67,13 +70,14 @@ export function Volcano({ points, cutoffs, axis, width, height, onPick, picked }
           <text x={m.left - 7} y={sy(t) + 3} textAnchor="end" className="chart-tick">{t}</text>
         </g>
       ))}
-      <line x1={m.left} x2={width - m.right} y1={height - m.bottom} y2={height - m.bottom} className="chart-axis" />
-      <line x1={m.left} x2={m.left} y1={m.top} y2={height - m.bottom} className="chart-axis" />
+      <line x1={m.left} x2={width - m.right} y1={height - bottom} y2={height - bottom} className="chart-axis" />
+      <line x1={m.left} x2={m.left} y1={m.top} y2={height - bottom} className="chart-axis" />
       <line x1={m.left} x2={width - m.right} y1={sy(-Math.log10(cutoffs.padj))} y2={sy(-Math.log10(cutoffs.padj))} className="chart-guide" />
-      <line x1={sx(cutoffs.logfc)} x2={sx(cutoffs.logfc)} y1={m.top} y2={height - m.bottom} className="chart-guide" />
-      <line x1={sx(-cutoffs.logfc)} x2={sx(-cutoffs.logfc)} y1={m.top} y2={height - m.bottom} className="chart-guide" />
-      <text x={(m.left + width - m.right) / 2} y={height - 4} textAnchor="middle" className="chart-title">{points.some(beyond) ? `${axis.title} (triangles: beyond the axis)` : axis.title}</text>
-      <text transform={`translate(11,${(m.top + height - m.bottom) / 2}) rotate(-90)`} textAnchor="middle" className="chart-title">−log10 adjusted p</text>
+      <line x1={sx(cutoffs.logfc)} x2={sx(cutoffs.logfc)} y1={m.top} y2={height - bottom} className="chart-guide" />
+      <line x1={sx(-cutoffs.logfc)} x2={sx(-cutoffs.logfc)} y1={m.top} y2={height - bottom} className="chart-guide" />
+      <text x={(m.left + width - m.right) / 2} y={height - bottom + 30} textAnchor="middle" className="chart-title">{axis.title}</text>
+      {hasBeyond && <text x={(m.left + width - m.right) / 2} y={height - 4} textAnchor="middle" className="chart-title">triangles: beyond the axis</text>}
+      <text transform={`translate(11,${(m.top + height - bottom) / 2}) rotate(-90)`} textAnchor="middle" className="chart-title">−log10 adjusted p</text>
       {points.map((p) => {
         const isPicked = p.gene === picked;
         const mark = {
