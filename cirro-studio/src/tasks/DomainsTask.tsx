@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { DOMAIN_WEIGHT, SPATIAL_NEIGHBOURS } from '../analysis/defaults';
 import { describeError } from '../cirro/session';
 import { keepClusters } from './clusters';
-import { freeName, keepGraph, readCoords, readForGraph, readSamples } from './data';
+import { freeName, keepGraph, readCoords, readForGraph, readSamples, runLabel } from './data';
 import { JobStatus, NeighborCount, ResolutionField, SampleSelect } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -69,7 +69,7 @@ export default function DomainsTask({ wb, unit }: TaskProps) {
       <label className="field"><span>Column</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
       <JobStatus job={job} label="Finding domains" />
       {problem && <p className="notice notice-danger">{problem}</p>}
-      <button type="button" className="button button-primary" disabled={samples.column === null || !name.trim() || job.running} onClick={() => void run()}>Find domains</button>
+      <button type="button" className="button button-primary" disabled={samples.column === null || !name.trim() || job.running} onClick={() => void run()}>{runLabel('Find domains', name, taken)}</button>
     </div>
   );
 }

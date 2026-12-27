@@ -8,7 +8,7 @@ import { describeError } from '../cirro/session';
 import { showEmbedding, useDisplays } from '../item/displayState';
 import { applyEdit } from '../workbench/workbench';
 import { keepClusters } from './clusters';
-import { freeName, keepGraph, readForGraph } from './data';
+import { freeName, keepGraph, readForGraph, runLabel } from './data';
 import { JobStatus, ResolutionField } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -73,7 +73,7 @@ export default function ClusterTask({ wb, unit }: TaskProps) {
       <JobStatus job={job} label="Clustering" />
       {problem && <p className="notice notice-danger">{problem}</p>}
       <button type="button" className="button button-primary" disabled={job.running || !name.trim()} onClick={() => void run()}>
-        {taken.includes(name.trim()) ? `Find clusters, replacing “${name.trim()}”` : 'Find clusters'}
+        {runLabel('Find clusters', name, taken)}
       </button>
     </div>
   );

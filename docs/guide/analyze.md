@@ -6,6 +6,10 @@ compute it. What it makes is kept with the data: in the
 [unsaved changes](glossary.md#unsaved-changes) until you
 [save a version](cirro.md#save-a-version), then in the version.
 
+**Find clusters**, **Local quality check**, **Spatial domains** and **Cellular niches** write a
+column, and suggest a name the cells don't have yet. Give one they have and the button says
+that the run replaces it, in your unsaved changes and then in the version you save.
+
 ## The analyses
 
 The drawer groups them by the question they answer. Click a group's name to fold it away;
