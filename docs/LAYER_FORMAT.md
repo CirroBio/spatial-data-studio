@@ -5,8 +5,9 @@ A **version** of a SpatialData store is saved as only what changed. The web app
 column, an embedding, an analysis result, a figure, or a deletion. The store itself is
 never copied. A version names the version (or store) it sits on, so a chain of them —
 a *stack* — reads as one store whose top is the newest version. This file specifies the
-format; the writer is `cirro-studio/src/stack/`, and `backend/app/persistence/sds_layers.py`
-reads it from Python. An Analysis Workspace opens a version through that reader (see
+format; the writer is `cirro-studio/src/stack/`, the browser's reader is
+`packages/viewer/src/stack/`, and `backend/app/persistence/sds_layers.py` reads it from
+Python. An Analysis Workspace opens a version through that reader (see
 [In an Analysis Workspace](#in-an-analysis-workspace)).
 
 The design borrows from container image layers. Each layer holds the objects it adds or
@@ -95,9 +96,15 @@ the user can see.
 
    If no version answers, read the key from the base.
 
-That is the whole reader. `LayeredStore` in `cirro-studio/src/stack/layeredStore.ts`
+That is the whole reader. `LayeredStore` in `packages/viewer/src/stack/layeredStore.ts`
 implements it as a zarrita store, and `StackStore` in `sds_layers.py` as a zarr-python 3
 store.
+
+The embeddable viewer opens a version by the address of its `layer.json`
+(`packages/viewer/src/stack/versionUrl.ts`). It has no project to ask, so it looks for each
+dataset of the stack beside the version's own, in a folder named by its ID and laid out the
+same way: `<datasets>/<id>/data/<path>`, or `<datasets>/<id>/<path>` when the version's
+`layer.json` is not under `data/`.
 
 ## What a writer must keep consistent
 

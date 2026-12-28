@@ -1,7 +1,7 @@
 // What scanning a dataset found, in the form the project's catalog keeps it: one record
 // per dataset, and one row per item when the catalog is a Cirro sheet (so the sheet is
 // readable on its own, in Cirro's Data Studio or SQL).
-import type { LayerManifest } from '../stack/manifest';
+import type { LayerManifest } from '@cirrobio/spatial-viewer';
 import { RUN_TYPES, type DatasetContents } from './discover';
 
 // A saved version's manifest without its object list: what the catalog needs to place it.

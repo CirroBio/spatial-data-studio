@@ -4,7 +4,7 @@
 // in it is listed. Versions saved on it stay in this browser (browserStore.ts), filed
 // under the project they were made in: the same files a Cirro dataset would hold.
 import type { AsyncReadable } from '@zarrita/storage';
-import { parseManifest } from '../stack/manifest';
+import { parseManifest } from '@cirrobio/spatial-viewer';
 import { browserFile, browserListing, browserRecord, listBrowserDatasets, saveInBrowser, type BrowserDataset } from './browserStore';
 import type { Collection, NewVersion, PipelineLink, UploadType } from './collection';
 import { datasetContents, type ListedFile } from './discover';

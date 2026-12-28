@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildLibrary } from '../app/library';
 import { creditOf } from '../cirro/cirro-publication';
 import { itemKey, type DatasetRecord, type StoreItem, type VersionItem } from '../data/model';
-import { datasetRef } from '../stack/cirroRef';
+import { datasetRef } from '@cirrobio/spatial-viewer';
 import { labelLines, stageNodes, userTags } from './nodes';
 
 describe('labelLines', () => {

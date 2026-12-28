@@ -4,6 +4,7 @@
 //    chunk is a contiguous byte span, and `ZipRangeStore` pulls the central directory once
 //    and range-reads entries after that;
 //  - a `.zarr/` folder, one object per key (`folderStore`).
+// A saved version's `layer.json` opens as the stack of its overlay over either (`stack/`).
 // Either may be an app-saved checkpoint (with the `viewer/` sidecar) or a plain
 // SpatialData store, whose sidecar is derived instead (`plainSpatialData`).
 //
@@ -32,6 +33,7 @@ import type { ShapeIndexEntry, ShapeReader } from './parquetShapes';
 import type { DataSource, ElementInventory, ImageLoader, LocalCategorical } from './types';
 import { estimateNonzerosThrough, readDenseMatrixLayout, readMatrixThrough, type Port } from './expressionMatrix';
 import { type FolderAccess, HostSignedFolderStore } from './folderStore';
+import { isVersionUrl, openVersionUrl } from '../stack/versionUrl';
 import { readGroupAttrs, readTyped, readValues, type Root } from './zarrRead';
 import { TailReader, ZipRangeStore, type RangeReadOptions } from './zipStore';
 import {
@@ -384,6 +386,7 @@ export async function openZarrStore(
   target: string | File, refreshUrl?: CheckpointUrlRefresher, folder?: FolderAccess,
 ): Promise<Required<AsyncReadable>> {
   if (typeof target !== 'string') return new ZipRangeStore(new BlobReader(target));
+  if (isVersionUrl(target)) return openVersionUrl(target, openZarrStore);
   if (!isFolderUrl(target)) return new ZipRangeStore(new TailReader(new RangeGetReader(target, refreshUrl)));
   return limitRequests(retryReads(folder ? await HostSignedFolderStore.open(folder) : new FetchStore(target)));
 }
@@ -439,7 +442,8 @@ async function requireZarrV3Root(store: AsyncReadable): Promise<void> {
 }
 
 /** Open a SpatialData store for reading. `target` is a `blob:`/`http(s):` URL — of a
- * `.zarr.zip`, or of a `.zarr/` folder when its path ends in `/` — or a File the user
+ * `.zarr.zip`, of a `.zarr/` folder when its path ends in `/`, or of a saved version's
+ * `layer.json` (`stack/versionUrl`) — or a File the user
  * picked (which `file://` pages need — range GETs don't work there). `refreshUrl`
  * re-signs an expiring zip URL mid-session; a File needs none. `folder` reads a folder
  * whose objects must each be signed (an embed host's S3 bucket); without it a folder URL

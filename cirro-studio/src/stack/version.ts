@@ -1,10 +1,10 @@
 // A draft turned into the files of a saved version: `layer.json` plus each object the
 // draft holds, under `overlay/` at its store key.
 import { APP_ID, APP_VERSION } from '../app/appInfo';
-import type { MemoryLayer } from './layeredStore';
 import {
-  LAYER_FORMAT, LAYER_FORMAT_VERSION, LAYER_MANIFEST, OVERLAY_DIR, type Change, type LayerManifest,
-} from './manifest';
+  LAYER_FORMAT, LAYER_FORMAT_VERSION, LAYER_MANIFEST, OVERLAY_DIR, type Change,
+  type LayerManifest, type MemoryLayer,
+} from '@cirrobio/spatial-viewer';
 import { encodeJson } from './zarrWrite';
 
 export interface VersionInfo {

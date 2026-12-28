@@ -11,7 +11,7 @@ import { datasetContents } from '../data/discover';
 import { FOLDER_PREFIX, type DatasetRecord } from '../data/model';
 import { summarizeVersion, type ScanRecord } from '../data/scan';
 import { mapLimit } from '../lib/async';
-import { parseManifest } from '../stack/manifest';
+import { parseManifest } from '@cirrobio/spatial-viewer';
 import { browserFallback, openCatalog, type CatalogCache } from './catalogSheet';
 import { DatasetReader, datasetRecord } from './datasetReader';
 import { addProvenanceNote, withAppTag } from './provenance';

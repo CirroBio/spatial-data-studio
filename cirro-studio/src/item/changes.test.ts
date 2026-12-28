@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Change } from '../stack/manifest';
+import type { Change } from '@cirrobio/spatial-viewer';
 import { importedFrom, suggestTitle } from './changes';
 
 const groups = (column: string): Change => ({ op: 'set-obs', table: 't', column, kind: 'categorical', note: 'Leiden, resolution 1' });

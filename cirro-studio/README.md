@@ -121,8 +121,8 @@ src/data/           the Collection interface both sources implement, discovery o
                     visitor's list, publicProjects.ts; one opened, publicProject.ts, read
                     from a publication or an index.json folder, indexFolder.ts) and
                     browser storage (idb.ts)
-src/stack/          the version format: Cirro references, the Zarr v3 writer, the layered
-                    store, the AnnData editor, layer.json, and opening a stack
+src/stack/          writing a version: the Zarr v3 writer, the AnnData editor and the
+                    version's files. Reading one is the viewer's (packages/viewer/src/stack/)
 src/workbench/      an opened stack: its draft, edits into it, reopening, saving. Tabs share
                     the stored draft: each edit, save or discard takes a Web Lock for the
                     dataset and first takes up what another tab stored

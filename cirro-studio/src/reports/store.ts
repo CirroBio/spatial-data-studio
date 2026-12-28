@@ -9,7 +9,7 @@ import type { GeneTest } from '../analysis/rankGenes';
 import { APP_ID, APP_VERSION } from '../app/appInfo';
 import { childNames, newId, readEach, readString, type Kept } from '../figures/spec';
 import type { DataFrameColumn } from '../stack/editor';
-import { RESULTS, UNS_ROOT } from '../stack/manifest';
+import { RESULTS, UNS_ROOT } from '@cirrobio/spatial-viewer';
 import { applyEdit } from '../workbench/workbench';
 
 // The analyses with a report: each analysis task's, and the Composition view's.

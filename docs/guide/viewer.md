@@ -107,7 +107,7 @@ Without a frame, one script and one element put the section straight into a page
 
 ```html
 <script type="module"
-  src="https://cdn.jsdelivr.net/npm/@cirrobio/spatial-viewer@1.22.1/dist/element/cirro-spatial-viewer.js"></script>
+  src="https://cdn.jsdelivr.net/npm/@cirrobio/spatial-viewer@1.23.0/dist/element/cirro-spatial-viewer.js"></script>
 
 <cirro-spatial-viewer url="https://example.org/run.sdata.zarr.zip" style="height: 600px"></cirro-spatial-viewer>
 ```
@@ -116,6 +116,10 @@ It shows the canvas alone: people can pan, zoom, point at a cell to see its grou
 groups in the legend, but there is no settings panel. The page can choose how the section
 first looks, change it later, and hear when someone moves the view. As with the frame, a
 file on another site needs that site to allow it (CORS).
+
+The address can also be that of the `layer.json` of a version saved in the web app. The
+viewer then shows that version, and reads what it didn't change from the section it was made
+from, so both have to be published.
 
 A React app can use the same viewer as a component, from the npm package
 `@cirrobio/spatial-viewer`, which is under the MIT license. The

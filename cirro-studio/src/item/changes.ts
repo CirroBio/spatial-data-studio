@@ -1,4 +1,4 @@
-import type { Change } from '../stack/manifest';
+import type { Change } from '@cirrobio/spatial-viewer';
 
 // The note on a column imported from a file, which the history shows after it.
 const IMPORTED_FROM = 'from ';

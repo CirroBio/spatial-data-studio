@@ -162,6 +162,8 @@ packages/viewer/  @cirrobio/spatial-viewer — the deck.gl canvases and the chec
                   (a plain store's file has none, and is read whole once instead);
                   parquetAnnotations.ts reads the `annotations` shapes element whole and
                   decodes it the way transport/annotations.py serves it
+  src/stack/      reading a saved version (docs/LAYER_FORMAT.md): layer.json, Cirro
+                  references and the layered store; versionUrl.ts opens one by its address
   src/types.ts    the display model (DisplaySpec/DisplayEncoding/SessionFields/ImageInfo)
   src/defaults.ts the fallbacks the canvases apply for absent encoding fields, exported so
                   a host that authors a display agrees with what will actually render
@@ -178,8 +180,8 @@ frontend/   React + TS + Vite + Tailwind SPA around that canvas (an npm workspac
                   canvas' `controls` slot
 cirro-studio/  the web app: a front-end-only OAuth app over the same viewer library
             (an npm workspace too). See cirro-studio/README.md for its layout
-  src/stack/      the version format — the Zarr v3 writer, the layered store, the AnnData
-                  editor, layer.json (docs/LAYER_FORMAT.md)
+  src/stack/      writing a version (docs/LAYER_FORMAT.md): the Zarr v3 writer, the
+                  AnnData editor and a version's files
   src/analysis/   the in-browser analyses (Wilcoxon, PCA/kNN/Leiden, UMAP,
                   spatial domains, Moran's I, neighborhood enrichment, pairs across
                   distances, niches, distance to a region, local quality, gene scores),
@@ -261,7 +263,7 @@ Component-level notes: [`backend/README.md`](backend/README.md),
 | Change how a reader param is classified as a folder/file/value input | `backend/app/registry/reader_paths.py` (`path_kind` + the absolute/relative path sets, shared with `sessions/manager.py` validation) | [docs/CONTRACT.md](docs/CONTRACT.md) |
 | Change how a snapshot figure renders or what it embeds | `backend/app/snapshots.py` (render + metadata) + `frontend/src/components/SnapshotExportModal.tsx` (framing/output) + `frontend/src/components/SnapshotBrowser.tsx` (gallery) | [DESIGN.md](DESIGN.md) §14 |
 | Change Cirro upload | `backend/app/cirro.py` (client + bundle + `UploadQueue`) + `backend/app/routers/cirro.py` (routes) + `frontend/src/components/CirroUploadDialog.tsx` | [DESIGN.md](DESIGN.md) §15 |
-| Change the web app's version format (layer.json, the overlay, how a stack is read) | `cirro-studio/src/stack/` (`manifest.ts`, `layeredStore.ts`, `editor.ts`, `zarrWrite.ts`) + `backend/app/persistence/sds_layers.py` (the Python reader, which the Studio also opens versions through) + [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) in the same commit; `src/stack/python.test.ts` reads a written stack back with anndata, and `test_e2e.run_version_flow` opens a hand-written one in the Studio | [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) |
+| Change the web app's version format (layer.json, the overlay, how a stack is read) | `packages/viewer/src/stack/` (reading: `manifest.ts`, `layeredStore.ts`, `openStack.ts`, `versionUrl.ts`) + `cirro-studio/src/stack/` (writing: `editor.ts`, `zarrWrite.ts`) + `backend/app/persistence/sds_layers.py` (the Python reader, which the Studio also opens versions through) + [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) in the same commit; `src/stack/python.test.ts` reads a written stack back with anndata, and `test_e2e.run_version_flow` opens a hand-written one in the Studio | [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) |
 | Change how the web app imports a table of cells (Import annotations: the file parser, matching rows to cells, the column kinds, the cell table it downloads) | `cirro-studio/src/tasks/ImportTask.tsx` (the panel) + `importTable.ts` (kinds, matching, building the column, `cellTableCsv` for the download; `importTable.test.ts`) + `parseDelimited` in `src/reports/csv.ts` (`csv.test.ts`); the cells' names through `readCellLabels` in `packages/viewer/src/data/checkpointSource.ts`; a new column kind in `src/stack/editor.ts` (`ObsColumn`) and `manifest.ts` (`set-obs` `kind`) with [docs/LAYER_FORMAT.md](docs/LAYER_FORMAT.md) | [docs/guide/analyze.md](docs/guide/analyze.md) |
 | Change an analysis the web app runs in the browser | `cirro-studio/src/analysis/` (the method + its test), `ops.ts` (the worker's operation table), `blocks.ts` (the per-gene tests, a block of genes to a worker and a few at a time, over a held matrix or one too large to hold, and the adjustment of their p-values over every gene; `blocks.test.ts` holds each to its whole-matrix result), `tasks/data.ts` (the one store whose matrix, blocks and clustering graph are kept between runs) and `defaults.ts` (the parameters a panel records in a version's provenance); its panel in `cirro-studio/src/tasks/`, listed in `TASKS` in `TaskList.tsx` under one of its `GROUPS` (with the kind of report it keeps); the number of neighbors and the samples the neighbor analyses share are kept per store in `tasks/useSpatialTask.ts` | [cirro-studio/README.md](cirro-studio/README.md) |
 | Change the web app's cell filter, or which analyses keep to it | `cirro-studio/src/item/cellFilter.ts` (one filter per opened dataset: the cells it keeps, its words in a result, tested in `cellFilter.test.ts`) + `FilterControl.tsx` (the control on the views bar) + `src/app/GroupChecklist.tsx` (the groups to tick, also in Compare groups). `LensCanvas.tsx` hides the other cells through the host's `hiddenCells`, `selection.ts` leaves them out of a drawn selection, and a task marked `filtered` in `src/tasks/TaskList.tsx` must take `filterMask` in its run and keep `filterRecord` in its result; `src/tasks/filtered.test.ts` runs each panel under a filter | [docs/guide/look-at-a-section.md](docs/guide/look-at-a-section.md#show-only-some-cells) |
@@ -1076,7 +1078,8 @@ is the first suspect.
 - `npm run test -w spatial-data-studio-frontend` — the frontend's unit tests and the
   canvas library's (vitest; `frontend/vite.config.ts` includes
   `../packages/viewer/src/**/*.test.ts`): among them the checkpoint reader's zip reads
-  (`zipStore.test.ts`, `rangeReader.test.ts`) and the whole-matrix read from each layout
+  (`zipStore.test.ts`, `rangeReader.test.ts`), a saved version opened by its address
+  (`stack/versionUrl.test.ts`) and the whole-matrix read from each layout
   `X` may be held in, or of a range of a dense one's genes, through the page/worker split
   it runs under (`expressionMatrix.test.ts`).
 - `cd frontend && npm run check:tours` — static guard that every guided-tour anchor

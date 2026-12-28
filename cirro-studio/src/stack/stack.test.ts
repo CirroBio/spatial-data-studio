@@ -3,10 +3,11 @@ import { resolve } from 'node:path';
 import ZipFileStore from '@zarrita/storage/zip';
 import * as zarr from 'zarrita';
 import { describe, expect, it } from 'vitest';
-import { openCheckpointStore } from '@cirrobio/spatial-viewer';
-import { datasetRef, parseCirroRef } from './cirroRef';
+import {
+  CACHE_BUDGET_BYTES, CACHE_MAX_OBJECT_BYTES, CachedStore, datasetRef, LayeredStore, MemoryLayer,
+  openCheckpointStore, parseCirroRef, SavedLayer,
+} from '@cirrobio/spatial-viewer';
 import { StackEditor } from './editor';
-import { CACHE_BUDGET_BYTES, CACHE_MAX_OBJECT_BYTES, CachedStore, LayeredStore, MemoryLayer, SavedLayer } from './layeredStore';
 import { decodeJson, encodeVlenUtf8 } from './zarrWrite';
 
 // The docs site's committed demo checkpoint: a real SDS-written store (Zarr v3, zipped,

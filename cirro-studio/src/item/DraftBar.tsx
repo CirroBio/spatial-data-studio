@@ -6,7 +6,7 @@ import { openItem } from '../app/route';
 import { useStudio } from '../app/studio';
 import { formatBytes } from '../app/ui';
 import { describeError } from '../cirro/session';
-import { LAYER_MANIFEST } from '../stack/manifest';
+import { LAYER_MANIFEST } from '@cirrobio/spatial-viewer';
 import { discardDraft, saveDraft, type Workbench } from '../workbench/workbench';
 import { describeChange, isRemoval, suggestTitle } from './changes';
 import { carryDisplays } from './displayState';

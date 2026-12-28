@@ -3,8 +3,7 @@
 // behave alike. What differs is access: a project the user can only read (every public
 // project, and a Cirro project their role doesn't let them add to) saves versions into
 // this browser.
-import type { AsyncReadable } from '@zarrita/storage';
-import type { LayerManifest } from '../stack/manifest';
+import type { StackSource } from '@cirrobio/spatial-viewer';
 import type { VersionFile } from '../stack/version';
 import type { DatasetRecord } from './model';
 import type { ScanRecord } from './scan';
@@ -19,7 +18,7 @@ export interface NewVersion {
   note: { what: string; parameters: Record<string, unknown> };
 }
 
-export interface Collection {
+export interface Collection extends StackSource {
   readonly kind: 'cirro' | 'public';
   // The Cirro project's ID, or the public project's.
   readonly id: string;
@@ -39,15 +38,9 @@ export interface Collection {
   /** What a dataset holds. Cached (a Cirro project keeps its catalog in a sheet), so a
    * dataset is listed at most once. */
   scan(dataset: DatasetRecord, signal?: AbortSignal): Promise<ScanRecord>;
-  /** A saved version's manifest (`layer.json`). */
-  manifest(datasetId: string, path: string): Promise<LayerManifest>;
   /** The dataset a stack refers to by ID, wherever it is visible from here; null if nowhere. */
   resolveDataset(datasetId: string): Promise<DatasetRecord | null>;
 
-  /** A zarrita store over a SpatialData store in a dataset. */
-  openStore(datasetId: string, path: string, isFolder: boolean): Promise<Required<AsyncReadable>>;
-  /** One file's bytes. */
-  readFile(datasetId: string, path: string): Promise<Uint8Array>;
   /** A URL a range-reading library (an OME-TIFF reader) can fetch, and how to renew it. */
   fileUrl(datasetId: string, path: string): Promise<{ url: string; refresh: () => Promise<string> }>;
 

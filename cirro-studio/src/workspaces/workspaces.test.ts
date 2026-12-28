@@ -3,7 +3,7 @@ import type { WorkspaceEnvironment } from '@cirrobio/api-client';
 import type { Library } from '../app/library';
 import type { CirroSession } from '../cirro/session';
 import type { StoreItem, VersionItem } from '../data/model';
-import { datasetRef } from '../stack/cirroRef';
+import { datasetRef } from '@cirrobio/spatial-viewer';
 import { DATASETS_VAR, computeFor, mountsFor, openWorkspace, workspaceLimit, workspaceName } from './cirro';
 import { requestFor } from './request';
 

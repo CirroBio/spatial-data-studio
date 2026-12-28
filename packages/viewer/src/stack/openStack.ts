@@ -1,10 +1,19 @@
 // Opening an item as a stack: follow a version's `parent` references down to its base
 // store, then read the base with every saved version over it, bottom to top.
 import type { AsyncReadable } from '@zarrita/storage';
-import type { Collection } from '../data/collection';
 import { datasetRef, requireCirroRef } from './cirroRef';
 import { CachedStore, SavedLayer } from './layeredStore';
 import { LAYER_MANIFEST, type LayerManifest } from './manifest';
+
+/** Where a stack's datasets are read from. Paths are relative to a dataset's data directory. */
+export interface StackSource {
+  /** A saved version's manifest (`layer.json`). */
+  manifest(datasetId: string, path: string): Promise<LayerManifest>;
+  /** A zarrita store over a SpatialData store in a dataset. */
+  openStore(datasetId: string, path: string, isFolder: boolean): Promise<Required<AsyncReadable>>;
+  /** One file's bytes. */
+  readFile(datasetId: string, path: string): Promise<Uint8Array>;
+}
 
 export interface StackLevel {
   datasetId: string;
@@ -27,7 +36,7 @@ const MAX_DEPTH = 500;
 export const isZipStore = (path: string) => /\.zip$/i.test(path);
 
 /** The levels of the stack whose top is `top`, base first. */
-export async function resolveChain(collection: Collection, top: StackTop): Promise<StackLevel[]> {
+export async function resolveChain(source: StackSource, top: StackTop): Promise<StackLevel[]> {
   if (top.kind === 'store') return [{ datasetId: top.datasetId, path: top.path, manifest: null }];
   const levels: StackLevel[] = [];
   const seen = new Set<string>();
@@ -37,7 +46,7 @@ export async function resolveChain(collection: Collection, top: StackTop): Promi
     if (seen.has(ref)) throw new Error(`The versions under ${ref} refer back to themselves.`);
     if (seen.size >= MAX_DEPTH) throw new Error(`The stack goes on past ${MAX_DEPTH} versions, to ${ref}.`);
     seen.add(ref);
-    const manifest = await collection.manifest(at.datasetId, at.path);
+    const manifest = await source.manifest(at.datasetId, at.path);
     levels.unshift({ ...at, manifest });
     const parent = requireCirroRef(manifest.parent);
     at = { datasetId: parent.datasetId, path: parent.path };
@@ -56,18 +65,18 @@ export function overlayPath(level: StackLevel, key: string): string {
 
 /** The store at the bottom of a stack, with what it answers kept in memory. Fails when it
  * can't be read: a zip whose directory didn't arrive never answers, so must not be kept. */
-export async function openBase(collection: Collection, base: StackLevel): Promise<Required<AsyncReadable>> {
-  const store = new CachedStore(await collection.openStore(base.datasetId, base.path, !isZipStore(base.path)));
+export async function openBase(source: StackSource, base: StackLevel): Promise<Required<AsyncReadable>> {
+  const store = new CachedStore(await source.openStore(base.datasetId, base.path, !isZipStore(base.path)));
   await store.get('/zarr.json');
   return store;
 }
 
 /** The saved versions of a stack as layers, bottom to top. */
-export function savedLayers(collection: Collection, levels: StackLevel[]): SavedLayer[] {
+export function savedLayers(source: StackSource, levels: StackLevel[]): SavedLayer[] {
   return levels.slice(1).map((level) => new SavedLayer(
     level.manifest!.files.map((f) => f.key),
     level.manifest!.deleted,
-    (key) => collection.readFile(level.datasetId, overlayPath(level, key)),
+    (key) => source.readFile(level.datasetId, overlayPath(level, key)),
   ));
 }
 
