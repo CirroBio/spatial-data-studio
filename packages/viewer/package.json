@@ -1,6 +1,6 @@
 {
   "name": "@cirrobio/spatial-viewer",
-  "version": "1.22.1",
+  "version": "1.23.0",
   "description": "Host-agnostic WebGL spatial/embedding canvases and the .zarr.zip checkpoint reader from Spatial Data Studio.",
   "license": "MIT",
   "repository": {
