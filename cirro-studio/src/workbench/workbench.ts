@@ -4,18 +4,17 @@
 // over them, so what the page shows is exactly what saving would write.
 import { useCallback, useSyncExternalStore } from 'react';
 import type { AsyncReadable } from '@zarrita/storage';
-import { openCheckpointStore, type CheckpointHandle } from '@cirrobio/spatial-viewer';
+import {
+  baseRef, datasetRef, FIGURES, LAYER_MANIFEST, LayeredStore, MemoryLayer, openBase,
+  openCheckpointStore, resolveChain, savedLayers, topRef, UNS_ROOT, type Change,
+  type CheckpointHandle, type SavedLayer, type StackLevel, type StackTop,
+} from '@cirrobio/spatial-viewer';
 import { appKey } from '../app/appInfo';
 import { describeError } from '../cirro/session';
 import { describeChange } from '../item/changes';
 import type { Collection } from '../data/collection';
 import { kvDelete, kvDeleteWhere, kvGet, kvPut, kvValues } from '../data/idb';
-import { datasetRef } from '../stack/cirroRef';
 import { SerialQueue, StackEditor } from '../stack/editor';
-import { LayeredStore, MemoryLayer } from '../stack/layeredStore';
-import { FIGURES, LAYER_MANIFEST, UNS_ROOT, type Change } from '../stack/manifest';
-import { baseRef, openBase, resolveChain, savedLayers, topRef, type StackLevel, type StackTop } from '../stack/openStack';
-import type { SavedLayer } from '../stack/layeredStore';
 import { versionFiles } from '../stack/version';
 import { decodeJson } from '../stack/zarrWrite';
 

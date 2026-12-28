@@ -117,6 +117,10 @@ groups in the legend, but there is no settings panel. The page can choose how th
 first looks, change it later, and hear when someone moves the view. As with the frame, a
 file on another site needs that site to allow it (CORS).
 
+The address can also be that of the `layer.json` of a version saved in the web app. The
+viewer then shows that version, and reads what it didn't change from the section it was made
+from, so both have to be published.
+
 A React app can use the same viewer as a component, from the npm package
 `@cirrobio/spatial-viewer`, which is under the MIT license. The
 [viewer library](../../packages/viewer/README.md) page lists everything both accept.

@@ -5,11 +5,10 @@
 // `json.loads(adata.uns["spatial_data_studio"]["figures"][id])`.
 import type { AsyncReadable } from '@zarrita/storage';
 import * as zarr from 'zarrita';
-import type { DisplaySpec } from '@cirrobio/spatial-viewer';
+import { FIGURES, UNS_ROOT, type DisplaySpec } from '@cirrobio/spatial-viewer';
 import type { ValueScale } from '../analysis/scale';
 import { describeError } from '../cirro/session';
 import type { CellFilter } from '../item/cellFilter';
-import { FIGURES, UNS_ROOT } from '../stack/manifest';
 import { applyEdit } from '../workbench/workbench';
 
 export const FIGURE_FORMAT = 'spatial-data-studio.figure';

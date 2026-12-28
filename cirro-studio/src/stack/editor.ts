@@ -4,8 +4,7 @@
 // root `zarr.json`'s consolidated index, which zarrita and zarr-python read instead of
 // walking the store. Readers that open the stack see the edit exactly as Python will.
 import type { AbsolutePath, AsyncReadable } from '@zarrita/storage';
-import type { MemoryLayer } from './layeredStore';
-import type { Change } from './manifest';
+import type { Change, MemoryLayer } from '@cirrobio/spatial-viewer';
 import {
   consolidatedGroupEntry, decodeJson, encodeJson, groupDoc, numericArray, stringArray,
   type NodeDoc, type NumericArray, type Objects, type WrittenArray,

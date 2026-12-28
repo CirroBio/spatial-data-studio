@@ -4,17 +4,17 @@ import type { AsyncReadable } from '@zarrita/storage';
 import ZipFileStore from '@zarrita/storage/zip';
 import { createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { openZarrStore, type ExpressionMatrix } from '@cirrobio/spatial-viewer';
+import {
+  datasetRef, FIGURES, LAYER_MANIFEST, LayeredStore, MemoryLayer, openZarrStore, RESULTS,
+  UNS_ROOT, type ExpressionMatrix,
+} from '@cirrobio/spatial-viewer';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CellGraph } from '../analysis/ops';
 import type { NewVersion } from '../data/collection';
 import { PublicProject } from '../data/publicProject';
 import { FIGURE_FORMAT, keepFigure, readFigures, removeFigure, type FigureSpec } from '../figures/spec';
 import { keepResult, readResults, readResultTable } from '../reports/store';
-import { datasetRef } from '../stack/cirroRef';
 import { StackEditor } from '../stack/editor';
-import { LayeredStore, MemoryLayer } from '../stack/layeredStore';
-import { FIGURES, LAYER_MANIFEST, RESULTS, UNS_ROOT } from '../stack/manifest';
 import { versionFiles } from '../stack/version';
 import { keepGraph, keptGraph, readExpression, readGroups, readMatrix } from '../tasks/data';
 import { applyEdit, discardDraft, retryOpen, saveDraft, storeOf, useWorkbench, type Workbench } from './workbench';

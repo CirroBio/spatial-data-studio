@@ -2,7 +2,7 @@
 // each SpatialData store and the versions saved on it gathered into one spatial dataset.
 import type { CatalogItem, ImageItem, RunItem, StoreItem, VersionItem } from '../data/model';
 import { itemKey } from '../data/model';
-import { datasetRef, parseCirroRef } from '../stack/cirroRef';
+import { datasetRef, parseCirroRef } from '@cirrobio/spatial-viewer';
 import type { CatalogState } from './catalog';
 
 export type StageId = 'images' | 'runs' | 'spatial' | 'figures';

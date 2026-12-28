@@ -8,7 +8,7 @@ import { childrenByParent, refOfItem } from '../app/library';
 import { openItem } from '../app/route';
 import { formatDate, plural } from '../app/ui';
 import type { VersionItem } from '../data/model';
-import type { Change } from '../stack/manifest';
+import type { Change } from '@cirrobio/spatial-viewer';
 import { describeChange, isRemoval } from './changes';
 
 interface Row {

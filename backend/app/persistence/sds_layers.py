@@ -47,7 +47,7 @@ LAYER_FORMAT = "spatial-data-studio.layer"
 LAYER_FORMAT_VERSION = 1
 LAYER_MANIFEST = "layer.json"
 DATASET_ID = re.compile(r"[A-Za-z0-9-]+")
-# The most versions a stack may have. MAX_DEPTH in cirro-studio/src/stack/openStack.ts is
+# The most versions a stack may have. MAX_DEPTH in packages/viewer/src/stack/openStack.ts is
 # the browser's; no person builds a stack this deep by hand.
 MAX_STACK_DEPTH = 500
 

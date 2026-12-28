@@ -29,6 +29,19 @@ export { HostSignedFolderStore, type FolderAccess } from './data/folderStore';
 export { UnrenderableStoreError } from './data/plainSpatialData';
 export { useArrowField } from './data/useArrowField';
 
+// ---- Saved versions: a store read with its changes over it (docs/LAYER_FORMAT.md) --
+export { datasetRef, parseCirroRef, requireCirroRef, type CirroRef } from './stack/cirroRef';
+export {
+  CACHE_BUDGET_BYTES, CACHE_MAX_OBJECT_BYTES, CachedStore, LayeredStore, MemoryLayer, SavedLayer, type Layer,
+} from './stack/layeredStore';
+export {
+  FIGURES, LAYER_FORMAT, LAYER_FORMAT_VERSION, LAYER_MANIFEST, OVERLAY_DIR, RESULTS, UNS_ROOT,
+  parseManifest, type Change, type LayerManifest,
+} from './stack/manifest';
+export {
+  baseRef, openBase, resolveChain, savedLayers, topRef, type StackLevel, type StackSource, type StackTop,
+} from './stack/openStack';
+
 // ---- The display model ------------------------------------------------------
 export {
   FIGURE_MEDIA_TYPES, isSpatialDisplay, isEmbeddingDisplay,

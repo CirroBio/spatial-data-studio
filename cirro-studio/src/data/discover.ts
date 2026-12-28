@@ -8,9 +8,8 @@
 // - images: microscopy images the browser can open (OME-TIFF), and other slide formats
 //   Cirro lists but a browser can't decode;
 // - versions: versions this app saved (`layer.json` beside an `overlay/` folder).
-import { storeName } from '@cirrobio/spatial-viewer';
+import { LAYER_MANIFEST, storeName } from '@cirrobio/spatial-viewer';
 import catalog from '../../../nextflow/data_types.json';
-import { LAYER_MANIFEST } from '../stack/manifest';
 
 export interface ListedFile {
   // Relative to the dataset's data directory.

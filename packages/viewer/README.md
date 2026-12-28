@@ -29,7 +29,7 @@ server, import it on the client alone (in Next.js, `dynamic(() => …, { ssr: fa
 
 | Prop | |
 |---|---|
-| `url` | a `.zarr.zip`, or a `.zarr/` folder when it ends in `/`. The server must answer range requests, and allow the page's origin (CORS) when it is another site |
+| `url` | a `.zarr.zip`, a `.zarr/` folder when it ends in `/`, or a saved version's `layer.json` ([below](#a-saved-version)). The server must answer range requests, and allow the page's origin (CORS) when it is another site |
 | `view` | `"spatial"` or `"embedding"`; by default the spatial display, or the embedding of a store with no other |
 | `initialDisplay` | `{ encoding, viewport }` laid over the saved display when the store opens |
 | `onReady` | `({ displays, fields })`: the displays saved in the store, and its columns, embeddings and images |
@@ -78,6 +78,23 @@ limits that: the zstd decoder is WebAssembly, fetched from a `data:` address ins
 script. Nothing needs `'unsafe-eval'`: the script reads Zarr compressed with zstd, Blosc
 (the default of zarr-python 2; not its snappy variant) and LZ4 without it.
 
+### A saved version
+
+A version saved in the web app holds only what changed, over the store it was made from
+([docs/LAYER_FORMAT.md](../../docs/LAYER_FORMAT.md)). Given the address of the version's
+`layer.json`, the viewer reads the two together:
+
+```html
+<cirro-spatial-viewer
+  url="https://example.org/datasets/5f1c…/data/layer.json"></cirro-spatial-viewer>
+```
+
+A version names what it sits on by dataset ID, so the datasets must be served side by side,
+each in a folder named by its ID and laid out as the version's own is: here the viewer looks
+for the store's dataset at `https://example.org/datasets/<its ID>/data/`. The datasets of a
+project published from Cirro are served that way. An address signed for one file doesn't
+work, since the viewer has to read the others too.
+
 ## What's in it
 
 - `CheckpointViewer` — the whole viewer from an address, above.
@@ -104,7 +121,8 @@ script. Nothing needs `'unsafe-eval'`: the script reads Zarr compressed with zst
   units one unit of the table's own `obsm/spatial` is drawn as, for a host that states
   lengths: a store may keep microns and draw them among the image's pixels.
   A host that assembles the zarrita store itself — the web app stacks saved versions
-  over a base store — opens it with `openCheckpointStore(store, id)` instead;
+  over a base store, with `resolveChain` and `LayeredStore` from `src/stack/` — opens it
+  with `openCheckpointStore(store, id)` instead;
   `openZarrStore(target, refreshUrl, folder)` is the store `openCheckpoint` would have
   opened for the same arguments, and `RangeGetReader` the coalescing Range reader behind a
   `.zarr.zip`.

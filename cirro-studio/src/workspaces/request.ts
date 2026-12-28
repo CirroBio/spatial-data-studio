@@ -5,7 +5,7 @@ import { useSyncExternalStore } from 'react';
 import type { Workspace } from '@cirrobio/api-client';
 import { ancestry, type Library } from '../app/library';
 import type { CatalogItem } from '../data/model';
-import { parseCirroRef } from '../stack/cirroRef';
+import { parseCirroRef } from '@cirrobio/spatial-viewer';
 
 /** An item to open in a workspace, with every dataset it needs: a saved version brings
  * the datasets beneath it, which the Studio reads it through. */

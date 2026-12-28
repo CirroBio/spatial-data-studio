@@ -4,7 +4,7 @@
 // a store and images; a Spatial Data Studio run writes a full and a low-res store per
 // sample), and most datasets in a project hold none.
 import type { Credit } from '../cirro/cirro-publication';
-import type { Change } from '../stack/manifest';
+import type { Change } from '@cirrobio/spatial-viewer';
 import type { ScanRecord } from './scan';
 
 export interface DatasetRecord {

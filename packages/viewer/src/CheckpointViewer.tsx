@@ -33,7 +33,8 @@ export interface CheckpointViewerHandle {
 }
 
 export interface CheckpointViewerProps {
-  /** Address of a `.zarr.zip`, or of a `.zarr/` folder when it ends in `/`. */
+  /** Address of a `.zarr.zip`, of a `.zarr/` folder when it ends in `/`, or of a saved
+   *  version's `layer.json`. */
   url: string;
   /** Which saved display to show. Omitted: the spatial one, or the embedding of a store
    *  that has no other. */

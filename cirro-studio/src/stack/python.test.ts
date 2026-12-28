@@ -8,10 +8,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import ZipFileStore from '@zarrita/storage/zip';
 import { describe, expect, it } from 'vitest';
-import { datasetRef } from './cirroRef';
+import {
+  datasetRef, LAYER_FORMAT, LAYER_FORMAT_VERSION, LAYER_MANIFEST, LayeredStore, MemoryLayer,
+  OVERLAY_DIR,
+} from '@cirrobio/spatial-viewer';
 import { StackEditor } from './editor';
-import { LayeredStore, MemoryLayer } from './layeredStore';
-import { LAYER_FORMAT, LAYER_FORMAT_VERSION, LAYER_MANIFEST, OVERLAY_DIR } from './manifest';
 import { versionFiles } from './version';
 
 const REPO = resolve(__dirname, '../../..');
