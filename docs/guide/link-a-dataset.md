@@ -130,7 +130,7 @@ dataset in the run. The workflow needs Nextflow and Docker; its README has every
 
 ### By hand, with spatialdata
 
-Build the store in Python with spatialdata 0.3 or later, or read the data with one of
+Build the store in Python with spatialdata 0.6 or later, or read the data with one of
 [spatialdata-io](https://spatialdata.scverse.org/projects/io/)'s readers, and write it.
 The app needs:
 

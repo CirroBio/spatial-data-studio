@@ -13,6 +13,10 @@ export type GalleryHost = Pick<GalleryClient, 'call' | 'context' | 'createDatase
 // (0.1.0) passes on but has no type for. Missing when the link has none to give.
 type LaunchContext = Context & { launch?: { params: Record<string, string> } };
 
+// What the gallery says of a project the user is a member of. `canWrite` is newer than this
+// copy of its client: missing from an older gallery, and null where the gallery doesn't know.
+type ListedProject = { id: string; canWrite?: boolean | null };
+
 // A link can carry any parameter: only this app's own go into its address (app/route.ts). The
 // tenant is the gallery's, and `open` would put a dataset from outside Cirro in the project's place.
 const isRouteParam = (name: string) => ['project', 'dataset', 'section'].includes(name) || name.startsWith(appKey(''));
@@ -24,6 +28,12 @@ export async function gallerySession(gallery: GalleryHost): Promise<{ session: C
   const [context, system] = await Promise.all([gallery.context() as Promise<LaunchContext>, data.system.info()]);
   const tenantName = system.tenantInfo.name || context.tenant.name;
   const signedIn = context.user.loggedIn;
+  const readOnlyProjects = async (): Promise<{ id: string }[]> => {
+    if (!signedIn) return data.projects.getProjects();
+    // Without the list roles stay unknown, and a refused save says it.
+    const { items } = await gallery.call<{ items: ListedProject[] }>('listProjects').catch(() => ({ items: [] }));
+    return items.filter((p) => p.canWrite === false);
+  };
   const session: CirroSession = {
     signedIn,
     tenant: { id: system.tenantInfo.id, name: tenantName, url: context.tenant.url },
@@ -36,9 +46,7 @@ export async function gallerySession(gallery: GalleryHost): Promise<{ session: C
     tenantId: system.tenantInfo.id,
     sheetsEnabled: Boolean(system.tenantInfo.features?.sheetsEnabled),
     signOut: null,
-    // The gallery refuses users.*, where roles are read: a signed-in user's projects all count
-    // as writable until a save is refused. Public data is read-only.
-    projectAccess: async () => new Map(signedIn ? [] : (await data.projects.getProjects()).map((p) => [p.id, 'read'])),
+    projectAccess: async () => new Map((await readOnlyProjects()).map((p) => [p.id, 'read'])),
     openProject: (project) => new CirroCollection(session, project.id, project.name, project.access),
     gallery,
   };

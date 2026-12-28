@@ -135,6 +135,7 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
   color: var(--sds-color-text-muted); font-size: var(--sds-text-xs); white-space: nowrap;
   border: 1px solid var(--sds-color-border); border-radius: 999px; padding: 1px 8px; flex: none;
 }
+.shell-breadcrumb .shell-access { flex: none; }
 .shell-access > .topbar-button:hover { color: var(--sds-color-text); border-color: var(--sds-color-text-muted); }
 .shell-access-panel { width: 300px; padding: var(--sds-space-3); display: grid; gap: var(--sds-space-2); font-size: var(--sds-text-sm); white-space: normal; }
 .shell-access-panel .button { justify-self: start; }
@@ -456,6 +457,8 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 }
 .task-panel-head h2 { font-size: var(--sds-text-lg); }
 .task-body { display: grid; gap: var(--sds-space-3); align-content: start; }
+/* A run button can name a column, however long, and would widen the panel past the drawer. */
+.task-body > .button { white-space: normal; overflow-wrap: anywhere; }
 .field-list { list-style: none; margin: 0; padding: 0; display: grid; }
 .field-row { display: grid; grid-template-columns: 1fr auto; gap: 2px var(--sds-space-2); padding: 6px 0; border-bottom: 1px solid var(--sds-color-border); font-size: var(--sds-text-sm); }
 .field-name { font-weight: var(--sds-weight-medium); overflow-wrap: anywhere; }
@@ -648,7 +651,7 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 .report-next { display: flex; flex-wrap: wrap; gap: var(--sds-space-2) var(--sds-space-3); align-items: center; }
 .report-row { display: flex; gap: var(--sds-space-4); flex-wrap: wrap; align-items: flex-start; }
 .report-thumbs { display: flex; flex-direction: column; gap: var(--sds-space-2); align-items: flex-start; }
-.report-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--sds-space-6); align-items: start; }
+.report-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: var(--sds-space-6); align-items: start; }
 .report-table summary { cursor: pointer; color: var(--sds-color-accent); font-size: var(--sds-text-sm); }
 .report-table[open] summary { margin-bottom: var(--sds-space-2); }
 .field-inline { display: flex; gap: var(--sds-space-2); align-items: center; margin-bottom: var(--sds-space-2); }

@@ -8,7 +8,7 @@ import { describeError } from '../cirro/session';
 import type { NichesSummary } from '../reports/NichesReport';
 import { openReport } from '../reports/parts';
 import { keepResult, storableNames } from '../reports/store';
-import { freeName, readNeighborhoods } from './data';
+import { freeName, readNeighborhoods, runLabel } from './data';
 import { ColumnSelect, JobStatus, NeighborCount, SampleSelect, writeObsColumn } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -77,7 +77,7 @@ export default function NichesTask({ wb, unit, startOn }: TaskProps) {
       <label className="field"><span>Column</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
       <JobStatus job={job} label="Finding niches" />
       {problem && <p className="notice notice-danger">{problem}</p>}
-      <button type="button" className="button button-primary" disabled={!column || samples.column === null || !name.trim() || job.running} onClick={() => void run()}>Find niches</button>
+      <button type="button" className="button button-primary" disabled={!column || samples.column === null || !name.trim() || job.running} onClick={() => void run()}>{runLabel('Find niches', name, taken)}</button>
     </div>
   );
 }

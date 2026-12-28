@@ -52,8 +52,8 @@ role, which can only view, the project is read-only to you, exactly like a publi
 a **Read-only** badge sits beside its name, there is no **Add Data** and no workspaces,
 the pipelines are shown switched off, and the analyses still run, with the versions you
 save kept in this browser.
-The app reads your role when you log in; if Cirro didn't say and a save is refused, it
-saves that version in this browser and says so.
+The app reads your role when you log in, or is told by the gallery what you can change; if
+neither says and a save is refused, it saves that version in this browser and says so.
 
 ## What the app finds in a project
 

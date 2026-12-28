@@ -6,6 +6,10 @@ compute it. What it makes is kept with the data: in the
 [unsaved changes](glossary.md#unsaved-changes) until you
 [save a version](cirro.md#save-a-version), then in the version.
 
+**Find clusters**, **Local quality check**, **Spatial domains** and **Cellular niches** write a
+column, and suggest a name the cells don't have yet. Give one they have and the button says
+that the run replaces it, in your unsaved changes and then in the version you save.
+
 ## The analyses
 
 The drawer groups them by the question they answer. Click a group's name to fold it away;
@@ -97,6 +101,12 @@ and numbers to `float32` precision, a missing value empty. Gene expression is no
   groups counts in the first. A column with more than 1,000 groups, such as one of cell
   IDs, can't be compared. The report shows the
   volcano beside maps of where the two groups are, and each side's strongest genes.
+  A triangle at the volcano's edge is a gene past the end of its axis. With fold changes,
+  most are genes that no cell of one group has, but a gene that both groups have can be one
+  too. With differences in mean, it is a gene whose difference is far larger than the rest.
+  Triangles with the same p-value lie on each other, so the line under the axis says how
+  many there are. The table and a triangle's tooltip give the gene's own value. Where the
+  report is too narrow for the volcano, it says so: close **Tasks** or widen the window.
 
 Both tests need to know what the values are to say how large a difference is; see
 [Fold changes, or differences in mean](#fold-changes-or-differences-in-mean).

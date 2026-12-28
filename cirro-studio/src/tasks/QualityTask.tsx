@@ -9,7 +9,7 @@ import { updateEncoding, useDisplays } from '../item/displayState';
 import { openReport } from '../reports/parts';
 import { flagCells, QUALITY_LABELS, type QualitySummary } from '../reports/QualityReport';
 import { keepResult } from '../reports/store';
-import { freeName, readCoords, readMatrix, readSamples } from './data';
+import { freeName, readCoords, readMatrix, readSamples, runLabel } from './data';
 import { JobStatus, SampleSelect, writeObsColumn } from './parts';
 import type { TaskProps } from './TaskPanel';
 import { useJob } from './useJob';
@@ -22,9 +22,10 @@ export default function QualityTask({ wb, unit }: TaskProps) {
   const { handle, session, coords } = useSpatialTask(wb);
   const displays = useDisplays(wb.key, wb.handle);
   const samples = useSamples(wb, coords);
+  const taken = handle.fields.obs.map((f) => f.name);
   const [neighbors, setNeighbors] = useState(QUALITY_NEIGHBOURS);
   const [cutoff, setCutoff] = useState(QUALITY_CUTOFF);
-  const [name, setName] = useState(() => freeName('quality', handle.fields.obs.map((f) => f.name)));
+  const [name, setName] = useState(() => freeName('quality', taken));
   const [problem, setProblem] = useState<string | null>(null);
   const job = useJob();
 
@@ -81,7 +82,7 @@ export default function QualityTask({ wb, unit }: TaskProps) {
       <label className="field"><span>Column</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
       <JobStatus job={job} label="Comparing each cell with its neighbors" />
       {problem && <p className="notice notice-danger">{problem}</p>}
-      <button type="button" className="button button-primary" disabled={samples.column === null || !name.trim() || job.running} onClick={() => void run()}>Check quality</button>
+      <button type="button" className="button button-primary" disabled={samples.column === null || !name.trim() || job.running} onClick={() => void run()}>{runLabel('Check quality', name, taken)}</button>
     </div>
   );
 }

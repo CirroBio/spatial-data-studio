@@ -330,6 +330,9 @@ export async function readForGraph(
   return made ? { made } : { matrix: await readMatrix(key, handle, onProgress) };
 }
 
+/** A run button's words, which name the column the run would replace. */
+export const runLabel = (action: string, column: string, taken: string[]) => (taken.includes(column.trim()) ? `${action}, replacing “${column.trim()}”` : action);
+
 /** A column name not taken yet: `base`, else `base_2`, `base_3`… */
 export function freeName(base: string, taken: string[]): string {
   const clean = base.replace(/[^A-Za-z0-9_.-]+/g, '_').replace(/^_+|_+$/g, '') || 'column';
