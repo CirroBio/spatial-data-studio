@@ -2,6 +2,13 @@
   "format": 1,
   "releases": [
     {
+      "tag": "v1.22.1",
+      "path": "releases/v1.22.1/",
+      "published": "2026-12-28T18:11:23.574Z",
+      "commit": "dadba6715daae88497bacc9e98314848defad1b1",
+      "repository": "CirroBio/spatial-data-studio"
+    },
+    {
       "tag": "v1.22.0",
       "path": "releases/v1.22.0/",
       "published": "2026-12-27T18:11:07.661Z",
