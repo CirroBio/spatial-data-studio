@@ -13,7 +13,7 @@ import { useSavedFaults } from './useSavedFaults';
 
 /** What is said of a completed log1p over a matrix with the genes `matrix`, and how many of
  * them were read. */
-async function said(matrix: number[][]): Promise<[string | null, number]> {
+async function said(matrix: number[][], kind: DataSource['kind'] = 'checkpoint'): Promise<[string | null, number]> {
   const log: HistEntry = {
     id: 'c1', namespace: 'sc.pp', function: 'log1p', status: 'completed', library_versions: {}, params: {}, started_at: null, finished_at: null,
   };
@@ -22,6 +22,7 @@ async function said(matrix: number[][]): Promise<[string | null, number]> {
   });
   let read = 0;
   const source = {
+    kind,
     searchVarNames: async () => matrix.map((_, gene) => String(gene)),
     getFieldData: async (path: string) => {
       read++;
@@ -45,4 +46,6 @@ it('tells counts from values that were transformed, by the first genes that any 
   expect(await said(counts)).toEqual([expect.stringMatching(/may have done nothing/), 4]);
   expect(await said(counts.map((gene) => gene.map(Math.log1p)))).toEqual([null, 4]);
   expect(await said([[0, 0, 0]])).toEqual([null, 1]);
+  // A session's own backend has asked its values already.
+  expect(await said(counts, 'live')).toEqual([null, 0]);
 });

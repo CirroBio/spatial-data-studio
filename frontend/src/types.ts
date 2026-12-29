@@ -106,6 +106,7 @@ export interface PlotEntry {
   params: Record<string, unknown>;
   status: 'pending' | 'queued' | 'running' | 'drawn' | 'invalidated' | 'failed';
   library_versions: Record<string, string>;
+  started_at?: string | null;
   references: string[];
 }
 

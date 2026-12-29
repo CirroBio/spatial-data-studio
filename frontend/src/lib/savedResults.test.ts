@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeFault, conditionColumns, matrixFault, matrixPlotFault, plotFault, type ConditionLevels } from './savedResults';
+import { computeFault, conditionColumns, matrixFault, matrixPlotFault, plotFault, type ConditionLevels, type MatrixValues } from './savedResults';
 import type { AppState, HistEntry, PlotEntry } from '../types';
 
 const KEY = 'custom.pseudobulk_deseq2';
@@ -91,86 +91,154 @@ it('reads the order of no more columns than an earlier pseudobulk run compared',
   expect(conditionColumns(history(run({}), run({}), now, run({ condition_key: 'x' }, { function: 'milo_differential_abundance' })))).toEqual(['condition']);
 });
 
+const step = (key: string, params: Record<string, unknown> = {}, over: Partial<HistEntry> = {}): HistEntry => {
+  const [, namespace, name] = /^(.*)\.(\w+)$/.exec(key)!;
+  return { ...run({}), id: key, namespace, function: name, params, ...over };
+};
+const keyOf = (h: HistEntry) => `${h.namespace}.${h.function}`;
+/** The step as this version runs it. */
+const now = (h: HistEntry, over: Partial<HistEntry> = {}): HistEntry => ({
+  ...h, id: `${h.id} now`, library_versions: { ...OLD, [keyOf(h)]: '1' }, ...over,
+});
+/** The step as the backend marks it on opening a file whose matrix shows no sign of it. */
+const marked = (h: HistEntry): HistEntry => ({ ...h, library_versions: { ...OLD, [keyOf(h)]: '0' } });
+/** What is said of each step, by its place in the history; null values as in a session. */
+const said = (compute_history: HistEntry[], values: MatrixValues | null = null) => {
+  const state = history(...compute_history);
+  return compute_history.map((h) => matrixFault(h, state, values));
+};
+
+const read = step('io.xenium');
+const normalize = step('sc.pp.normalize_total');
+const log = step('sc.pp.log1p');
+const scale = step('sc.pp.scale');
+const pca = step('sc.pp.pca');
+const markers = step('sc.tl.rank_genes_groups', { groupby: 'leiden' });
+
 describe('a step that may have left the expression matrix as it was', () => {
   const COUNTS = { whole: true, lowest: 0 };
   const LOGGED = { whole: false, lowest: 0 };
-  const step = (key: string, params: Record<string, unknown> = {}, over: Partial<HistEntry> = {}): HistEntry => {
-    const [, namespace, name] = /^(.*)\.(\w+)$/.exec(key)!;
-    return { ...run({}), id: key, namespace, function: name, params, ...over };
-  };
-  const read = step('io.xenium');
-  const normalize = step('sc.pp.normalize_total');
-  const log = step('sc.pp.log1p');
-  const pca = step('sc.pp.pca');
-  const markers = step('sc.tl.rank_genes_groups', { groupby: 'leiden' });
 
   it('says so while the values are whole numbers, and what to run again', () => {
-    const state = history(read, normalize, log, pca);
-    for (const h of [normalize, log]) {
-      expect(matrixFault(h, state, COUNTS)).toMatch(/may have done nothing: the expression values are whole numbers.*Run sc\.pp\.normalize_total and sc\.pp\.log1p again, in that order, then every step after\./);
+    const [, ...both] = said([read, normalize, log], COUNTS);
+    for (const text of both) {
+      expect(text).toMatch(/may have done nothing\. Versions 1\.9\.0 and earlier.*Run sc\.pp\.normalize_total and sc\.pp\.log1p again, in that order, then every step after\./);
     }
-    expect(matrixFault(normalize, state, LOGGED)).toBeNull();
-    expect(matrixFault(normalize, state, null)).toBeNull();
+    expect(said([read, normalize, log], LOGGED)).toEqual([null, null, null]);
+    expect(said([read, normalize, log])).toEqual([null, null, null]);
+    expect(said([read, marked(normalize), marked(log)])).toEqual([null, ...both]);
+    expect(said([read, now(normalize), now(log)], COUNTS)).toEqual([null, null, null]);
   });
 
   it('says so of the steps after it that read the matrix, and of no other', () => {
-    const before = step('sc.pp.pca');
-    const neighbors = step('sc.pp.neighbors');
-    const failed = step('sc.pp.pca', {}, { status: 'failed' });
-    const ofLayer = step('sc.tl.rank_genes_groups', { layer: 'log' });
-    const ofCounts = step('sc.pp.highly_variable_genes', { flavor: 'seurat_v3' });
-    const annotated = step('custom.celltypist_annotate', { normalize: true });
-    const asTheyAre = step('custom.celltypist_annotate', { normalize: false });
-    const state = history(read, before, normalize, log, pca, neighbors, failed, ofLayer, ofCounts, annotated, asTheyAre, markers);
-    for (const h of [pca, asTheyAre, markers]) expect(matrixFault(h, state, COUNTS)).toMatch(/may have read raw values: sc\.pp\.normalize_total and sc\.pp\.log1p ran before it/);
-    for (const h of [read, before, neighbors, failed, ofLayer, ofCounts, annotated]) expect(matrixFault(h, state, COUNTS)).toBeNull();
-    expect(matrixFault(pca, state, LOGGED)).toBeNull();
+    const reading = [
+      pca, markers, step('custom.celltypist_annotate', { normalize: false }), step('sc.pp.neighbors', { use_rep: 'X' }), step('sc.tl.tsne', { use_rep: 'X' }),
+      step('gr.spatial_autocorr'), step('gr.ligrec', { use_raw: false }), step('gr.calculate_niche', { flavor: 'utag' }), step('gr.calculate_niche', { flavor: 'cellcharter' }),
+    ];
+    const others = [
+      step('sc.pp.neighbors'), step('sc.pp.pca', { n_comps: 9 }, { status: 'failed' }), step('sc.tl.rank_genes_groups', { layer: 'log' }),
+      step('sc.pp.highly_variable_genes', { flavor: 'seurat_v3' }), step('custom.celltypist_annotate', { normalize: true }),
+      step('gr.spatial_autocorr', { attr: 'obs' }), step('sc.tl.rank_genes_groups', { use_raw: true }), step('gr.ligrec'), step('gr.ligrec', { use_raw: true }),
+      step('gr.calculate_niche', { flavor: 'neighborhood' }), step('gr.calculate_niche', { flavor: 'cellcharter', use_rep: 'X_pca' }),
+    ];
+    for (const h of reading) expect(said([read, normalize, log, h], COUNTS)[3]).toMatch(/may have read raw values: sc\.pp\.normalize_total and sc\.pp\.log1p ran before it/);
+    for (const h of others) expect(said([read, normalize, log, h], COUNTS)[3]).toBeNull();
+    expect(said([read, pca, normalize], COUNTS)[1]).toBeNull();
+    expect(said([read, normalize, log, pca], LOGGED)[3]).toBeNull();
   });
 
-  it('is silent for a step that failed, or that rewrote a layer', () => {
-    for (const h of [step('sc.pp.log1p', {}, { status: 'failed' }), step('sc.pp.log1p', { layer: 'counts' })]) {
-      const state = history(read, h, pca);
-      for (const each of [h, pca]) expect(matrixFault(each, state, COUNTS)).toBeNull();
-    }
-  });
-
-  it('is silent once an import has brought another matrix', () => {
-    const state = history(read, normalize, pca, step('io.xenium', {}, { id: 'again' }));
-    for (const h of [normalize, pca]) expect(matrixFault(h, state, COUNTS)).toBeNull();
+  it('is silent for a step that failed, and once an import has brought another matrix', () => {
+    expect(said([read, step('sc.pp.log1p', {}, { status: 'failed' }), pca], COUNTS)).toEqual([null, null, null]);
+    expect(said([read, normalize, step('io.xenium', {}, { id: 'again' }), pca], COUNTS)[3]).toBeNull();
     // A store this app saved brings the matrix of the steps listed before its import.
-    expect(matrixFault(normalize, history(read, normalize, step('io.read_zarr')), COUNTS)).toMatch(/may have done nothing/);
+    expect(said([read, normalize, step('io.read_zarr'), pca], COUNTS)[3]).toMatch(/may have read raw values/);
   });
 
   it('knows a scaling that did nothing to normalized values by the lack of any below zero', () => {
-    const scale = step('sc.pp.scale');
-    const state = history(read, normalize, log, scale, pca);
-    expect(matrixFault(scale, state, LOGGED)).toMatch(/none of the expression values is below zero.*Run sc\.pp\.scale again, then every step after\./);
-    expect(matrixFault(pca, state, LOGGED)).toMatch(/sc\.pp\.scale ran before it/);
-    expect(matrixFault(log, state, LOGGED)).toBeNull();
-    expect(matrixFault(scale, state, { whole: false, lowest: -2 })).toBeNull();
-    const uncentered = step('sc.pp.scale', { zero_center: false });
-    expect(matrixFault(uncentered, history(read, uncentered), LOGGED)).toBeNull();
+    const [, , ofLog, ofScale, ofPca] = said([read, normalize, log, scale, pca], LOGGED);
+    expect(ofScale).toMatch(/may have done nothing.*Run sc\.pp\.scale again, then every step after\./);
+    expect(ofPca).toMatch(/sc\.pp\.scale ran before it/);
+    expect(ofLog).toBeNull();
+    expect(said([read, scale], { whole: false, lowest: -2 })[1]).toBeNull();
+    expect(said([read, step('sc.pp.scale', { zero_center: false })], LOGGED)[1]).toBeNull();
   });
 
-  it('still asks for the steps of the old values once the matrix is right, until each has run again', () => {
+  it('keeps saying so after a step that changes the matrix', () => {
+    const history = [read, marked(normalize), marked(log), pca, markers];
+    const before = said(history);
+    const after = said([...history, now(scale)]);
+    expect(after.slice(0, -1)).toEqual(before);
+    expect(before.filter(Boolean)).toHaveLength(4);
+    expect(after[5]).toMatch(/may have read raw values: sc\.pp\.normalize_total and sc\.pp\.log1p ran before it/);
+  });
+
+  it('is silent of the steps run as it says, and of those they replace', () => {
+    const old = [read, marked(normalize), marked(log), marked(scale), pca, markers];
+    // Without scaling again, which is the user's choice once the values are normalized anew.
+    const redone = [now(normalize), now(log), now(pca), now(markers)];
+    expect(said([...old, ...redone])).toEqual(Array(10).fill(null));
+    const half = said([...old, ...redone.slice(0, 1)]);
+    expect(half[6]).toBeNull();
+    expect(half[1]).toBeNull();
+    expect(half[2]).toMatch(/Run sc\.pp\.log1p and sc\.pp\.scale again/);
+    // The log without the total counts put right first.
+    expect(said([...old, now(log)])[6]).toMatch(/sc\.pp\.normalize_total ran before it/);
+    // Until each has run again, the old ones are still of the raw values.
+    const without = said([...old, ...redone.slice(0, 3)]);
+    expect(without[5]).toMatch(/may have read raw values.*They have run again since\. Run this again too/);
+    expect(without[4]).toBeNull();
+  });
+
+  it('keeps a result that another run left in place', () => {
+    const score = (score_name: string) => step('sc.tl.score_genes', { score_name }, { structural_diff: { obs: [score_name] } });
+    const texts = said([read, marked(normalize), score('a'), score('b'), now(normalize), now(score('a'))]);
+    expect(texts[2]).toBeNull();
+    expect(texts[3]).toMatch(/may have read raw values/);
+  });
+
+  it('asks for the steps of the old values when a file that was put right says nothing of it', () => {
     const again = (h: HistEntry) => ({ ...h, id: `${h.id} again` });
-    const half = history(read, normalize, log, pca, markers, again(normalize));
-    expect(matrixFault(log, half, LOGGED)).toMatch(/sc\.pp\.normalize_total ran again after this/);
-    const state = history(read, normalize, log, pca, markers, again(normalize), again(log), again(pca));
-    expect(matrixFault(markers, state, LOGGED)).toMatch(/ran again after this, so this is of the values from before/);
-    for (const h of state.compute_history.filter((each) => each !== markers)) expect(matrixFault(h, state, LOGGED)).toBeNull();
+    const texts = said([read, normalize, log, pca, markers, again(normalize), again(log), again(pca)], LOGGED);
+    expect(texts[4]).toMatch(/ran again after this, so this is of the values from before/);
+    expect(texts.filter(Boolean)).toHaveLength(1);
   });
 
-  it('says so of a figure that shows the matrix', () => {
-    const state = history(read, normalize, log, pca);
-    const gene = drawn({ namespace: 'pl', function: 'spatial_scatter', references: ['X:EPCAM'] });
-    const dots = drawn({ namespace: 'sc.pl', function: 'rank_genes_groups_dotplot' });
-    for (const plot of [gene, dots]) {
-      expect(matrixPlotFault(plot, state, COUNTS)).toMatch(/may show raw values.*Then draw this again/);
-      expect(matrixPlotFault(plot, state, LOGGED)).toBeNull();
-      expect(matrixPlotFault({ ...plot, status: 'invalidated' }, state, COUNTS)).toBeNull();
-      expect(matrixPlotFault(plot, history(read, pca), COUNTS)).toBeNull();
+  it('says so of a figure that shows the matrix, by when it was drawn', () => {
+    const at = (h: HistEntry, minute: number) => ({ ...h, finished_at: `2026-12-29T10:0${minute}:00.123456+00:00` });
+    const figure = (minute: number, over: Partial<PlotEntry>) => drawn({ started_at: `2026-12-29T10:0${minute}:30+00:00`, ...over });
+    const old = [at(read, 0), at(marked(normalize), 1), at(marked(log), 1), at(markers, 2)];
+    const redone = [at(now(normalize), 4), at(now(log), 5)];
+    const gene = { namespace: 'pl', function: 'spatial_scatter', references: ['X:EPCAM'] };
+    const dots = { namespace: 'sc.pl', function: 'rank_genes_groups_dotplot' };
+    for (const kind of [gene, dots]) {
+      expect(matrixPlotFault(figure(3, kind), history(...old), null)).toMatch(/may show raw values.*Run sc\.pp\.normalize_total and sc\.pp\.log1p again.*Then draw this again/);
+      expect(matrixPlotFault(figure(3, { ...kind, status: 'invalidated' }), history(...old, at(now(scale), 4)), null)).toMatch(/may show raw values/);
+      expect(matrixPlotFault(figure(3, kind), history(...old, ...redone), null)).toMatch(/They have run again since\. Then draw this again/);
+      expect(matrixPlotFault(figure(3, kind), history(at(read, 0), at(now(markers), 2)), null)).toBeNull();
     }
-    expect(matrixPlotFault(drawn({ references: ['obs:leiden'] }), state, COUNTS)).toBeNull();
+    expect(matrixPlotFault(figure(6, gene), history(...old, ...redone), null)).toBeNull();
+    // Redrawn, but from the markers of the raw values.
+    expect(matrixPlotFault(figure(6, dots), history(...old, ...redone), null)).toMatch(/may show raw values/);
+    expect(matrixPlotFault(figure(7, dots), history(...old, ...redone, at(now(markers), 6)), null)).toBeNull();
+    expect(matrixPlotFault(figure(3, { references: ['obs:leiden'] }), history(...old), null)).toBeNull();
+  });
+});
+
+describe('a step that left a layer or an embedding as it was', () => {
+  const ofLayer = (h: HistEntry) => ({ ...h, params: { ...h.params, layer: 'counts' } });
+  const logged = step('sc.pp.log1p', { layer: 'counts' }, { structural_diff: { uns: ['log1p'] } });
+
+  it('says so by what the step recorded, and of the steps that read it', () => {
+    const [ofLog, ofPca, ofMatrix] = said([logged, ofLayer(pca), pca]);
+    expect(ofLog).toMatch(/did nothing to “counts”\. Versions 1\.23\.0 and earlier.*Run sc\.pp\.log1p again, then every step after\.$/);
+    expect(ofPca).toMatch(/read “counts” without sc\.pp\.log1p, which ran before it but did nothing/);
+    expect(ofMatrix).toBeNull();
+    expect(said([step('sc.pp.scale', { obsm: 'X_pca' }, { structural_diff: {} })])[0]).toMatch(/did nothing to “X_pca”/);
+  });
+
+  it('is silent for one that changed it, or that this version ran', () => {
+    const changed = { ...logged, structural_diff: { layers: ['counts'], uns: ['log1p'] } };
+    for (const h of [changed, now(logged)]) expect(said([h, ofLayer(pca)])).toEqual([null, null]);
+    expect(said([logged, ofLayer(pca), now(logged), now(ofLayer(pca))])).toEqual([null, null, null, null]);
   });
 });

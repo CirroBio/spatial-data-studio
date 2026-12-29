@@ -371,11 +371,12 @@ class Session:
     def _enqueue_job(self, entry_id: str, ec: str, descriptor: dict):
         self._jobs[entry_id] = {"kind": ec, "descriptor": descriptor, "status": "queued"}
         fn = self.manager.registry.get(f"{descriptor['namespace']}.{descriptor['function']}")
-        if fn is not None and fn.revision:
+        revision = fn and (fn.revision or (appstate.REWRITING_REVISION if fn.key in appstate.REWRITING_STEPS else ""))
+        if revision:
             # Here, not when the record is made: a staged step or a redraw can be an earlier
             # version's record, run by this one.
             rec = self._find_record(entry_id, ec)
-            rec["library_versions"] = {**rec["library_versions"], fn.key: fn.revision}
+            rec["library_versions"] = {**rec["library_versions"], fn.key: revision}
         if fn is not None and fn.read_lane:
             # Extract: run it concurrently on a table snapshot instead of behind the serial
             # mutation queue, so an extract of existing data doesn't wait out a running
@@ -1177,6 +1178,8 @@ class Session:
                 # stay cheap (a no-op for stores already in canonical form). See rasters.py.
                 self._adopt_rasters(self.raster_stores, report)
                 self.active_table_key = self._default_table_key()
+                if self.active_table_key and not newer:
+                    appstate.note_unchanged_matrix(app_state["compute_history"], self.active_table().X)
                 report("Building views…")
                 if not self.app_state["displays"]:
                     self.manager.auto_displays(self)
@@ -1236,6 +1239,9 @@ class Session:
         # import the same store twice, and duplicated records would render twice.
         seen = {r.get("id") for r in self.app_state["compute_history"]}
         adopted = [r for r in migrated["compute_history"] if r.get("id") not in seen]
+        if new_object.tables:
+            # The table the session opens on (_default_table_key).
+            appstate.note_unchanged_matrix(adopted, next(iter(new_object.tables.values())).X)
         if adopted:
             self.app_state["compute_history"][:0] = adopted
 

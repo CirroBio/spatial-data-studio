@@ -12,6 +12,44 @@ EMPTY = {
     "regions": [],        # region-set registry (post-build spec Part 2)
 }
 
+# The steps that do nothing but rewrite the expression matrix, a layer or an embedding, and
+# those that center each gene, which leaves some of its values below zero. Releases up to
+# 1.9.0 recorded each as completed and left the matrix as it was, and up to 1.23.0 a layer or
+# an embedding. A run since has the revision below under the step's key in `library_versions`.
+# One without says in its `structural_diff` whether it changed a layer or an embedding, but
+# nothing of the matrix, so `note_unchanged_matrix` marks it. frontend/src/lib/savedResults.ts
+# tells the user.
+CENTERING_STEPS = {"sc.pp.scale", "sc.pp.regress_out"}
+REWRITING_STEPS = {"sc.pp.normalize_total", "sc.pp.log1p"} | CENTERING_STEPS
+REWRITING_REVISION, MATRIX_UNCHANGED = "1", "0"
+
+
+def step_key(rec: dict) -> str:
+    return f"{rec['namespace']}.{rec['function']}"
+
+
+def note_unchanged_matrix(compute_history: list, X) -> None:
+    """Note which steps of a file being opened may have left the matrix `X` as it was: all of
+    them when it holds whole numbers, as raw counts are, or those that center it when nothing
+    in it is below zero. It has to be asked before a new step changes the matrix."""
+    from ..registry.custom._vendor.pb_compute import looks_like_raw_counts
+    completed = [rec for rec in compute_history if rec["status"] == "completed"]
+    # A later import brought its own matrix, except that of a store this app saved, whose
+    # steps are listed before it.
+    imports = [i for i, rec in enumerate(completed)
+               if rec["namespace"] in ("io", "read") and step_key(rec) != "io.read_zarr"]
+    unsaid = [rec for rec in completed[imports[-1] + 1 if imports else 0:]
+              if step_key(rec) in REWRITING_STEPS and step_key(rec) not in rec["library_versions"]
+              and not rec["params"].get("layer") and not rec["params"].get("obsm")]
+    if not unsaid or X is None or not X.size or X.max() == X.min() == 0:
+        return
+    if not looks_like_raw_counts(X):
+        unsaid = [rec for rec in unsaid if step_key(rec) in CENTERING_STEPS
+                  and rec["params"].get("zero_center") is not False and X.min() >= 0]
+    for rec in unsaid:
+        rec["library_versions"] = {**rec["library_versions"], step_key(rec): MATRIX_UNCHANGED}
+
+
 # Point styling a display falls back to when its encoding omits the field. Older
 # checkpoints predate most of the optional encoding fields, so three readers have to
 # agree on these: `manager.auto_displays` (which writes a session's first display), the

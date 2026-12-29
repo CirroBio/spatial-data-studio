@@ -3147,16 +3147,6 @@ def run_x_writeback_flow(client):
         f"/data/X:{gene} does not serve the transformed matrix"
     print("[ok] normalize_total + log1p reached the live X and /data/X:<gene>")
 
-    # A release up to 1.9.0 left the counts there, which the assistant is told.
-    def warned():
-        history = mcp_call(client, "get_session", {"session_id": sid})[0]["compute_history"]
-        return [rec["function"] for rec in history if "without changing the data" in rec.get("warning", "")]
-    assert warned() == [], warned()
-    sess.active_table().X = X.ceil()
-    assert warned() == ["normalize_total", "log1p"], warned()
-    sess.active_table().X = X
-    print("[ok] the assistant is warned of a normalization that left the counts as they were")
-
     out = os.path.join(str(config.DATA_DIR), "x_writeback_session.zarr.zip")
     sv = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()
     assert wait_job(client, sid, sv["job_id"])["status"] == "completed"
@@ -3166,6 +3156,61 @@ def run_x_writeback_flow(client):
     for s in (rid, sid):
         assert client.delete(f"/api/sessions/{s}").status_code == 200
     print("[ok] the transformed X survived a save and reload")
+
+
+def run_unchanged_matrix_flow(client):
+    """A checkpoint from a release that recorded a normalization without doing it (1.9.0 and
+    earlier for X, 1.23.0 and earlier for a layer) says which steps those are, to the assistant
+    as to the app. Only the values can tell for X, so it has to be noted when the file is
+    opened: after one step that changes X, or a save of that, they no longer can."""
+    from app.deps import MANAGER
+
+    def run(sid, fn, **params):
+        job = client.post(f"/api/sessions/{sid}/jobs", json={
+            "namespace": "sc.pp", "function": fn, "params": params}).json()
+        assert wait_job(client, sid, job["job_id"])["status"] == "completed", fn
+
+    def saved(sid, name):
+        path = os.path.join(str(config.DATA_DIR), f"{name}.zarr.zip")
+        job = client.post(f"/api/sessions/{sid}/save", json={"path": path}).json()
+        assert wait_job(client, sid, job["job_id"])["status"] == "completed"
+        assert client.delete(f"/api/sessions/{sid}").status_code == 200
+        return new_session(client, path)
+
+    def warned(sid):
+        history = mcp_call(client, "get_session", {"session_id": sid})[0]["compute_history"]
+        return [(rec["function"], rec["params"].get("layer")) for rec in history
+                if "though it is recorded as completed" in rec.get("warning", "")]
+
+    sid = new_session(client)
+    sess = MANAGER.get(sid)
+    adata = sess.active_table()
+    adata.X = adata.X.ceil()  # the fixture's own values are normalized
+    adata.layers["counts"] = counts = adata.X.copy()
+    run(sid, "normalize_total")
+    run(sid, "log1p")
+    run(sid, "log1p", layer="counts")
+    assert warned(sid) == [], warned(sid)
+
+    # As such a release left it.
+    adata = sess.active_table()
+    adata.X, adata.layers["counts"] = counts.copy(), counts.copy()
+    for rec in sess.app_state["compute_history"]:
+        rec["library_versions"].pop(f"{rec['namespace']}.{rec['function']}", None)
+        rec["structural_diff"].pop("layers", None)
+    old = [("normalize_total", None), ("log1p", None), ("log1p", "counts")]
+    sid = saved(sid, "unchanged_matrix")
+    assert warned(sid) == old, warned(sid)
+    run(sid, "scale")
+    assert warned(sid) == old, warned(sid)
+    sid = saved(sid, "unchanged_matrix_then_scaled")
+    assert (MANAGER.get(sid).active_table().X.min() < 0) and warned(sid) == old, warned(sid)
+    run(sid, "log1p", layer="counts")
+    assert warned(sid) == old[:2], warned(sid)
+    run(sid, "normalize_total")
+    assert warned(sid) == old[1:2], warned(sid)
+    assert client.delete(f"/api/sessions/{sid}").status_code == 200
+    print("[ok] steps that left the matrix or a layer as it was stay marked until they run again")
 
 
 def run_figure_persistence(client, sid, plot_id):
@@ -5826,6 +5871,7 @@ def main():
         run_invalidation_flow(client)
         run_gene_plot_invalidation_flow(client)
         run_x_writeback_flow(client)
+        run_unchanged_matrix_flow(client)
         run_layer_writeback_check()
         run_encoding_persistence_flow(client)
         run_encoding_defaults_parity()

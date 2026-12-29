@@ -249,12 +249,19 @@ When a release corrects a method, a result or figure that an earlier release mad
 what is wrong with it where you open it, in the **Compute** and **Plots** panels and the
 full-size figure. Files exported from it earlier can't say so: make them again.
 
-The same goes for normalization. Versions 1.9.0 and earlier listed `normalize_total`,
-`log1p`, `scale` and `regress_out` as completed but left the data as it was, so the steps
-after them ran on raw values. Open a checkpoint from one of those versions and the
-**Compute** tab marks the steps, and those that read the data after them, "May be wrong". The
-details say what to run again. Raw counts that were put back on purpose look the same, and
-then nothing is wrong.
+The same goes for steps that a release listed as completed though they did nothing.
+`normalize_total`, `log1p`, `scale` and `regress_out` left the data as it was in versions
+1.9.0 and earlier, and left a layer or an embedding as it was, when told to work on one, in
+versions 1.23.0 and earlier. The steps after them then read the wrong values. The **Compute**
+tab marks such a step, and those that read the same values after it, "May be wrong", and the
+details say what to run again. The marks stay until you do.
+
+For a layer or an embedding, the step's own record tells. For the data itself only the
+values can, when you open the file: whole numbers, as raw counts are, or nothing below zero
+after a `scale` or `regress_out`. So raw counts that were put back on purpose are marked too,
+and then nothing is wrong. And a normalization of values that already weren't whole numbers,
+or one followed in a later version by a step that changed the data, is not marked: if version
+1.9.0 or earlier made the file, run it again to be sure.
 
 ## Save checkpoints and snapshots
 

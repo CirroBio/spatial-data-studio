@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { arrowToColorSource, fetchWhenIdle, useDataSource, type DataSource } from '@cirrobio/spatial-viewer';
-import { computeFault, matrixFault, matrixPlotFault, matrixSteps, plotFault, type MatrixValues } from '../lib/savedResults';
+import { asksMatrix, computeFault, matrixFault, matrixPlotFault, plotFault, type MatrixValues } from '../lib/savedResults';
 import { useAppStore } from '../store/sessionStore';
 import type { HistEntry, PlotEntry } from '../types';
 import { useConditionLevels } from './useConditionLevels';
@@ -21,26 +21,26 @@ export function useSavedFaults(): { ofStep: (h: HistEntry) => string | null; ofP
 }
 
 // Shared by the history list, the figures and the step that is open.
-const readings = new WeakMap<DataSource, { version: number; values: Promise<MatrixValues | null> }>();
+const readings = new WeakMap<DataSource, Promise<MatrixValues | null>>();
 
 function useMatrixValues(): MatrixValues | null {
   const source = useDataSource();
-  const wanted = useAppStore((s) => !!s.sessionState?.fields.has_x && matrixSteps(s.sessionState.app_state).length > 0);
-  const version = useAppStore((s) => s.sessionState?.data_versions['X:'] ?? 0);
-  const [read, setRead] = useState<{ source: unknown; version: number; values: MatrixValues | null } | null>(null);
+  // The backend asked the values of a session when it opened the file. It has none here.
+  const wanted = useAppStore((s) => source?.kind === 'checkpoint' && !!s.sessionState?.fields.has_x && asksMatrix(s.sessionState.app_state));
+  const [read, setRead] = useState<{ source: unknown; values: MatrixValues | null } | null>(null);
   useEffect(() => {
     if (!source || !wanted) return;
     let stale = false;
     let reading = readings.get(source);
-    if (!reading || reading.version !== version) {
+    if (!reading) {
       // Without the values there is nothing to say of them.
-      reading = { version, values: readMatrixValues(source).catch(() => null) };
+      reading = readMatrixValues(source).catch(() => null);
       readings.set(source, reading);
     }
-    reading.values.then((values) => { if (!stale) setRead({ source, version, values }); });
+    reading.then((values) => { if (!stale) setRead({ source, values }); });
     return () => { stale = true; };
-  }, [source, wanted, version]);
-  return read && wanted && read.source === source && read.version === version ? read.values : null;
+  }, [source, wanted]);
+  return read && wanted && read.source === source ? read.values : null;
 }
 
 /** Read from the first few genes that any cell has; null when there are none. */

@@ -35,7 +35,7 @@ from ..config import config, data_roots
 from ..persistence.working_files import LostWorkingFiles
 from ..registry.introspect import REGISTRY
 from ..registry.reader_paths import reader_namespace
-from ..sessions import save_request
+from ..sessions import appstate, save_request
 from ..sessions.session import (TERMINAL_JOB_STATUSES, SessionLockedError,
                                 SessionNotFoundError, SessionReadOnlyError)
 from ..transport import tables
@@ -163,25 +163,39 @@ def _log_tail(sess, job_id: str) -> str | None:
     return log[-LOG_TAIL_CHARS:]
 
 
-# What frontend/src/lib/savedResults.ts goes by, which says why.
-_NORMALIZES_MATRIX = {"sc.pp.normalize_total", "sc.pp.log1p"}
-
-
-def _without_effect(rec: dict, adata) -> bool:
-    from ..registry.custom._vendor.pb_compute import looks_like_raw_counts
-    return (f"{rec['namespace']}.{rec['function']}" in _NORMALIZES_MATRIX and rec["status"] == "completed"
-            and not rec["params"].get("layer") and not rec["params"].get("obsm")
-            and adata is not None and adata.X is not None and looks_like_raw_counts(adata.X))
+def _without_effect(rec: dict, history: list) -> str | None:
+    """What a completed step that rewrites values left as it was, by its record, until it has
+    run again (frontend/src/lib/savedResults.ts, which marks the later steps too)."""
+    key = appstate.step_key(rec)
+    if rec["status"] != "completed" or key not in appstate.REWRITING_STEPS:
+        return None
+    layer, obsm = (rec["params"].get(p) for p in ("layer", "obsm"))
+    revision = rec["library_versions"].get(key)
+    if layer or obsm:
+        facet, name = ("layers", layer) if layer else ("obsm", obsm)
+        if revision or name in rec["structural_diff"].get(facet, []):
+            return None
+    elif revision != appstate.MATRIX_UNCHANGED:
+        return None
+    # Normalizing again starts over from the raw values, so an earlier centering is moot.
+    redone = {key} if key not in appstate.CENTERING_STEPS else appstate.REWRITING_STEPS
+    later = history[[step["id"] for step in history].index(rec["id"]) + 1:]
+    if any(step["status"] == "completed" and appstate.step_key(step) in redone
+           and step["library_versions"].get(appstate.step_key(step)) == appstate.REWRITING_REVISION
+           and (step["params"].get("layer"), step["params"].get("obsm")) == (layer, obsm) for step in later):
+        return None
+    return f"the layer {layer!r}" if layer else f"the embedding {obsm!r}" if obsm else "X"
 
 
 def _with_warning(rec: dict, history: list, adata) -> dict:
     """`rec`, with what the app tells a person who opens it: that what it computed, or what
     its plot shows, was made by a release whose method was wrong for it."""
-    if _without_effect(rec, adata):
-        return {**rec, "warning": "X still holds whole numbers, as raw counts are. Releases up to 1.9.0 recorded "
-                                  "this step as completed without changing the data, so every later step that read X "
-                                  "may have read raw counts. Tell the user, and unless the counts were put back on "
-                                  "purpose, run the normalization again, then every step after it."}
+    if unchanged := _without_effect(rec, history):
+        maybe = "may have " if unchanged == "X" else ""
+        return {**rec, "warning": f"This step {maybe}left {unchanged} as it was, though it is recorded as completed: "
+                                  f"releases up to {'1.9.0' if unchanged == 'X' else '1.23.0'} did. Every later step "
+                                  "that read it then used values without this step. Tell the user, and run it again, "
+                                  "then every step after it, unless the raw values were put back on purpose."}
     fn = REGISTRY.get(f"{rec['namespace']}.{rec['function']}")
     if fn is None or not fn.revision or adata is None:
         return rec
