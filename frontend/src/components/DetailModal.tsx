@@ -12,14 +12,14 @@ interface DetailHeaderProps {
 // label, a status badge, and per-view action buttons passed in as children.
 export function DetailHeader({ title, status, onClose, children }: DetailHeaderProps) {
   return (
-    <div className="flex items-center justify-between p-4 border-b border-border shrink-0">
-      <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-2 p-4 border-b border-border shrink-0">
+      <div className="flex min-w-0 items-center gap-3">
         <button onClick={onClose} className="text-muted hover:text-text transition-colors" aria-label="Close">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <path d="M18 6L6 18M6 6l12 12" />
           </svg>
         </button>
-        <span className="text-sm font-mono text-text">{title}</span>
+        <span className="min-w-0 text-sm font-mono text-text [overflow-wrap:anywhere]">{title}</span>
         <StatusBadge status={status} />
       </div>
       {/* Wraps rather than clipping: a drawn plot carries an Expand, three exports, an

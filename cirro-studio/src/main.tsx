@@ -204,7 +204,7 @@ if (GALLERY_BUILD) {
     .then((tenants) => {
       const start = startOf(tenants);
       if ('signIn' in start) render(<SignInStart tenants={tenants} unknownFromUrl={start.unknownFromUrl} />);
-      else if ('linked' in start) render(<SignInPage tenantName={start.linked.name} reason="The link you followed opens this Cirro, which hasn't been opened in this browser before." onSignIn={() => chooseTenant(start.linked, askedToOpen())} />);
+      else if ('linked' in start) render(<SignInPage tenantName={start.linked.name} reason="The link you followed opens this Cirro. Log in if it's the one you use." onSignIn={() => chooseTenant(start.linked, askedToOpen())} />);
       else if (start.tenant === PUBLIC_TENANT) render(<App session={null} />);
       else return startTenant(start.tenant);
     })
