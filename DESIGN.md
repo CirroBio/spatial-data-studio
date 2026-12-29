@@ -2307,14 +2307,16 @@ origin and enforcement check), `Makefile` (`make check` → `static` + `tests` +
 `add-custom-function`, `extend-term-dictionary`, `add-official-recipe`,
 `release-readiness`, …), `checks/` (the executable gate:
 `check_import_graph.py`, `lint_term_dictionary.py`, `lint_function_folders.py`,
-`scan_licenses.py`, `test_invariants.py`, `test_contracts.py`), plus `sbom.json` /
+`scan_licenses.py` and its `test_scan_licenses.py`, `test_invariants.py`,
+`test_contracts.py`), plus `sbom.json` /
 `sbom_frontend.json` and `license_allowlist.yaml`.
 
 The **contract smoke test** runs every registered function against a synthetic
 SpatialData fixture and asserts the envelope, and that plotting calls produce a figure
 without mutating. Functions whose smoke inputs can't be synthesized are **visible skips**, not
-silent passes. The **license gate** reads installed package metadata, fails on
-torch/scvi or un-adjudicated copyleft, and emits a CycloneDX SBOM; `license_allowlist.yaml`
+silent passes. The **license gate** reads installed package metadata (`License-Expression`,
+else `License` and the classifiers, else the license file the package carries), fails on
+torch/scvi or un-adjudicated copyleft, names any package that states no license, and emits a CycloneDX SBOM; `license_allowlist.yaml`
 records the resolved clustering-GPL posture (§25): the copyleft chain was removed, so the
 gate now fails if `leidenalg`/`igraph` reappear. Checks **skip** until their
 seam is wired, so the gate is adoptable incrementally.

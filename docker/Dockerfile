@@ -79,6 +79,8 @@ RUN python -m compileall -q backend
 # own installed packages so the list matches what ships; the scan is also the R15
 # license gate, so a forbidden or un-adjudicated copyleft package fails the build.
 COPY sds-governance/ ./sds-governance/
+# The terms the source above is under.
+COPY LICENSE.md ./
 RUN cd sds-governance/checks && python scan_licenses.py
 
 # Copy built SPA from stage 1 into the static dir that uvicorn (and nginx) serves
