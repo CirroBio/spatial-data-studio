@@ -4199,6 +4199,52 @@ def run_reshard_disk_full_check():
     print("[ok] a chunk only partly written fails the reshard")
 
 
+def run_unusable_work_dir_flow(client):
+    """A dataset that can't be opened because the server's working folder is full or can't
+    be written to says so, and what to do, however it is opened."""
+    import errno
+    import zipfile
+    from unittest import mock
+    from app import rasters
+
+    def refusal(path):
+        kinds = ({"kind": "load", "path": path},
+                 {"kind": "read", "namespace": "io", "function": "read_zarr", "params": {"store": path}})
+        said = []
+        for source in kinds[not path.endswith(".zip"):]:
+            r = client.post("/api/sessions", json={"source": source})
+            assert r.status_code == 200, r.text
+            sid = r.json()["id"]
+            st = poll(client, sid, lambda s: s["summary"]["status"] in ("ready", "errored"))
+            client.delete(f"/api/sessions/{sid}")
+            assert st["summary"]["status"] == "errored", st["summary"]
+            said.append(st["summary"]["error"])
+        return said
+
+    full = OSError(errno.ENOSPC, "No space left on device")
+    with tempfile.TemporaryDirectory(dir=str(config.DATA_DIR)) as d, tempfile.TemporaryDirectory() as unwritable:
+        archive = os.path.join(d, "small.zarr.zip")
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("small.zarr/zarr.json", "{}")
+        with mock.patch.object(zipfile.ZipFile, "extractall", side_effect=full):
+            said = refusal(archive)
+        with mock.patch.object(rasters.compute_pool, "run", side_effect=full):
+            said += refusal(DATA)
+        assert all("working folder" in s and "is full. Close sessions" in s for s in said), said
+        os.chmod(unwritable, 0o500)
+        with mock.patch.object(config, "WORK_DIR", pathlib.Path(unwritable)):
+            said = refusal(archive)
+        with mock.patch.object(tempfile, "mkdtemp", side_effect=OSError(errno.EROFS, "Read-only file system")):
+            said += refusal(archive)
+        assert all("can't write to its working folder" in s for s in said), said
+        # The dataset's own files are another matter.
+        with mock.patch.object(zipfile.ZipFile, "extractall",
+                               side_effect=PermissionError(errno.EACCES, "Permission denied", archive)):
+            said = refusal(archive)
+        assert all("Permission denied" in s for s in said), said
+    print("[ok] a full or read-only working folder says what to do")
+
+
 def run_unsafe_archive_entry_check():
     """A hash-named archive's entries land inside the extraction directory or not at all,
     whatever their names: `../`, absolute, a sibling that shares the directory's prefix,
@@ -5752,6 +5798,7 @@ def main():
         run_reshard_check()
         run_reshard_disk_full_check()
         run_unsafe_archive_entry_check()
+        run_unusable_work_dir_flow(client)
         run_killed_worker_flow(client)
         run_stop_waits_for_save_flow(client)
         run_worker_killed_sending_check()

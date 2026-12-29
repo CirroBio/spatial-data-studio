@@ -63,6 +63,7 @@ from zarr.core.indexing import morton_order_iter
 from ..config import config, within_data_dir
 from ..schemas import checkpoint as checkpoint_schemas
 from ..sessions import appstate
+from ..workdir import writing_work_dir
 from . import sds_layers
 from .working_files import (LostWorkingFiles, NotedFile, NotedStore, crc_of, files_in_zip,
                             files_under, is_whole, lost_message)
@@ -217,12 +218,13 @@ def _extraction_dir():
     name. WORK_DIR is a tmpfs in the shipped compose file and counts toward
     `manager._effective_mb`, so an orphan permanently shrinks the memory budget: a couple
     of failed multi-GB loads would 503 every later load until restart."""
-    extract_dir = tempfile.mkdtemp(suffix=".zarr", dir=str(config.WORK_DIR))
-    try:
-        yield extract_dir
-    except BaseException:
-        shutil.rmtree(extract_dir, ignore_errors=True)
-        raise
+    with writing_work_dir():
+        extract_dir = tempfile.mkdtemp(suffix=".zarr", dir=str(config.WORK_DIR))
+        try:
+            yield extract_dir
+        except BaseException:
+            shutil.rmtree(extract_dir, ignore_errors=True)
+            raise
 
 
 def version_stack(path: str) -> sds_layers.Stack | None:

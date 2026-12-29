@@ -22,6 +22,7 @@ from ..registry.introspect import REGISTRY
 from ..registry.reader_paths import validate_reader_params
 from ..transport import livelog
 from ..transport.sse import BUS
+from ..workdir import writing_work_dir
 
 
 class RWLock:
@@ -638,7 +639,8 @@ class Session:
         if unpacked is not None:
             # Before the rebuild too, which would otherwise bake a lost chunk in as a blank.
             self.source_files = note_source_files(self.sdata, self.source_files, unpacked)
-        new_cache, new_stores = rasters.normalize_rasters(self.sdata, progress, known_stores=known_stores)
+        with writing_work_dir():
+            new_cache, new_stores = rasters.normalize_rasters(self.sdata, progress, known_stores=known_stores)
         self.raster_stores = new_stores
         self.source_files = note_source_files(self.sdata, self.source_files, unpacked)
         if new_cache is not None:

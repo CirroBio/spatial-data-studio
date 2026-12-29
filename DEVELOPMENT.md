@@ -1001,7 +1001,8 @@ is the first suspect.
   (`run_save_reuses_rasters_flow`), resharding matching zarr's own writer
   (`run_reshard_check`) and failing on a chunk a full disk took only part of
   (`run_reshard_disk_full_check`), unsafe archive entry names refused
-  (`run_unsafe_archive_entry_check`), a killed compute worker failing only its own
+  (`run_unsafe_archive_entry_check`), a full or read-only working folder saying what to do
+  (`run_unusable_work_dir_flow`), a killed compute worker failing only its own
   job, and an import that loses its worker ending errored (`run_killed_worker_flow`), idle
   workers giving their memory back before a job, import or load is refused
   (`run_idle_workers_released_flow`), a worker reused at full threads and replaced once too
