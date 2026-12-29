@@ -61,5 +61,11 @@ def test_fails_on_copyleft_in_a_license_expression(scan, expression, code):
     assert scan(package=f"License-Expression: {expression}")[0] == code
 
 
-def test_fails_on_copyleft_in_a_license_file(scan):
-    assert scan("GNU GENERAL PUBLIC LICENSE\nVersion 3", package="")[0] == 1
+@pytest.mark.parametrize("fields", ["", "License: UNKNOWN", "License-Expression: UNKNOWN"])
+def test_fails_on_copyleft_in_a_license_file(scan, fields):
+    assert scan("GNU GENERAL PUBLIC LICENSE\nVersion 3", package=fields)[0] == 1
+
+
+def test_fails_on_copyleft_in_a_classifier_beside_a_license_of_unknown(scan):
+    gpl = "Classifier: License :: OSI Approved :: GNU General Public License v3 (GPLv3)"
+    assert scan(package=f"License: UNKNOWN\n{gpl}")[0] == 1

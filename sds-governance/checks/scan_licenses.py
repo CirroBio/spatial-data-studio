@@ -23,15 +23,21 @@ COPYLEFT = ("gpl", "general public license", "mozilla", "mpl", "copyleft")
 MIT_GRANT = "Permission is hereby granted, free of charge, to any person obtaining a copy"
 
 
+def _stated(dist, field: str) -> str:
+    """The field's text, without the "UNKNOWN" that older build tools wrote for none."""
+    text = (dist.metadata.get(field) or "").strip()
+    return "" if text.upper() == "UNKNOWN" else text
+
+
 def _stated_license(dist) -> tuple[str, list[str]]:
     """How `dist` names its license, and the texts to hold against the allowlist, each of
     which has to pass. A package says it in `License-Expression` (which replaces the other
     fields), in `License` or a classifier, or only in the license file it carries."""
-    expression = (dist.metadata.get("License-Expression") or "").strip()
+    expression = _stated(dist, "License-Expression")
     if expression:
         # Every license named, even those offered as a choice: choosing is an adjudication.
         return expression, [t.strip() for t in re.split(r"[()]|\b(?:AND|OR)\b", expression) if t.strip()]
-    lic = (dist.metadata.get("License") or "").strip()
+    lic = _stated(dist, "License")
     classifiers = [c for c in dist.metadata.get_all("Classifier", []) if "License" in c]
     if not lic and not classifiers:
         for file in dist.files or []:
