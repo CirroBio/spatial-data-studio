@@ -3419,6 +3419,34 @@ def run_cn_tie_groups_check():
           f"(cell-level 15-NN graph has {n_components} components)")
 
 
+def run_cn_few_cell_types_check():
+    """Two cell types have only `n_neighs` + 1 distinct window compositions (21 at the
+    default 20), so 15 neighbors each links nearly all of them and Leiden finds one
+    neighborhood even in tissue whose two halves are each of a single type."""
+    import numpy as np
+    from app.registry.custom._vendor import cn_compute
+
+    rng = np.random.default_rng(0)
+    coords = rng.uniform(0, 1000, size=(3000, 2))
+
+    def neighborhoods(types):
+        comp, _ = cn_compute.neighborhood_composition(
+            cn_compute.build_spatial_neighbors(coords, n_neighs=20), types)
+        return cn_compute.cluster_neighborhoods(comp)
+
+    half = (coords[:, 0] > 500).astype(int)
+    labels = neighborhoods(half)
+    assert labels.max() == 1, f"two halves of one cell type each gave {labels.max() + 1} neighborhood(s)"
+    agree = np.mean(labels == half)
+    assert max(agree, 1 - agree) > 0.95, "the two neighborhoods are not the two halves"
+    # A mixed band between them is a neighborhood of its own.
+    share = np.select([coords[:, 0] < 333, coords[:, 0] < 666], [0.05, 0.5], 0.95)
+    banded = neighborhoods((rng.random(3000) < share).astype(int))
+    assert banded.max() == 2, f"two pure bands and a mixed one gave {banded.max() + 1} neighborhood(s)"
+    assert neighborhoods(rng.integers(0, 2, 3000)).max() == 0, "well-mixed tissue was split"
+    print("[ok] CNs of two cell types: two halves give 2, a mixed band between gives 3, mixed tissue 1")
+
+
 def run_cirro_auth_flow(client):
     """Cirro's per-browser credential scoping and upload bundle (DESIGN §15), without
     talking to Cirro: the device-code flow itself needs a real domain and a human, so
@@ -5716,6 +5744,7 @@ def main():
         run_isolated_categories_dimming()
         run_log_id_containment_check()
         run_cn_tie_groups_check()
+        run_cn_few_cell_types_check()
         run_inspector_flow(client)
         run_session_lock_flow(client)
         run_cirro_auth_flow(client)
