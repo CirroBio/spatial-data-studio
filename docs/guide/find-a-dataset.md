@@ -197,7 +197,8 @@ kept in the page's address, so a reload, Back or a shared link shows the same li
 
 To send someone to one dataset of a project, name the project and the dataset in the
 link. For a Cirro project, name your Cirro too, by the first part of its address
-(`sinclair` for sinclair.cirro.bio):
+(`sinclair` for sinclair.cirro.bio). Someone whose browser hasn't opened that Cirro before
+sees its address and presses **Log in** first:
 
 ```
 https://spatial-studio.apps.cirro.bio/?tenant=sinclair&project=<project id>&section=item&dataset=<dataset id>

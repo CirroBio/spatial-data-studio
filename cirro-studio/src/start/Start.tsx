@@ -29,7 +29,7 @@ function Frame({ children }: { children: ReactNode }) {
 }
 
 // The user names their Cirro: the box suggests listed tenants once SUGGEST_AFTER
-// characters are typed, and takes any Cirro's address, or the first part of one under cirro.bio.
+// characters are typed, and takes any Cirro's address or its first part.
 function SignIn({ tenants, unknownFromUrl }: { tenants: Tenant[]; unknownFromUrl?: string }) {
   const [text, setText] = useState(() => lastTenant(tenants)?.name ?? '');
   // The suggestion list opens on typing and closes on a pick, Escape or leaving the box.
@@ -70,7 +70,7 @@ function SignIn({ tenants, unknownFromUrl }: { tenants: Tenant[]; unknownFromUrl
       <h2>Log In (Cirro)</h2>
       {unknownFromUrl && (
         <p role="alert" className="notice notice-warning">
-          The link named <code>{unknownFromUrl}</code>, which this site doesn't connect to.
+          The link named <code>{unknownFromUrl}</code>, which isn't a Cirro address this site opens from a link. If your organization uses it, type it here.
         </p>
       )}
       <div className="popover start-tenant">
@@ -91,7 +91,7 @@ function SignIn({ tenants, unknownFromUrl }: { tenants: Tenant[]; unknownFromUrl
             }}
             onKeyDown={onKey}
             onBlur={() => setOpen(false)}
-            placeholder="Its address, such as acme.cirro.bio"
+            placeholder="The first part of its address, such as acme"
             autoComplete="off"
             spellCheck={false}
             autoFocus
@@ -120,7 +120,7 @@ function SignIn({ tenants, unknownFromUrl }: { tenants: Tenant[]; unknownFromUrl
           </ul>
         )}
       </div>
-      {typed && !choice && !suggestions.length && <p className="muted">Type the address you use for Cirro, such as acme.cirro.bio, or only its first part, acme.</p>}
+      {typed && !choice && !suggestions.length && <p className="muted">Type the first part of the address you use for Cirro, such as acme for acme.cirro.bio.</p>}
       <p className="muted">You'll sign in on Cirro's own page, which shows what this app may do.</p>
       <button type="submit" className="button button-primary" disabled={!choice}>{choice ? `Log in to ${choice.name}` : 'Log in'}</button>
       <button type="button" className="link-button" onClick={showHome}>← Back to the public projects</button>
