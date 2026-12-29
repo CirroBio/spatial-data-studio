@@ -525,7 +525,8 @@ This diff is fully introspectable (set comparison, no per-function knowledge) an
 
 The snapshot is taken in the compute child, before and after the call, and only the
 changed entries travel back to be applied to the live object in the commit (§24).
-Keyed facets are compared by the `id()` of each stored column or array. The expression
+Keyed facets are compared by the `id()` of each stored column or array, and `layers` and
+`obsm` by their content too, since a step given a `layer` rewrites it in place. The expression
 matrix `X` is a single matrix with no keys, and identity does not work for it: scanpy's
 `normalize_total` and `log1p` rescale a sparse `X`'s values in place, so no array
 changes id. So `X` is snapshotted by content: its format, shape, dtype, and a CRC32 over

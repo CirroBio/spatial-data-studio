@@ -443,6 +443,10 @@ def keyset(adata, sdata) -> dict:
         m = getattr(adata, f)
         if f in ("obs", "var"):
             snap[f] = {k: id(m[k].values) for k in m.columns}
+        elif f in ("layers", "obsm"):
+            # A step told to rewrite one (scanpy's `layer` and `obsm`) does it in place, as
+            # with `X` below.
+            snap[f] = {k: (id(v), _matrix_fingerprint(v)) for k, v in m.items()}
         else:
             snap[f] = {k: id(v) for k, v in m.items()}
     # `X` is a single matrix, not a key→value mapping, so it can't be tracked per key.
@@ -458,7 +462,7 @@ def keyset(adata, sdata) -> dict:
 
 
 def _matrix_fingerprint(X) -> tuple:
-    """`keyset`'s snapshot of the expression matrix: its content, not its identity.
+    """`keyset`'s snapshot of a matrix: its content, not its identity.
     Identity misses the common case, since scanpy's normalize_total and log1p rescale
     a sparse X's `data` in place and nothing changes id; and it over-reports, since
     scipy's `eliminate_zeros` (run by calculate_qc_metrics) re-slices `data` and
@@ -472,7 +476,7 @@ def _matrix_fingerprint(X) -> tuple:
     from scipy import sparse
     if sparse.issparse(X):
         buffers = (X.data, X.indices, X.indptr)
-    elif isinstance(X, np.ndarray):
+    elif isinstance(X, np.ndarray) and not X.dtype.hasobject:
         buffers = (X,)
     else:  # no X, or one with no in-memory buffer to checksum
         return (id(X),)

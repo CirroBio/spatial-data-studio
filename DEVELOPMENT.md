@@ -956,7 +956,8 @@ is the first suspect.
   invalidation/redraw (and a gene plot invalidated by a compute that rewrites `X`,
   `run_gene_plot_invalidation_flow`), `normalize_total` + `log1p` rewriting a sparse
   `X` in place and the result reaching the live session, `/data/X:<gene>` and a reloaded
-  save (`run_x_writeback_flow`), an `X`-only compute saved incrementally rewriting the
+  save (`run_x_writeback_flow`), the same step rewriting a layer or an embedding
+  (`run_layer_writeback_check`), an `X`-only compute saved incrementally rewriting the
   table and its CSC mirror (`run_incremental_save_flow`), the data-inspector endpoints,
   cross-session isolation, saving a session that ran `filter_rank_genes_groups` (whose
   `uns` record arrays carry NaN gene names) on both the full and the incremental route, the

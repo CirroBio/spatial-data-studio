@@ -3079,6 +3079,30 @@ def run_gene_plot_invalidation_flow(client):
     print("[ok] a changed X: invalidated a plot drawn from a gene")
 
 
+def run_layer_writeback_check():
+    """A step told to rewrite a layer, or an embedding, does so in place, where no array
+    changes identity: it must still count as changed, or the result stays in the child."""
+    import anndata
+    import numpy as np
+    import scanpy as sc
+    from scipy import sparse
+    from app.registry.base import diff, keyset
+
+    counts = np.random.default_rng(0).poisson(2, (40, 12)).astype("float32")
+    adata = anndata.AnnData(sparse.csr_matrix(counts), layers={"counts": sparse.csr_matrix(counts), "dense": counts.copy()},
+                            obsm={"embedding": counts.copy()})
+    for target in ({"layer": "counts"}, {"layer": "dense"}, {"obsm": "embedding"}):
+        before = keyset(adata, None)
+        sc.pp.log1p(adata, **target)
+        [(facet, name)] = target.items()
+        facet = "layers" if facet == "layer" else facet
+        changed, fields = diff(before, keyset(adata, None))
+        assert changed.get(facet) == [name], f"log1p of {target} went unnoticed: {changed}"
+        assert f"{facet}:{name}" in fields, fields
+        assert "X" not in changed, changed
+    print("[ok] a layer or an embedding rewritten in place counts as changed")
+
+
 def run_x_writeback_flow(client):
     """A compute that rewrites the expression matrix must change the live session, not
     just its history. normalize_total and log1p rescale a sparse X's values in place,
@@ -5737,6 +5761,7 @@ def main():
         run_invalidation_flow(client)
         run_gene_plot_invalidation_flow(client)
         run_x_writeback_flow(client)
+        run_layer_writeback_check()
         run_encoding_persistence_flow(client)
         run_encoding_defaults_parity()
         run_viridis_lut_parity()
