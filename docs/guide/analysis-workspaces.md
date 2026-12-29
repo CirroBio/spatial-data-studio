@@ -257,8 +257,9 @@ tab marks such a step, and those that read the same values after it, "May be wro
 details list what to run again, in order: each step that changes the data where it first ran,
 and each result where it last ran. A PCA that ran before `highly_variable_genes` comes after it,
 since PCA uses the most recently chosen variable genes. Follow the list from its start; as you
-go, it shortens to what is left. The marks stay until it is done. The history itself lists the
-newest step first.
+go, it shortens to what is left. Each mark stays until that step has been repeated. Steps that only
+use the results of marked ones, such as neighbors and clusters, are in the list but carry no mark,
+so don't leave them out. The history itself lists the newest step first.
 
 Some data can't be put right by running steps again, such as values that were scaled without
 having been normalized, or a result found before a step that has since changed the data. The
