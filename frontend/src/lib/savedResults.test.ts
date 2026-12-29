@@ -55,8 +55,9 @@ describe('computeFault', () => {
     expect(computeFault(run({}, { function: 'leiden' }), BY_NAME)).toBeNull();
   });
 
-  it('speaks of Milo and the region test too', () => {
+  it('speaks of the other corrected steps too', () => {
     expect(computeFault(run({}, { function: 'milo_differential_abundance' }), BY_NAME)).toMatch(/different numbers of cells/);
+    expect(computeFault(run({}, { function: 'cellular_neighborhoods' }), BY_NAME)).toMatch(/few different mixes of types/);
     expect(computeFault(run({ region_key: 'zone' }, { function: 'region_feature_kruskal' }), BY_NAME)).toMatch(/no value in “zone”/);
   });
 });

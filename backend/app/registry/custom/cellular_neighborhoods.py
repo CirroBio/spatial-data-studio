@@ -94,6 +94,7 @@ _DOC = custom_doc("cellular-neighborhoods")
 class CellularNeighborhoods(Function):
     source = "custom"
     key = "custom.cellular_neighborhoods"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"
@@ -170,6 +171,7 @@ class CellularNeighborhoods(Function):
 class CellularNeighborhoodsPlot(Function):
     source = "custom"
     key = "custom.cellular_neighborhoods_plot"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"

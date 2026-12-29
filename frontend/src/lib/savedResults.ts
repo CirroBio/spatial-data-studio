@@ -1,6 +1,6 @@
 // What a result computed before a fix to its function gets wrong, for where the result is
 // shown. A step run since carries its function's `revision` (backend/app/registry/base.py)
-// in `library_versions`; one without it was run by v1.21.0 or earlier.
+// in `library_versions`; one without it was run by an earlier version.
 import type { AppState, HistEntry, PlotEntry } from '../types';
 
 const PSEUDOBULK = 'custom.pseudobulk_deseq2';
@@ -34,6 +34,7 @@ const pseudobulk: Fault = ({ params }, levels) => {
 const FAULTS: Record<string, Fault> = {
   [PSEUDOBULK]: pseudobulk,
   'custom.milo_differential_abundance': () => `An earlier version ran this. Its fold changes can be off where samples have different numbers of cells. ${RUN_AGAIN}`,
+  'custom.cellular_neighborhoods': () => `An earlier version ran this. Where the cells have few different mixes of types around them, as with two to four cell types, it could put parts of the tissue that differ in one neighborhood, or split off tiny ones. ${RUN_AGAIN}`,
   'custom.region_feature_kruskal': ({ params }) => `An earlier version ran this and counted cells with no value in “${params.region_key}” as a region of their own. If there are any, its p-values are wrong. ${RUN_AGAIN}`,
 };
 
@@ -47,7 +48,7 @@ export function computeFault(h: HistEntry, levels: ConditionLevels): string | nu
 
 // Where each step keeps its result when `key_added` is left blank.
 const DEFAULT_KEY: Record<string, string> = {
-  [PSEUDOBULK]: 'pseudobulk_de', 'custom.milo_differential_abundance': 'milo', 'custom.region_feature_kruskal': 'region_kruskal',
+  [PSEUDOBULK]: 'pseudobulk_de', 'custom.milo_differential_abundance': 'milo', 'custom.cellular_neighborhoods': 'cellular_neighborhood', 'custom.region_feature_kruskal': 'region_kruskal',
 };
 
 /** The same for a figure drawn from such a step's result, which it names by `key_added`. */
