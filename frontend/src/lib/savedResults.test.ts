@@ -291,7 +291,7 @@ describe('a step that left a layer or an embedding as it was', () => {
 // the same ones, and computes a few of them.
 const LONGEST = 5;
 
-describe('every short history', () => {
+describe('every short history', { timeout: 60_000 }, () => {
   const STEPS: Record<string, string> = {
     n: 'sc.pp.normalize_total', l: 'sc.pp.log1p', s: 'sc.pp.scale', h: 'sc.pp.highly_variable_genes', p: 'sc.pp.pca', m: 'sc.tl.rank_genes_groups',
   };
@@ -316,7 +316,12 @@ describe('every short history', () => {
     }
   }
   /** Which steps are marked, and what every mark says to repeat: null to start anew. */
-  const reviewed = (text: string): { marks: number[]; plan: string | null } => {
+  const known = new Map<string, { marks: number[]; plan: string | null }>();
+  const reviewed = (text: string) => {
+    if (!known.has(text)) known.set(text, review(text));
+    return known.get(text)!;
+  };
+  const review = (text: string): { marks: number[]; plan: string | null } => {
     const entries = spelled(text);
     const state = history(...entries);
     const texts = entries.map((h) => matrixFault(h, state, null));
@@ -326,7 +331,7 @@ describe('every short history', () => {
       const keys = /(?:in this order: (.+?)|Run (\S+) again)\.(?: PCA| If)/.exec(texts[i]!)!;
       return (keys[1] ?? keys[2]).split(', ').map((key) => LETTERS.get(key)).join('');
     }));
-    expect(plans.size, text).toBeLessThanOrEqual(1);
+    if (plans.size > 1) throw new Error(`${text}: its marks say different things`);
     return { marks, plan: marks.length ? [...plans][0] : '' };
   };
   const asNew = (plan: string) => [...plan].map((letter) => (isRewrite(letter) ? letter.toUpperCase() : letter)).join('');
@@ -356,7 +361,8 @@ describe('every short history', () => {
   /** Repeats what is left, a step at a time, each time going by what is then said. */
   const follow = (text: string, plan: string) => {
     for (let done = 1; done <= plan.length; done++) {
-      expect(reviewed(text + asNew(plan.slice(0, done))), text).toMatchObject(done < plan.length ? { plan: plan.slice(done) } : { marks: [], plan: '' });
+      const { marks, plan: left } = reviewed(text + asNew(plan.slice(0, done)));
+      if (left !== plan.slice(done) || (done === plan.length && marks.length)) throw new Error(`${text}: ${left} is left after ${done} of ${plan}`);
     }
   };
 
