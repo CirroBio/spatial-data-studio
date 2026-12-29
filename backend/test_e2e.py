@@ -3206,9 +3206,16 @@ def run_unchanged_matrix_flow(client):
     sid = saved(sid, "unchanged_matrix_then_scaled")
     assert (MANAGER.get(sid).active_table().X.min() < 0) and warned(sid) == old, warned(sid)
     run(sid, "log1p", layer="counts")
-    assert warned(sid) == old[:2], warned(sid)
+    # Normalizing the scaled values doesn't put them right.
     run(sid, "normalize_total")
-    assert warned(sid) == old[1:2], warned(sid)
+    assert warned(sid) == old[:2], warned(sid)
+    assert client.delete(f"/api/sessions/{sid}").status_code == 200
+
+    sid = new_session(client, os.path.join(str(config.DATA_DIR), "unchanged_matrix.zarr.zip"))
+    run(sid, "normalize_total")
+    assert warned(sid) == old[1:], warned(sid)
+    run(sid, "log1p")
+    assert warned(sid) == old[2:], warned(sid)
     assert client.delete(f"/api/sessions/{sid}").status_code == 200
     print("[ok] steps that left the matrix or a layer as it was stay marked until they run again")
 

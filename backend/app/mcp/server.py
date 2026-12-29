@@ -163,39 +163,53 @@ def _log_tail(sess, job_id: str) -> str | None:
     return log[-LOG_TAIL_CHARS:]
 
 
-def _without_effect(rec: dict, history: list) -> str | None:
-    """What a completed step that rewrites values left as it was, by its record, until it has
-    run again (frontend/src/lib/savedResults.ts, which marks the later steps too)."""
-    key = appstate.step_key(rec)
-    if rec["status"] != "completed" or key not in appstate.REWRITING_STEPS:
-        return None
-    layer, obsm = (rec["params"].get(p) for p in ("layer", "obsm"))
-    revision = rec["library_versions"].get(key)
-    if layer or obsm:
-        facet, name = ("layers", layer) if layer else ("obsm", obsm)
-        if revision or name in rec["structural_diff"].get(facet, []):
-            return None
-    elif revision != appstate.MATRIX_UNCHANGED:
-        return None
-    # Normalizing again starts over from the raw values, so an earlier centering is moot.
-    redone = {key} if key not in appstate.CENTERING_STEPS else appstate.REWRITING_STEPS
-    later = history[[step["id"] for step in history].index(rec["id"]) + 1:]
-    if any(step["status"] == "completed" and appstate.step_key(step) in redone
-           and step["library_versions"].get(appstate.step_key(step)) == appstate.REWRITING_REVISION
-           and (step["params"].get("layer"), step["params"].get("obsm")) == (layer, obsm) for step in later):
-        return None
-    return f"the layer {layer!r}" if layer else f"the embedding {obsm!r}" if obsm else "X"
+def _undone(history: list) -> dict:
+    """{id: the step that has since changed what it has to start from, or None} for each
+    completed step that left what it rewrites as it was, by its record, and has not been put
+    right since (`undone` in frontend/src/lib/savedResults.ts, which marks the later steps too)."""
+    undone, spoiled = {}, {}
+    for rec in history:
+        if rec["status"] != "completed":
+            continue
+        if appstate.brings_matrix(rec):
+            undone, spoiled = {}, {}
+        key, target = appstate.step_key(rec), appstate.rewritten(rec)
+        if key not in appstate.REWRITING_STEPS:
+            continue
+        steps = undone.setdefault(target, [])
+        if appstate.left_unchanged(rec):
+            steps.append(rec)
+            continue
+        if target in spoiled:
+            continue
+        centers = key in appstate.CENTERING_STEPS
+        keys = [appstate.step_key(step) for step in steps]
+        first = keys[:keys.index(key)] if key in keys else keys
+        if any(centers or k not in appstate.CENTERING_STEPS for k in first):
+            spoiled[target] = rec
+            continue
+        left = [step for step in steps if appstate.step_key(step) != key]
+        # Normalizing again starts over from the raw values, so an earlier centering is moot.
+        moot = not centers and all(appstate.step_key(step) in appstate.CENTERING_STEPS for step in left)
+        undone[target] = [] if moot else left
+    return {rec["id"]: spoiled.get(target) for target, steps in undone.items() for rec in steps}
 
 
 def _with_warning(rec: dict, history: list, adata) -> dict:
     """`rec`, with what the app tells a person who opens it: that what it computed, or what
     its plot shows, was made by a release whose method was wrong for it."""
-    if unchanged := _without_effect(rec, history):
-        maybe = "may have " if unchanged == "X" else ""
-        return {**rec, "warning": f"This step {maybe}left {unchanged} as it was, though it is recorded as completed: "
-                                  f"releases up to {'1.9.0' if unchanged == 'X' else '1.23.0'} did. Every later step "
-                                  "that read it then used values without this step. Tell the user, and run it again, "
-                                  "then every step after it, unless the raw values were put back on purpose."}
+    undone = _undone(history)
+    if rec["id"] in undone:
+        facet, name = appstate.rewritten(rec)
+        spoiler = undone[rec["id"]]
+        again = ("run it again, then every step after it" if spoiler is None else
+                 f"start again from the data as it was before {appstate.step_key(spoiler)}, which has changed the "
+                 "values since: running it again here won't put them right")
+        return {**rec, "warning": f"This step {'left' if name else 'may have left'} {f'{facet}[{name!r}]' if name else 'X'} "
+                                  "as it was, though it is recorded as completed: releases up to "
+                                  f"{'1.23.0' if name else '1.9.0'} did. Every later step that read it then used values "
+                                  f"without this step. Tell the user, and {again}, unless the raw values were put back "
+                                  "on purpose."}
     fn = REGISTRY.get(f"{rec['namespace']}.{rec['function']}")
     if fn is None or not fn.revision or adata is None:
         return rec

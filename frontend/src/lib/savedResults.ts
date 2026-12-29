@@ -139,30 +139,43 @@ function neededFirst(h: HistEntry, steps: HistEntry[]): HistEntry[] {
   return steps.slice(0, own < 0 ? undefined : own).filter((step) => !NORMALIZE.has(keyOf(h)) || NORMALIZE.has(keyOf(step)));
 }
 
-/** The steps that did nothing and have not run again: those that each step needed first, and
- * those left after the last. */
+/** The steps that did nothing and have not been put right: those that each step needed first,
+ * those left after the last, and the step that ran without them and so changed what they have to
+ * start from, after which running them again no longer helps. */
 function undone(state: AppState, values: MatrixValues | null) {
   const open = new Map<string, HistEntry[]>();
+  const spoiled = new Map<string, HistEntry>();
   const before = new Map<HistEntry, HistEntry[]>();
   for (const h of state.compute_history.filter(completed)) {
-    if (imports(h)) open.clear();
+    if (imports(h)) {
+      open.clear();
+      spoiled.clear();
+    }
     const target = targetOf(h);
     const steps = open.get(target) ?? [];
-    before.set(h, neededFirst(h, steps));
+    const missing = spoiled.has(target) ? steps : neededFirst(h, steps);
+    before.set(h, missing);
     if (!rewrites(h)) continue;
     if (didNothing(h, values)) {
       open.set(target, [...steps, h]);
-      continue;
+    } else if (missing.length) {
+      if (!spoiled.has(target)) spoiled.set(target, h);
+    } else {
+      const left = steps.filter((step) => keyOf(step) !== keyOf(h));
+      // Normalizing again starts over from the raw values, so an earlier centering is moot.
+      open.set(target, NORMALIZE.has(keyOf(h)) && !left.some((step) => NORMALIZE.has(keyOf(step))) ? [] : left);
     }
-    const left = steps.filter((step) => keyOf(step) !== keyOf(h));
-    // Normalizing again starts over from the raw values, so an earlier centering is moot.
-    open.set(target, NORMALIZE.has(keyOf(h)) && !left.some((step) => NORMALIZE.has(keyOf(step))) ? [] : left);
   }
-  return { before, now: (target: string) => open.get(target) ?? [] };
+  return { before, now: (target: string) => open.get(target) ?? [], spoiledBy: (target: string) => spoiled.get(target) };
 }
 
 const named = (steps: HistEntry[]) => [...new Set(steps.map(keyOf))].join(', ').replace(/, ([^,]*)$/, ' and $1');
-const runAgain = (steps: HistEntry[]) => `Run ${named(steps)} again${new Set(steps.map(keyOf)).size > 1 ? ', in that order' : ''}, then every step after.`;
+const runAgain = (steps: HistEntry[], spoiledBy: HistEntry | undefined) => {
+  const inOrder = new Set(steps.map(keyOf)).size > 1 ? ', in that order' : '';
+  return spoiledBy
+    ? `${keyOf(spoiledBy)} has changed the values since, so running ${named(steps)} again here won't put them right. Open the data from before ${keyOf(spoiledBy)}, and run ${named(steps)} there${inOrder}, then every step after.`
+    : `Run ${named(steps)} again${inOrder}, then every step after.`;
+};
 const inQuotes = (target: string) => `“${target.slice(target.indexOf(':') + 1)}”`;
 const recordedBy = (target: string) => (target === MATRIX
   ? 'Versions 1.9.0 and earlier recorded such steps as completed without changing the data.'
@@ -183,11 +196,11 @@ const replaces = (later: HistEntry, h: HistEntry) => keyOf(later) === keyOf(h) &
 export function matrixFault(h: HistEntry, state: AppState, values: MatrixValues | null): string | null {
   if (!(rewrites(h) || reads(h))) return null;
   const target = targetOf(h);
-  const { before, now } = undone(state, values);
+  const { before, now, spoiledBy } = undone(state, values);
   const open = now(target);
   if (rewrites(h) && didNothing(h, values)) {
     return !open.includes(h) ? null
-      : `This ${target === MATRIX ? 'may have done nothing' : `did nothing to ${inQuotes(target)}`}. ${recordedBy(target)} ${runAgain(open)}${onPurpose(target)}`;
+      : `This ${target === MATRIX ? 'may have done nothing' : `did nothing to ${inQuotes(target)}`}. ${recordedBy(target)} ${runAgain(open, spoiledBy(target))}${onPurpose(target)}`;
   }
 
   const { compute_history } = state;
@@ -196,7 +209,7 @@ export function matrixFault(h: HistEntry, state: AppState, values: MatrixValues 
   const missing = before.get(h)!;
   if (missing.length) {
     return replacedAfter(at) ? null
-      : `${lacking(target, missing, 'read')} ${open.length ? runAgain(open) : 'They have run again since. Run this again too, then every step after it.'}${onPurpose(target)}`;
+      : `${lacking(target, missing, 'read')} ${open.length ? runAgain(open, spoiledBy(target)) : 'They have run again since. Run this again too, then every step after it.'}${onPurpose(target)}`;
   }
 
   // A version from 1.10.0 on may have put the matrix right, which leaves its steps listed
@@ -221,6 +234,7 @@ export function matrixPlotFault(plot: PlotEntry, state: AppState, values: Matrix
   const markers = ofMarkers ? compute_history.filter((h) => completed(h) && keyOf(h) === MARKERS).pop() : undefined;
   const missing = now(target).length || !markers ? now(target) : before.get(markers)!;
   if (!missing.length) return null;
-  const open = undone(state, values).now(target);
-  return `${lacking(target, missing, 'show')} ${open.length ? runAgain(open) : 'They have run again since.'} Then draw this again.${onPurpose(target)}`;
+  const today = undone(state, values);
+  const open = today.now(target);
+  return `${lacking(target, missing, 'show')} ${open.length ? runAgain(open, today.spoiledBy(target)) : 'They have run again since.'} Then draw this again.${onPurpose(target)}`;
 }

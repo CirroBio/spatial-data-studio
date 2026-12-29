@@ -163,13 +163,17 @@ describe('a step that may have left the expression matrix as it was', () => {
     expect(said([read, step('sc.pp.scale', { zero_center: false })], LOGGED)[1]).toBeNull();
   });
 
-  it('keeps saying so after a step that changes the matrix', () => {
-    const history = [read, marked(normalize), marked(log), pca, markers];
-    const before = said(history);
-    const after = said([...history, now(scale)]);
-    expect(after.slice(0, -1)).toEqual(before);
-    expect(before.filter(Boolean)).toHaveLength(4);
-    expect(after[5]).toMatch(/may have read raw values: sc\.pp\.normalize_total and sc\.pp\.log1p ran before it/);
+  it('keeps saying so after a step that changes the matrix, which running them again no longer puts right', () => {
+    const old = [read, marked(normalize), marked(log), pca, markers];
+    const after = said([...old, now(scale)]);
+    expect(said(old).map(Boolean)).toEqual([false, true, true, true, true]);
+    expect(after.map(Boolean)).toEqual([false, true, true, true, true, true]);
+    for (const text of after.slice(1)) {
+      expect(text).toMatch(/sc\.pp\.scale has changed the values since, so running sc\.pp\.normalize_total and sc\.pp\.log1p again here won't put them right\. Open the data from before sc\.pp\.scale/);
+    }
+    // Normalized values can't come of scaled ones.
+    expect(said([...old, now(scale), now(normalize), now(log), now(pca)]).map(Boolean)).toEqual([false, ...Array(8).fill(true)]);
+    expect(said([...old, now(scale), step('io.xenium', {}, { id: 'again' }), now(normalize), now(pca)]).slice(-2)).toEqual([null, null]);
   });
 
   it('is silent of the steps run as it says, and of those they replace', () => {
@@ -182,7 +186,7 @@ describe('a step that may have left the expression matrix as it was', () => {
     expect(half[1]).toBeNull();
     expect(half[2]).toMatch(/Run sc\.pp\.log1p and sc\.pp\.scale again/);
     // The log without the total counts put right first.
-    expect(said([...old, now(log)])[6]).toMatch(/sc\.pp\.normalize_total ran before it/);
+    expect(said([...old, now(log)])[6]).toMatch(/sc\.pp\.normalize_total ran before it.*sc\.pp\.log1p has changed the values since/);
     // Until each has run again, the old ones are still of the raw values.
     const without = said([...old, ...redone.slice(0, 3)]);
     expect(without[5]).toMatch(/may have read raw values.*They have run again since\. Run this again too/);

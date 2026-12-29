@@ -254,7 +254,9 @@ The same goes for steps that a release listed as completed though they did nothi
 1.9.0 and earlier, and left a layer or an embedding as it was, when told to work on one, in
 versions 1.23.0 and earlier. The steps after them then read the wrong values. The **Compute**
 tab marks such a step, and those that read the same values after it, "May be wrong", and the
-details say what to run again. The marks stay until you do.
+details say what to run again. The marks stay until you do. Once a later step such as `scale`
+has changed the values, running the marked ones again can't put them right: open the data from
+before that step, as the details then say.
 
 For a layer or an embedding, the step's own record tells. For the data itself only the
 values can, when you open the file: whole numbers, as raw counts are, or nothing below zero

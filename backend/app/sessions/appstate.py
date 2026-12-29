@@ -28,19 +28,35 @@ def step_key(rec: dict) -> str:
     return f"{rec['namespace']}.{rec['function']}"
 
 
+def rewritten(rec: dict) -> tuple:
+    """What a step works on: the facet and name of a layer or an embedding, or the matrix."""
+    layer, obsm = rec["params"].get("layer"), rec["params"].get("obsm")
+    return ("layers", layer) if layer else ("obsm", obsm) if obsm else ("X", None)
+
+
+def left_unchanged(rec: dict) -> bool:
+    """Whether a completed rewriting step is recorded as having changed nothing."""
+    facet, name = rewritten(rec)
+    revision = rec["library_versions"].get(step_key(rec))
+    return (not revision and name not in rec["structural_diff"].get(facet, [])) if name else revision == MATRIX_UNCHANGED
+
+
+def brings_matrix(rec: dict) -> bool:
+    """Whether a step imported another matrix. A store this app saved has the one that the
+    steps listed before its import left."""
+    return rec["namespace"] in ("io", "read") and step_key(rec) != "io.read_zarr"
+
+
 def note_unchanged_matrix(compute_history: list, X) -> None:
     """Note which steps of a file being opened may have left the matrix `X` as it was: all of
     them when it holds whole numbers, as raw counts are, or those that center it when nothing
     in it is below zero. It has to be asked before a new step changes the matrix."""
     from ..registry.custom._vendor.pb_compute import looks_like_raw_counts
     completed = [rec for rec in compute_history if rec["status"] == "completed"]
-    # A later import brought its own matrix, except that of a store this app saved, whose
-    # steps are listed before it.
-    imports = [i for i, rec in enumerate(completed)
-               if rec["namespace"] in ("io", "read") and step_key(rec) != "io.read_zarr"]
+    imports = [i for i, rec in enumerate(completed) if brings_matrix(rec)]
     unsaid = [rec for rec in completed[imports[-1] + 1 if imports else 0:]
               if step_key(rec) in REWRITING_STEPS and step_key(rec) not in rec["library_versions"]
-              and not rec["params"].get("layer") and not rec["params"].get("obsm")]
+              and rewritten(rec)[0] == "X"]
     if not unsaid or X is None or not X.size or X.max() == X.min() == 0:
         return
     if not looks_like_raw_counts(X):
