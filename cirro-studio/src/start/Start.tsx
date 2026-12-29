@@ -136,12 +136,12 @@ export function SignInStart({ tenants, unknownFromUrl }: { tenants: Tenant[]; un
   );
 }
 
-export function SignInPage({ tenantName, onSignIn }: { tenantName: string; onSignIn: () => void }) {
+export function SignInPage({ tenantName, reason, onSignIn }: { tenantName: string; reason: string; onSignIn: () => void }) {
   return (
     <Frame>
       <div className="card start-card">
         <h2>Log in to {tenantName}</h2>
-        <p className="muted">Your session has ended, or this tab hasn't signed in yet.</p>
+        <p className="muted">{reason}</p>
         <div className="button-row">
           <button type="button" className="button button-primary" onClick={onSignIn}>Log in</button>
           <button type="button" className="button" onClick={showHome}>Public projects</button>

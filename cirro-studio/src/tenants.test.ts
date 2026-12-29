@@ -144,8 +144,8 @@ describe('the log-in box', () => {
   });
 
   it('takes the first part of a cirro.bio address, or all of it', () => {
-    for (const text of ['acme', ' Acme ', 'acme.cirro.bio', 'https://acme.cirro.bio/', 'ACME.CIRRO.BIO']) expect(tenantNamed(text, [])).toEqual(ACME);
-    for (const text of ['', '  ', 'acme labs', '-acme', 'acme-', 'https://acme.cirro.bio/api', 'acme@evil.example', 'x'.repeat(64), 'public']) expect(tenantNamed(text, [])).toBeNull();
+    for (const text of ['acme', ' Acme ', 'acme.cirro.bio', 'https://acme.cirro.bio/', 'ACME.CIRRO.BIO', 'https://acme.cirro.bio/projects', 'acme.cirro.bio/projects?tab=all#top']) expect(tenantNamed(text, [])).toEqual(ACME);
+    for (const text of ['', '  ', 'acme labs', '-acme', 'acme-', 'acme@evil.example', 'https://acme.cirro.bio@evil.example/projects', '/projects', 'x'.repeat(64), 'public']) expect(tenantNamed(text, [])).toBeNull();
   });
 
   it('remembers the choice for next time, a typed address included', () => {

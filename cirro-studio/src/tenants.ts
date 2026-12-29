@@ -95,7 +95,9 @@ const names = (t: Tenant) => [t.id, t.name, hostOf(t)].map((s) => s.toLowerCase(
  * Cirro by its address. */
 export function tenantNamed(text: string, tenants: Tenant[]): Tenant | null {
   const q = bare(text);
-  return tenants.find((t) => names(t).includes(q)) ?? typedTenant(q);
+  // An address may be pasted from any page of that Cirro.
+  const [host] = q.split(/[/?#]/);
+  return tenants.find((t) => names(t).includes(q) || names(t).includes(host)) ?? typedTenant(host);
 }
 
 export function suggestTenants(text: string, tenants: Tenant[]): Tenant[] {

@@ -104,7 +104,7 @@ async function startTenant(tenant: Tenant) {
   if (!user) {
     const redirect = () => startSignIn(signIn, tenant.id).catch(didntFinish);
     if (signInNow) await redirect();
-    else render(<SignInPage tenantName={tenantName} onSignIn={redirect} />);
+    else render(<SignInPage tenantName={tenantName} reason="Your session has ended, or this tab hasn't signed in yet." onSignIn={redirect} />);
     return;
   }
   const tokenGetter = async () => {
@@ -204,7 +204,7 @@ if (GALLERY_BUILD) {
     .then((tenants) => {
       const start = startOf(tenants);
       if ('signIn' in start) render(<SignInStart tenants={tenants} unknownFromUrl={start.unknownFromUrl} />);
-      else if ('linked' in start) render(<SignInPage tenantName={start.linked.name} onSignIn={() => chooseTenant(start.linked, askedToOpen())} />);
+      else if ('linked' in start) render(<SignInPage tenantName={start.linked.name} reason="The link you followed opens this Cirro, which hasn't been opened in this browser before." onSignIn={() => chooseTenant(start.linked, askedToOpen())} />);
       else if (start.tenant === PUBLIC_TENANT) render(<App session={null} />);
       else return startTenant(start.tenant);
     })
