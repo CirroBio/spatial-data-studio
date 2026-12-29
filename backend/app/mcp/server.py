@@ -164,35 +164,37 @@ def _log_tail(sess, job_id: str) -> str | None:
 
 
 def _undone(history: list) -> dict:
-    """{id: the step that has since changed what it has to start from, or None} for each
-    completed step that left what it rewrites as it was, by its record, and has not been put
-    right since (`undone` in frontend/src/lib/savedResults.ts, which marks the later steps too)."""
-    undone, spoiled = {}, {}
+    """What to do about each completed step that left what it rewrites as it was, by its record,
+    and has not been put right since: {id: (the first such step, the one that has since changed
+    what they have to start from, or None)}. `review` in frontend/src/lib/savedResults.ts goes by
+    the same rules, and marks the steps that read the values too."""
+    undone, first, spoiled = {}, {}, {}
     for rec in history:
         if rec["status"] != "completed":
             continue
         if appstate.brings_matrix(rec):
-            undone, spoiled = {}, {}
+            undone, first, spoiled = {}, {}, {}
         key, target = appstate.step_key(rec), appstate.rewritten(rec)
         if key not in appstate.REWRITING_STEPS:
             continue
         steps = undone.setdefault(target, [])
         if appstate.left_unchanged(rec):
             steps.append(rec)
+            first.setdefault(target, rec)
             continue
         if target in spoiled:
             continue
         centers = key in appstate.CENTERING_STEPS
         keys = [appstate.step_key(step) for step in steps]
-        first = keys[:keys.index(key)] if key in keys else keys
-        if any(centers or k not in appstate.CENTERING_STEPS for k in first):
+        needed = keys[:keys.index(key)] if key in keys else keys
+        if key != "sc.pp.normalize_total" and any(centers or k not in appstate.CENTERING_STEPS for k in needed):
             spoiled[target] = rec
             continue
         left = [step for step in steps if appstate.step_key(step) != key]
         # Normalizing again starts over from the raw values, so an earlier centering is moot.
         moot = not centers and all(appstate.step_key(step) in appstate.CENTERING_STEPS for step in left)
         undone[target] = [] if moot else left
-    return {rec["id"]: spoiled.get(target) for target, steps in undone.items() for rec in steps}
+    return {rec["id"]: (first[target], spoiled.get(target)) for target, steps in undone.items() for rec in steps}
 
 
 def _with_warning(rec: dict, history: list, adata) -> dict:
@@ -201,10 +203,14 @@ def _with_warning(rec: dict, history: list, adata) -> dict:
     undone = _undone(history)
     if rec["id"] in undone:
         facet, name = appstate.rewritten(rec)
-        spoiler = undone[rec["id"]]
-        again = ("run it again, then every step after it" if spoiler is None else
-                 f"start again from the data as it was before {appstate.step_key(spoiler)}, which has changed the "
-                 "values since: running it again here won't put them right")
+        first, spoiler = undone[rec["id"]]
+        used = f" that used {name!r} or a result made from it" if name else ""
+        again = (f"run again, once each and in the order they first ran, {appstate.step_key(first)} ({first['id']}) and "
+                 f"every later step{used}, except those that have run again since, and with sc.pp.pca after "
+                 "sc.pp.highly_variable_genes if both are among them, since it uses the genes that last chose")
+        if spoiler is not None:
+            again = (f"open the data as it was before {appstate.step_key(spoiler)} ({spoiler['id']}) ran, since that "
+                     f"changed the values, and there {again}")
         return {**rec, "warning": f"This step {'left' if name else 'may have left'} {f'{facet}[{name!r}]' if name else 'X'} "
                                   "as it was, though it is recorded as completed: releases up to "
                                   f"{'1.23.0' if name else '1.9.0'} did. Every later step that read it then used values "

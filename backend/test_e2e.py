@@ -3158,6 +3158,81 @@ def run_x_writeback_flow(client):
     print("[ok] the transformed X survived a save and reload")
 
 
+def run_redo_advice_check():
+    """What the app says to run again, for a history whose normalization did nothing, has to give
+    the results of a fresh analysis. frontend/src/lib/savedResults.test.ts holds the steps in
+    savedResults.histories.json to be what the notices say (`rerun` for the history `ran`), and
+    that no mark is left; this computes them, over what the old steps left behind."""
+    import anndata
+    import numpy as np
+    import pandas as pd
+    import scanpy as sc
+    from scipy import sparse
+    from app.mcp.server import _undone
+    from app.sessions import appstate
+
+    rng = np.random.default_rng(0)
+    kind = rng.integers(0, 3, 300)
+    rates = rng.gamma(1.0, 1.0, 80) * np.where(np.arange(80) % 3 == kind[:, None], 3.0, 1.0)
+    counts = sparse.csr_matrix(rng.poisson(rates * rng.uniform(0.5, 2.0, (300, 1))).astype("float32"))
+    raw = anndata.AnnData(counts, obs=pd.DataFrame(
+        {"kind": pd.Categorical(kind.astype(str)), "depth": np.asarray(counts.sum(axis=1)).ravel()},
+        index=[f"c{i}" for i in range(300)]), var=pd.DataFrame(index=[f"g{i}" for i in range(80)]))
+    raw.layers["counts"] = counts.copy()
+
+    def run(adata, steps, old=False):
+        """Run them and give their records, as a release where the rewriting ones did nothing if `old`."""
+        records = []
+        for i, each in enumerate(steps):
+            X, layer = adata.X.copy(), adata.layers["counts"].copy()
+            _, namespace, name = each["step"].split(".")
+            getattr(getattr(sc, namespace), name)(adata, **each["params"])
+            rewrote = each["step"] in appstate.REWRITING_STEPS
+            if old and rewrote:
+                adata.X, adata.layers["counts"] = X, layer
+            in_layer = each["params"].get("layer")
+            records.append({
+                "id": f"{'old' if old else 'new'}{i}", "namespace": f"sc.{namespace}", "function": name,
+                "params": each["params"], "status": "completed", "structural_diff": {},
+                "library_versions": {} if not rewrote or (old and in_layer) else
+                {each["step"]: appstate.MATRIX_UNCHANGED if old else appstate.REWRITING_REVISION}})
+        return records
+
+    def same(a, b, where):
+        if isinstance(a, dict):
+            assert a.keys() == b.keys(), f"{where}: {a.keys()} != {b.keys()}"
+            for k in a:
+                same(a[k], b[k], f"{where}/{k}")
+        elif isinstance(a, np.ndarray) and a.dtype.names:
+            for k in a.dtype.names:
+                same(a[k], b[k], f"{where}/{k}")
+        elif sparse.issparse(a) or sparse.issparse(b):
+            same(*(m.toarray() if sparse.issparse(m) else m for m in (a, b)), where)
+        elif isinstance(a, np.ndarray) and a.dtype.kind == "f":
+            assert np.allclose(a, b, rtol=1e-4, atol=1e-4, equal_nan=True), f"{where} differs"
+        else:
+            assert np.array_equal(a, b), f"{where}: {a} != {b}"
+
+    def results(adata):
+        return {"X": adata.X, **{facet: {k: np.asarray(getattr(adata, facet)[k]) for k in getattr(adata, facet)}
+                                 for facet in ("obs", "var", "obsm", "varm")},
+                "layers": dict(adata.layers), "uns": dict(adata.uns)}
+
+    path = os.path.join(_REPO_ROOT, "frontend", "src", "lib", "savedResults.histories.json")
+    with open(path) as f:
+        histories = json.load(f)
+    for each in histories:
+        fresh, redone = raw.copy(), raw.copy()
+        history = run(redone, each["ran"], old=True)
+        assert len(_undone(history)) == sum(s["step"] in appstate.REWRITING_STEPS for s in each["ran"]), each["name"]
+        history += run(redone, each["rerun"])
+        assert not _undone(history), f"{each['name']}: {_undone(history)}"
+        assert all(s in each["rerun"] for s in each["ran"]), each["name"]
+        run(fresh, each["rerun"])
+        same(results(redone), results(fresh), each["name"])
+    print(f"[ok] what the notices say to run again gives a fresh analysis's results ({len(histories)} histories)")
+
+
 def run_unchanged_matrix_flow(client):
     """A checkpoint from a release that recorded a normalization without doing it (1.9.0 and
     earlier for X, 1.23.0 and earlier for a layer) says which steps those are, to the assistant
@@ -5878,6 +5953,7 @@ def main():
         run_invalidation_flow(client)
         run_gene_plot_invalidation_flow(client)
         run_x_writeback_flow(client)
+        run_redo_advice_check()
         run_unchanged_matrix_flow(client)
         run_layer_writeback_check()
         run_encoding_persistence_flow(client)

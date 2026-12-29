@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeFault, conditionColumns, matrixFault, matrixPlotFault, plotFault, type ConditionLevels, type MatrixValues } from './savedResults';
+import HISTORIES from './savedResults.histories.json';
 import type { AppState, HistEntry, PlotEntry } from '../types';
 
 const KEY = 'custom.pseudobulk_deseq2';
@@ -121,8 +122,9 @@ describe('a step that may have left the expression matrix as it was', () => {
 
   it('says so while the values are whole numbers, and what to run again', () => {
     const [, ...both] = said([read, normalize, log], COUNTS);
+    expect(both[1]).toMatch(/Run sc\.pp\.normalize_total again/);
     for (const text of both) {
-      expect(text).toMatch(/may have done nothing\. Versions 1\.9\.0 and earlier.*Run sc\.pp\.normalize_total and sc\.pp\.log1p again, in that order, then every step after\./);
+      expect(text).toMatch(/may have done nothing\. Versions 1\.9\.0 and earlier.*Run (this|sc\.pp\.normalize_total) again, then every step that first ran after it, once each and in the order they first ran\./);
     }
     expect(said([read, normalize, log], LOGGED)).toEqual([null, null, null]);
     expect(said([read, normalize, log])).toEqual([null, null, null]);
@@ -156,8 +158,8 @@ describe('a step that may have left the expression matrix as it was', () => {
 
   it('knows a scaling that did nothing to normalized values by the lack of any below zero', () => {
     const [, , ofLog, ofScale, ofPca] = said([read, normalize, log, scale, pca], LOGGED);
-    expect(ofScale).toMatch(/may have done nothing.*Run sc\.pp\.scale again, then every step after\./);
-    expect(ofPca).toMatch(/sc\.pp\.scale ran before it/);
+    expect(ofScale).toMatch(/may have done nothing.*Run this again, then every step/);
+    expect(ofPca).toMatch(/sc\.pp\.scale ran before it.*Run sc\.pp\.scale again, then every step/);
     expect(ofLog).toBeNull();
     expect(said([read, scale], { whole: false, lowest: -2 })[1]).toBeNull();
     expect(said([read, step('sc.pp.scale', { zero_center: false })], LOGGED)[1]).toBeNull();
@@ -169,7 +171,7 @@ describe('a step that may have left the expression matrix as it was', () => {
     expect(said(old).map(Boolean)).toEqual([false, true, true, true, true]);
     expect(after.map(Boolean)).toEqual([false, true, true, true, true, true]);
     for (const text of after.slice(1)) {
-      expect(text).toMatch(/sc\.pp\.scale has changed the values since, so running sc\.pp\.normalize_total and sc\.pp\.log1p again here won't put them right\. Open the data from before sc\.pp\.scale/);
+      expect(text).toMatch(/(This|sc\.pp\.scale) has changed the values since, so open the data from before sc\.pp\.scale\. There, run (this|sc\.pp\.normalize_total) again, then every step/);
     }
     // Normalized values can't come of scaled ones.
     expect(said([...old, now(scale), now(normalize), now(log), now(pca)]).map(Boolean)).toEqual([false, ...Array(8).fill(true)]);
@@ -184,13 +186,17 @@ describe('a step that may have left the expression matrix as it was', () => {
     const half = said([...old, ...redone.slice(0, 1)]);
     expect(half[6]).toBeNull();
     expect(half[1]).toBeNull();
-    expect(half[2]).toMatch(/Run sc\.pp\.log1p and sc\.pp\.scale again/);
+    expect(half[2]).toMatch(/Run this again/);
     // The log without the total counts put right first.
-    expect(said([...old, now(log)])[6]).toMatch(/sc\.pp\.normalize_total ran before it.*sc\.pp\.log1p has changed the values since/);
+    expect(said([...old, now(log)])[6]).toMatch(/sc\.pp\.normalize_total ran before it.*This has changed the values since, so open the data from before the second run of sc\.pp\.log1p\. There, run sc\.pp\.normalize_total again/);
     // Until each has run again, the old ones are still of the raw values.
     const without = said([...old, ...redone.slice(0, 3)]);
-    expect(without[5]).toMatch(/may have read raw values.*They have run again since\. Run this again too/);
+    expect(without[5]).toMatch(/may have read raw values.*Run sc\.pp\.scale again, then every step/);
     expect(without[4]).toBeNull();
+    // Results from before it scaled are of values that scaling again has changed.
+    const early = [read, marked(normalize), marked(log), markers, marked(scale)];
+    expect(said([...early, now(normalize), now(log)])[3]).toMatch(/Run this again/);
+    expect(said([...early, now(normalize), now(log), now(scale)])[3]).toMatch(/sc\.pp\.scale has changed the values since, so open the data from before the second run of sc\.pp\.scale\. There, run this again/);
   });
 
   it('keeps a result that another run left in place', () => {
@@ -203,8 +209,17 @@ describe('a step that may have left the expression matrix as it was', () => {
   it('asks for the steps of the old values when a file that was put right says nothing of it', () => {
     const again = (h: HistEntry) => ({ ...h, id: `${h.id} again` });
     const texts = said([read, normalize, log, pca, markers, again(normalize), again(log), again(pca)], LOGGED);
-    expect(texts[4]).toMatch(/ran again after this, so this is of the values from before/);
+    expect(texts[4]).toMatch(/ran again after this, so this may be of the values from before\. Run this again/);
     expect(texts.filter(Boolean)).toHaveLength(1);
+    // Those that such a file lists in full, in the order they first ran, are of the right values.
+    const old = [normalize, log, markers, step('sc.pp.regress_out'), scale];
+    expect(said([read, ...old, ...old.map(again)], { whole: false, lowest: -2 })).toEqual(Array(11).fill(null));
+  });
+
+  it('takes a normalization repeated before the log for no harm', () => {
+    const old = [read, marked(normalize), marked(log), pca];
+    expect(said([...old, now(normalize), now(normalize), now(log), now(pca)])).toEqual(Array(8).fill(null));
+    expect(said([...old, now(normalize), now(normalize)])[2]).toMatch(/Run this again/);
   });
 
   it('says so of a figure that shows the matrix, by when it was drawn', () => {
@@ -215,9 +230,16 @@ describe('a step that may have left the expression matrix as it was', () => {
     const gene = { namespace: 'pl', function: 'spatial_scatter', references: ['X:EPCAM'] };
     const dots = { namespace: 'sc.pl', function: 'rank_genes_groups_dotplot' };
     for (const kind of [gene, dots]) {
-      expect(matrixPlotFault(figure(3, kind), history(...old), null)).toMatch(/may show raw values.*Run sc\.pp\.normalize_total and sc\.pp\.log1p again.*Then draw this again/);
+      expect(matrixPlotFault(figure(3, kind), history(...old), null)).toMatch(/may show raw values.*Run sc\.pp\.normalize_total again.*Then draw this again\./);
       expect(matrixPlotFault(figure(3, { ...kind, status: 'invalidated' }), history(...old, at(now(scale), 4)), null)).toMatch(/may show raw values/);
-      expect(matrixPlotFault(figure(3, kind), history(...old, ...redone), null)).toMatch(/They have run again since\. Then draw this again/);
+      expect(matrixPlotFault(figure(3, kind), history(...old, ...redone), null)).toMatch(/Run sc\.tl\.rank_genes_groups again.*Then draw this again\./);
+      expect(matrixPlotFault(figure(3, kind), history(...old, ...redone, at(now(markers), 6)), null)).toMatch(/without changing the data\. Draw this again\./);
+      // Where the data was scaled after the figure was drawn, it is drawn again before that.
+      const scaled = [...old, at(marked(scale), 4)];
+      const again = [at(now(normalize), 5), at(now(log), 6), at(now(markers), 7)];
+      expect(matrixPlotFault(figure(3, kind), history(...scaled), null)).toMatch(/Then draw this again, before sc\.pp\.scale\./);
+      expect(matrixPlotFault(figure(3, kind), history(...scaled, ...again), null)).toMatch(/\. Draw this again, before sc\.pp\.scale\./);
+      expect(matrixPlotFault(figure(3, kind), history(...scaled, ...again, at(now(scale), 8)), null)).toMatch(/open the data from before the second run of sc\.pp\.scale, and draw this again there\./);
       expect(matrixPlotFault(figure(3, kind), history(at(read, 0), at(now(markers), 2)), null)).toBeNull();
     }
     expect(matrixPlotFault(figure(6, gene), history(...old, ...redone), null)).toBeNull();
@@ -234,7 +256,7 @@ describe('a step that left a layer or an embedding as it was', () => {
 
   it('says so by what the step recorded, and of the steps that read it', () => {
     const [ofLog, ofPca, ofMatrix] = said([logged, ofLayer(pca), pca]);
-    expect(ofLog).toMatch(/did nothing to “counts”\. Versions 1\.23\.0 and earlier.*Run sc\.pp\.log1p again, then every step after\.$/);
+    expect(ofLog).toMatch(/did nothing to “counts”\. Versions 1\.23\.0 and earlier.*Run this again, then every step that first ran after it and used “counts” or a result made from it, once each and in the order they first ran\.$/);
     expect(ofPca).toMatch(/read “counts” without sc\.pp\.log1p, which ran before it but did nothing/);
     expect(ofMatrix).toBeNull();
     expect(said([step('sc.pp.scale', { obsm: 'X_pca' }, { structural_diff: {} })])[0]).toMatch(/did nothing to “X_pca”/);
@@ -244,5 +266,60 @@ describe('a step that left a layer or an embedding as it was', () => {
     const changed = { ...logged, structural_diff: { layers: ['counts'], uns: ['log1p'] } };
     for (const h of [changed, now(logged)]) expect(said([h, ofLayer(pca)])).toEqual([null, null]);
     expect(said([logged, ofLayer(pca), now(logged), now(ofLayer(pca))])).toEqual([null, null, null, null]);
+  });
+});
+
+// backend/test_e2e.py computes what each of these comes to.
+describe('following what is said of an old history', () => {
+  interface Listed { step: string; params: Record<string, unknown> }
+  const REWRITE = /^sc\.pp\.(normalize_total|log1p|scale|regress_out)$/;
+  const madeBy = ({ step: key, params }: Listed, i: number, old: boolean): HistEntry => {
+    const of: Record<string, string[]> = params.layer ? { layers: [params.layer as string] } : {};
+    const done = step(key, params, { id: `${key} ${i} ${old}`, structural_diff: REWRITE.test(key) ? (old ? {} : of) : { uns: [key] } });
+    return !REWRITE.test(key) ? done : !old ? { ...now(done), id: done.id } : params.layer ? done : { ...marked(done), id: done.id };
+  };
+  const same = (a: Listed, b: Listed) => a.step === b.step && JSON.stringify(a.params) === JSON.stringify(b.params);
+  const asListed = (h: HistEntry): Listed => ({ step: keyOf(h), params: h.params });
+  const onlyOnce = (steps: Listed[]) => steps.filter((each, i) => steps.findIndex((first) => same(first, each)) === i);
+  const SAYS = /Run (?:this|(\S+)(?: on “(.+?)”)?) again, then every step that first ran after (it|sc\.pp\.highly_variable_genes)(?: and used “(.+?)” or a result made from it)?, once each and in the order they first ran\.(?: Leave out (.+?), which has already been done\.)?( But run sc\.pp\.pca after sc\.pp\.highly_variable_genes, since it uses the genes that last chose\.)?/;
+
+  /** The steps that what is said of `h` tells to run. */
+  const told = (compute_history: HistEntry[], h: HistEntry): Listed[] => {
+    const text = matrixFault(h, history(...compute_history), null)!;
+    const [, key, layer, after, only, leaveOut, genesFirst] = SAYS.exec(text) ?? [];
+    expect(text).toMatch(SAYS);
+    const steps = onlyOnce(compute_history.map(asListed));
+    const from = steps.findIndex((each) => (key ? each.step === key && each.params.layer === layer : same(each, asListed(h))));
+    const next = after === 'it' ? from : steps.findIndex((each) => each.step === after);
+    const toRun = [steps[from], ...steps.slice(next + 1)].filter((each) => (!only || each.params.layer === only)
+      && !leaveOut?.split(/, | and /).includes(`${each.step}${each.params.layer ? ` on “${each.params.layer}”` : ''}`));
+    if (genesFirst) {
+      const [ofGenes] = toRun.splice(toRun.findIndex((each) => each.step === 'sc.pp.pca'), 1);
+      toRun.splice(toRun.findIndex((each) => each.step === 'sc.pp.highly_variable_genes') + 1, 0, ofGenes);
+    }
+    return toRun;
+  };
+
+  it.each(HISTORIES)('$name', ({ ran, rerun }: { ran: Listed[]; rerun: Listed[] }) => {
+    const old = ran.map((each, i) => madeBy(each, i, true));
+    const target = (h: HistEntry) => h.params.layer;
+    const wrong = old.filter((_, i) => said(old)[i]);
+    expect(wrong).toEqual(old);
+    // All at once, from the notice of any step.
+    for (const h of wrong.filter((each) => target(each) === target(old[0]))) expect(told(old, h)).toEqual(rerun);
+    expect(said([...old, ...rerun.map((each, i) => madeBy(each, ran.length + i, false))]).filter(Boolean)).toEqual([]);
+
+    // One at a time, going by what is said after each, whichever step is asked.
+    for (const pick of [0, -1]) {
+      const all = [...old];
+      for (;;) {
+        const marks = all.filter((_, i) => said(all)[i]);
+        if (!marks.length) break;
+        all.push(madeBy(told(all, marks[pick < 0 ? marks.length - 1 : 0])[0], all.length, false));
+        expect(all.length).toBeLessThanOrEqual(ran.length + rerun.length);
+      }
+      const again = all.slice(ran.length).map(asListed);
+      if (pick === 0 || !rerun.some((each) => each.params.layer)) expect(again).toEqual(rerun.slice(0, again.length));
+    }
   });
 });

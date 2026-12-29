@@ -254,9 +254,14 @@ The same goes for steps that a release listed as completed though they did nothi
 1.9.0 and earlier, and left a layer or an embedding as it was, when told to work on one, in
 versions 1.23.0 and earlier. The steps after them then read the wrong values. The **Compute**
 tab marks such a step, and those that read the same values after it, "May be wrong", and the
-details say what to run again. The marks stay until you do. Once a later step such as `scale`
-has changed the values, running the marked ones again can't put them right: open the data from
-before that step, as the details then say.
+details say what to run again: the first step that did nothing, then every step after it, once
+each and in the order they first ran. The order matters: marker genes found before the data was
+scaled have to be found again before it is scaled. The one exception is a PCA that ran before
+`highly_variable_genes`: run it after, since it uses the genes that step last chose. The marks
+stay until you have done so. Once a step has changed the values in a way that leaves no way
+back, such as scaling values that were never normalized, running the marked ones again can't put
+them right: open the data from before that step, as the details then say. A step whose settings
+you change when you run it again may not clear the mark of the earlier one.
 
 For a layer or an embedding, the step's own record tells. For the data itself only the
 values can, when you open the file: whole numbers, as raw counts are, or nothing below zero
