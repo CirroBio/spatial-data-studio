@@ -1346,7 +1346,8 @@ class Session:
         for p in list(self.app_state["plots"]):
             refs = set(p.get("references", []))
             if p["status"] == "drawn" and (
-                    refs & changed or (x_changed and any(r.startswith("X:") for r in refs))):
+                    refs & changed or (x_changed and any(r.startswith("X:") for r in refs))
+                    or f"layers:{p['params'].get('layer')}" in changed):
                 p["status"] = "invalidated"
                 invalidated.append(p["id"])
         return invalidated

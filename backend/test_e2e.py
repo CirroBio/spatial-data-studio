@@ -3075,6 +3075,14 @@ def run_gene_plot_invalidation_flow(client):
     assert st["data_versions"].get("X:"), "scale reported no X: change to invalidate against"
     status = next(p["status"] for p in st["app_state"]["plots"] if p["id"] == plot["id"])
     assert status == "invalidated", f"gene plot left {status} after X: changed"
+
+    # A figure of genes read from a layer goes by the layer.
+    from app.deps import MANAGER
+    sess = MANAGER.get(sid)
+    of_layer = {"id": "of-layer", "status": "drawn", "references": ["X:Sox17"], "params": {"layer": "counts"}}
+    sess.app_state["plots"].append(of_layer)
+    assert sess._invalidate_plots(["layers:other"]) == [] and of_layer["status"] == "drawn"
+    assert sess._invalidate_plots(["layers:counts"]) == ["of-layer"] and of_layer["status"] == "invalidated"
     assert client.delete(f"/api/sessions/{sid}").status_code == 200
     print("[ok] a changed X: invalidated a plot drawn from a gene")
 
