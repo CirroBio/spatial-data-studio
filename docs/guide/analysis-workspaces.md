@@ -254,14 +254,16 @@ The same goes for steps that a release listed as completed though they did nothi
 1.9.0 and earlier, and left a layer or an embedding as it was, when told to work on one, in
 versions 1.23.0 and earlier. The steps after them then read the wrong values. The **Compute**
 tab marks such a step, and those that read the same values after it, "May be wrong", and the
-details say what to run again: the first step that did nothing, then every step after it, once
-each and in the order they first ran. The order matters: marker genes found before the data was
-scaled have to be found again before it is scaled. The one exception is a PCA that ran before
-`highly_variable_genes`: run it after, since it uses the genes that step last chose. The marks
-stay until you have done so. Once a step has changed the values in a way that leaves no way
-back, such as scaling values that were never normalized, running the marked ones again can't put
-them right: open the data from before that step, as the details then say. A step whose settings
-you change when you run it again may not clear the mark of the earlier one.
+details list what to run again, in order: each step that changes the data where it first ran,
+and each result where it last ran. A PCA that ran before `highly_variable_genes` comes after it,
+since PCA uses the most recently chosen variable genes. Follow the list from its start; as you
+go, it shortens to what is left. The marks stay until it is done. The history itself lists the
+newest step first.
+
+Some data can't be put right by running steps again, such as values that were scaled without
+having been normalized, or a result found before a step that has since changed the data. The
+details then say to start a new analysis from the original data. If you still have the file as
+it was before that step, you can open that instead and follow its list.
 
 For a layer or an embedding, the step's own record tells. For the data itself only the
 values can, when you open the file: whole numbers, as raw counts are, or nothing below zero

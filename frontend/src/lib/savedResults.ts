@@ -84,6 +84,7 @@ const REWRITE = new Set([...NORMALIZE, SCALE, REGRESS_OUT]);
 const MATRIX_UNCHANGED = '0';
 
 type Entry = HistEntry | PlotEntry;
+const isStep = (e: Entry): e is HistEntry => e.status === 'completed';
 const always = () => true;
 const notRaw = ({ params }: Entry) => params.use_raw !== true;
 const onRep = ({ params }: Entry) => params.use_rep === 'X';
@@ -108,6 +109,7 @@ const READ: Record<string, (h: Entry) => boolean> = {
 const MARKERS = 'sc.tl.rank_genes_groups';
 const PCA = 'sc.pp.pca';
 const VARIABLE_GENES = 'sc.pp.highly_variable_genes';
+const drawsMarkers = (e: Entry) => keyOf(e).startsWith('sc.pl.rank_genes_groups_');
 
 const MATRIX = 'X';
 // What an entry reads or rewrites: the matrix, or the `<facet>:<name>` of a layer or an embedding.
@@ -134,137 +136,137 @@ function didNothing(h: HistEntry, values: MatrixValues | null): boolean {
     || (isEarlier(h) && !!values && (values.whole || (values.lowest >= 0 && centers(h))));
 }
 
-const sameParams = (a: HistEntry, b: HistEntry) => JSON.stringify(a.params) === JSON.stringify(b.params);
+const sameParams = (a: Entry, b: Entry) => JSON.stringify(a.params) === JSON.stringify(b.params);
 // Whether `later` wrote everything `h` did, so nothing of `h` is left.
-const replaces = (later: HistEntry, h: HistEntry) => keyOf(later) === keyOf(h) && targetOf(later) === targetOf(h) && (
+const replaces = (later: Entry, h: Entry) => isStep(later) && isStep(h) && keyOf(later) === keyOf(h) && targetOf(later) === targetOf(h) && (
   sameParams(later, h) || Object.entries(h.structural_diff ?? {}).every(([facet, names]) => names.every((name) => later.structural_diff?.[facet]?.includes(name))));
 
-const lastIndex = <T>(list: T[], test: (item: T, index: number) => boolean) => list.reduce((last, item, i) => (test(item, i) ? i : last), -1);
+/** What is wrong around the steps that left `target` as it was. */
+interface Review {
+  /** Each entry to mark, with the steps it ran without. */
+  marked: Map<Entry, string[]>;
+  /** What to repeat, in order; null when repeating steps can't put it right. */
+  plan: Entry[] | null;
+  /** The figures whose values a later step has changed since. */
+  gone: Set<Entry>;
+  /** Whether the plan has a PCA after the variable genes that first ran before them. */
+  moved: boolean;
+}
 
-/** What the history says of the steps that did nothing to what they rewrite. */
-function review({ compute_history }: AppState, values: MatrixValues | null) {
-  const history = compute_history.filter(completed);
-  // By target: the steps that did nothing and have not run again, the first that ran since, and
-  // the first that ran without one it needed, after which running that one again no longer helps.
-  const open = new Map<string, HistEntry[]>();
-  const redone = new Map<string, number>();
-  const spoiled = new Map<string, HistEntry>();
-  // The steps that did nothing which each step needed first.
-  const missing = new Map<HistEntry, HistEntry[]>();
-  history.forEach((h, at) => {
-    if (imports(h)) for (const each of [open, redone, spoiled]) each.clear();
-    const target = targetOf(h);
-    const steps = open.get(target) ?? [];
-    const before = (index: number) => (index < 0 ? steps : steps.filter((step) => history.indexOf(step) < index));
-    const lacks = () => {
-      if (spoiled.has(target)) return steps;
-      // One that runs again has the place of its earlier run.
-      if (!rewrites(h)) return before(lastIndex(history.slice(0, redone.get(target) ?? 0), (first) => replaces(h, first)));
-      if (keyOf(h) === NORMALIZE_TOTAL) return [];
-      const needed = before(history.findIndex((step) => steps.includes(step) && keyOf(step) === keyOf(h)));
-      return needed.filter((step) => !NORMALIZE.has(keyOf(h)) || NORMALIZE.has(keyOf(step)));
-    };
-    missing.set(h, lacks());
-    if (!rewrites(h)) return;
-    if (didNothing(h, values)) {
-      open.set(target, [...steps, h]);
+/** Follows the history to what is left to repeat: each step that changes the values where it
+ * first ran, and each result where it last ran. The backend has the same rules
+ * (backend/app/sessions/redo.py), and savedResults.cases.json holds the two to each other. */
+function review({ compute_history, plots }: AppState, values: MatrixValues | null, target: string): Review {
+  const ran = compute_history.filter(completed);
+  const history: Entry[] = ran.slice(ran.map(imports).lastIndexOf(true) + 1).filter((h) => !['io', 'read'].includes(h.namespace));
+  const changes = (e: Entry): e is HistEntry => isStep(e) && rewrites(e) && targetOf(e) === target;
+  const idle = new Set(history.filter((e) => changes(e) && didNothing(e, values)));
+  // A version from 1.10.0 on may have run them again, with nothing to say of the first runs.
+  const unsaid = history.filter((e) => target === MATRIX && changes(e) && (isEarlier(e) || idle.has(e)));
+  const rewriting = history.filter(changes);
+  const again = rewriting.findIndex((e, i) => !idle.has(e) && rewriting.slice(0, i).some((first) => keyOf(first) === keyOf(e)));
+  const first = rewriting.slice(0, Math.max(again, 0));
+  if (first.every((e) => unsaid.includes(e) && (idle.has(e) || rewriting.slice(again).some((later) => keyOf(later) === keyOf(e))))) for (const e of first) idle.add(e);
+  const marked = new Map<Entry, string[]>();
+  const gone = new Set<Entry>();
+  if (!idle.size) return { marked, plan: [], gone, moved: false };
+
+  // The figures, among the steps by when they were drawn.
+  for (const plot of plots) {
+    if (!['drawn', 'invalidated'].includes(plot.status) || targetOf(plot) !== target || !(drawsMarkers(plot) || plot.references.some((ref) => ref.startsWith('X:')))) continue;
+    const drawnAt = plot.started_at ? Date.parse(plot.started_at) : Infinity;
+    const next = history.findIndex((e) => isStep(e) && !!e.finished_at && Date.parse(e.finished_at) > drawnAt);
+    history.splice(next < 0 ? history.length : next, 0, plot);
+  }
+
+  const readsIt = (e: Entry) => targetOf(e) === target && (!isStep(e) || reads(e));
+  // The steps that did nothing, by name, and the entries made without them: each with its place.
+  const waiting = new Map<string, number>();
+  const wrong = new Map<Entry, number>();
+  const effective: string[] = [];
+  let spoiled = false;
+  let begun = false;
+  // PCA takes the genes last chosen, and a figure of markers those last found, so neither is
+  // right before those are.
+  const follows = (e: Entry) => {
+    const needed = keyOf(e) === PCA ? VARIABLE_GENES : drawsMarkers(e) ? MARKERS : null;
+    return [...wrong.keys()].filter((w) => keyOf(w) === needed && readsIt(w)).pop();
+  };
+  const placeOf = (e: Entry) => {
+    const other = follows(e);
+    return other && wrong.get(other)! > wrong.get(e)! ? wrong.get(other)! + 0.5 : wrong.get(e)!;
+  };
+  const waitingBefore = (place: number) => [...waiting].filter(([, at]) => at < place).map(([key]) => key);
+
+  history.forEach((e, at) => {
+    const key = keyOf(e);
+    if (changes(e)) {
+      if (idle.has(e)) {
+        if (!effective.includes(key) && !waiting.has(key)) waiting.set(key, at);
+        return;
+      }
+      const place = waiting.get(key) ?? Infinity;
+      if (key === NORMALIZE_TOTAL && effective[effective.length - 1] === key) return;
+      // Normalizing starts over from the raw values, so an earlier centering is moot.
+      if (NORMALIZE.has(key) && !effective.includes(key)) for (const step of waitingBefore(place)) if (!NORMALIZE.has(step)) waiting.delete(step);
+      const missing = waitingBefore(place);
+      if (missing.length) spoiled = true;
+      if (spoiled) {
+        wrong.set(e, at);
+        marked.set(e, [...waiting.keys()]);
+        return;
+      }
+      if (waiting.delete(key)) begun = true;
+      for (const w of wrong.keys()) if (readsIt(w) && placeOf(w) < place) gone.add(w);
+      effective.push(key);
       return;
     }
-    if (steps.length && !redone.has(target)) redone.set(target, at);
-    if (missing.get(h)!.length) {
-      if (!spoiled.has(target)) spoiled.set(target, h);
+    const isRead = readsIt(e);
+    // What is made from other results is repeated with them, though nothing tells that it's wrong.
+    if (!isRead && (target !== MATRIX || targetOf(e) !== MATRIX || !(waiting.size || wrong.size))) return;
+    const earlier = [...wrong.keys()].filter((w) => replaces(e, w));
+    const last = earlier[earlier.length - 1];
+    const place = last && !gone.has(last) ? wrong.get(last)! : Infinity;
+    const missing = waitingBefore(place);
+    const ready = !spoiled && !missing.length && !follows(e) && (isRead || [...wrong.keys()].every((w) => earlier.includes(w) || placeOf(w) > place));
+    if (ready) {
+      for (const w of earlier) {
+        wrong.delete(w);
+        marked.delete(w);
+        gone.delete(w);
+      }
       return;
     }
-    const left = steps.filter((step) => keyOf(step) !== keyOf(h));
-    // Normalizing again starts over from the raw values, so an earlier centering is moot.
-    open.set(target, NORMALIZE.has(keyOf(h)) && !left.some((step) => NORMALIZE.has(keyOf(step))) ? [] : left);
+    // Once some have been repeated, one that ran too early keeps its place.
+    wrong.set(e, begun && place < Infinity ? place : at);
+    if (isRead) marked.set(e, spoiled ? [...waiting.keys()] : missing);
   });
 
-  const rewritesOf = (target: string) => history.filter((h) => rewrites(h) && targetOf(h) === target);
-  const tookEffect = (target: string) => rewritesOf(target).filter((h) => !didNothing(h, values));
-  const isAfter = (h: HistEntry, other: HistEntry) => history.indexOf(h) > history.indexOf(other);
-  const replacedAfter = (h: HistEntry, from: HistEntry) => history.some((later) => isAfter(later, from) && !missing.get(later)!.length && replaces(later, h));
-
-  // A version from 1.10.0 on may have put the matrix right, which leaves its steps listed twice
-  // with nothing to say of the first, and the results between them of the old values.
-  const ranAgainAfter = (h: HistEntry): HistEntry[] => {
-    const earlier = rewritesOf(targetOf(h)).filter((step) => isAfter(h, step));
-    if (rewrites(h) && earlier.some((step) => keyOf(step) === keyOf(h))) return [];
-    const restart = lastIndex(earlier, (step, i) => NORMALIZE.has(keyOf(step)) && earlier.slice(0, i).some((first) => keyOf(first) === keyOf(step)));
-    const first = earlier.slice(restart + 1).filter((step) => isEarlier(step) && !didNothing(step, values)).map(keyOf);
-    return tookEffect(targetOf(h)).filter((step) => isAfter(step, h) && first.includes(keyOf(step)));
-  };
-  const isStale = (h: HistEntry) => {
-    if (!(rewrites(h) || reads(h)) || (rewrites(h) && didNothing(h, values))) return false;
-    if (missing.get(h)!.length) return !replacedAfter(h, h);
-    const again = ranAgainAfter(h);
-    return again.length > 0 && !replacedAfter(h, again[again.length - 1]);
-  };
-
-  // Of the steps that have since changed what is at `target`, the first with no place before
-  // `at` in the history: what a step there read is no longer to be had.
-  const changedSince = (target: string, at: number): HistEntry | undefined => {
-    const before = new Set(rewritesOf(target).filter((step) => history.indexOf(step) < at).map(keyOf));
-    const since = tookEffect(target).filter((step) => history.indexOf(step) >= at);
-    const restart = lastIndex(since, (step) => NORMALIZE.has(keyOf(step)) && before.has(keyOf(step)));
-    return since.slice(restart + 1).find((step) => !before.has(keyOf(step)));
-  };
-
-  // PCA takes the genes last chosen, so one from before they were first chosen, from the wrong
-  // values, is to run again after that choice: the step it is to follow.
-  const followed = (h: HistEntry): HistEntry | undefined => {
-    if (keyOf(h) !== PCA) return undefined;
-    const genes = history.find((step) => keyOf(step) === VARIABLE_GENES && targetOf(step) === targetOf(h));
-    return genes && isAfter(genes, h) && reads(genes) && missing.get(genes)!.length ? genes : undefined;
-  };
-  const placeOf = (h: HistEntry) => history.indexOf(followed(h) ?? h) + (followed(h) ? 0.5 : 0);
-
-  /** The step to run again first, and the one whose change has to be undone for that. */
-  const redo = (target: string): { first: HistEntry; undo: HistEntry | undefined } | null => {
-    const stale = history.filter((h) => targetOf(h) === target && isStale(h));
-    const lacked = stale.flatMap((h) => missing.get(h)!).filter((step) => !tookEffect(target).some((later) => isAfter(later, step) && keyOf(later) === keyOf(step)));
-    const steps = new Set([...open.get(target) ?? [], ...stale, ...lacked]);
-    const [first] = [...steps].sort((a, b) => placeOf(a) - placeOf(b));
-    return first ? { first, undo: spoiled.get(target) ?? changedSince(target, placeOf(first) + 1) } : null;
-  };
-
-  const openAt = (target: string) => open.get(target) ?? [];
-  return {
-    history, missing, isStale, ranAgainAfter, changedSince, followed, redo, rewritesOf, tookEffect, openAt,
-    isOpen: (h: HistEntry) => openAt(targetOf(h)).includes(h),
-  };
+  const firstRuns = new Map([...waiting].map(([, at]) => [history[at], at]));
+  for (const e of idle) if (waiting.has(keyOf(e))) marked.set(e, []);
+  const runs = [...wrong.keys()];
+  const left = runs.filter((w, i) => !gone.has(w) && !runs.slice(i + 1).some((later) => replaces(later, w)));
+  const moved = left.filter((w) => keyOf(w) === PCA && placeOf(w) !== wrong.get(w));
+  const stuck = spoiled || runs.some((w, i) => isStep(w) && gone.has(w) && !runs.slice(i + 1).some((later) => replaces(later, w)))
+    || moved.some((w) => waitingBefore(placeOf(w)).length > waitingBefore(wrong.get(w)!).length);
+  const places = new Map([...firstRuns, ...left.map((w): [Entry, number] => [w, placeOf(w)])]);
+  return { marked, gone, moved: moved.length > 0, plan: stuck ? null : [...places.keys()].sort((a, b) => places.get(a)! - places.get(b)!) };
 }
-type Review = ReturnType<typeof review>;
 
 const listed = (names: string[]) => [...new Set(names)].join(', ').replace(/, ([^,]*)$/, ' and $1');
-const named = (steps: HistEntry[]) => listed(steps.map(keyOf));
 const inQuotes = (target: string) => `“${target.slice(target.indexOf(':') + 1)}”`;
-const withTarget = (h: HistEntry) => keyOf(h) + (targetOf(h) === MATRIX ? '' : ` on ${inQuotes(targetOf(h))}`);
-const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth'];
-/** The step, and which run of it when the history lists several. */
-const runOf = (h: HistEntry, { history }: Review) => {
-  const runs = history.filter((each) => keyOf(each) === keyOf(h) && targetOf(each) === targetOf(h));
-  return runs.length > 1 ? `the ${ORDINALS[runs.indexOf(h)] ?? `${runs.indexOf(h) + 1}th`} run of ${withTarget(h)}` : withTarget(h);
-};
 
-/** What to run again to put `target` right, on the page of `h`; null when nothing is left to. */
-function advice(target: string, of: Review, h?: HistEntry): string | null {
-  const plan = of.redo(target);
-  if (!plan) return null;
-  const { first, undo } = plan;
-  const now = undo ? of.history.slice(0, of.history.indexOf(undo)) : of.history;
-  // What a normalization of something else did is not to be done twice.
-  const done = now.filter((step) => NORMALIZE.has(keyOf(step)) && targetOf(step) !== target && of.history.indexOf(step) > of.history.indexOf(first)
-    && of.tookEffect(targetOf(step)).includes(step));
-  const pcaFirst = now.some((step) => {
-    const genes = targetOf(step) === target && of.followed(step);
-    return genes && now.includes(genes) && (undo || of.isStale(genes));
-  });
-  const run = `${first === h ? 'this' : withTarget(first)} again`;
-  const start = undo ? `${undo === h ? 'This' : withTarget(undo)} has changed the values since, so open the data from before ${runOf(undo, of)}. There, run ${run}` : `Run ${run}`;
-  return `${start}, then every step that first ran after ${of.followed(first) ? VARIABLE_GENES : 'it'}${target === MATRIX ? '' : ` and used ${inQuotes(target)} or a result made from it`}, once each and in the order they first ran.${
-    target === MATRIX && done.length ? ` Leave out ${listed(done.map(withTarget))}, which has already been done.` : ''}${
-    pcaFirst ? ` But run ${PCA} after ${VARIABLE_GENES}, since it uses the genes that last chose.` : ''}`;
+function advice({ plan, moved }: Review, target: string): string {
+  if (!plan) return 'Running steps again here can\'t put this right: start a new analysis from the original data.';
+  const names: { key: string; times: number }[] = [];
+  for (const key of plan.map(keyOf)) {
+    if (names[names.length - 1]?.key === key) names[names.length - 1].times++;
+    else names.push({ key, times: 1 });
+  }
+  const steps = names.map(({ key, times }) => (times > 1 ? `${key} (${times} times)` : key));
+  const run = steps.length === 1 ? `Run ${steps[0]} again.` : `Run these again, in this order: ${steps.join(', ')}.`;
+  return `${run}${moved ? ' PCA uses the most recently chosen variable genes, so it comes after them.' : ''}${
+    target === MATRIX ? '' : ' Then repeat the steps that used their results.'}`;
 }
 
 const recordedBy = (target: string) => (target === MATRIX
@@ -272,44 +274,32 @@ const recordedBy = (target: string) => (target === MATRIX
   : 'Versions 1.23.0 and earlier could record such steps as completed without changing the layer or embedding.');
 // The record of a layer's or an embedding's step says for certain that it did nothing.
 const onPurpose = (target: string) => (target === MATRIX ? ' If the raw values were put back on purpose, nothing is wrong.' : '');
-const lacking = (target: string, steps: HistEntry[], verb: 'read' | 'show') => `${target === MATRIX
-  ? `This may ${verb === 'read' ? 'have read' : 'show'} raw values: ${named(steps)} ran before it, but may have done nothing.`
-  : `This ${verb === 'read' ? 'read' : 'shows'} ${inQuotes(target)} without ${named(steps)}, which ran before it but did nothing.`} ${recordedBy(target)}`;
+
+function faultOf(e: Entry, state: AppState, values: MatrixValues | null): string | null {
+  const target = targetOf(e);
+  const found = review(state, values, target);
+  const without = found.marked.get(e);
+  if (!without) return null;
+  const drawn = !isStep(e);
+  const after = found.gone.has(e) && drawn ? 'A later step has changed the values since, so drawing this again shows the values as they are now.' : advice(found, target);
+  if (!drawn && REWRITE.has(keyOf(e)) && !without.length) {
+    return `This ${target === MATRIX ? 'may have done nothing' : `did nothing to ${inQuotes(target)}`}. ${recordedBy(target)} ${after}${onPurpose(target)}`;
+  }
+  const what = !without.length
+    ? `This ${drawn ? 'shows marker genes that may have been found' : 'used variable genes that may have been chosen'} from raw values.`
+    : target === MATRIX
+      ? `This may ${drawn ? 'show' : 'have read'} raw values: ${listed(without)} ran before it, but may have done nothing.`
+      : `This ${drawn ? 'shows' : 'read'} ${inQuotes(target)} without ${listed(without)}, which ran before it but did nothing.`;
+  return `${what} ${recordedBy(target)} ${after}${onPurpose(target)}`;
+}
 
 /** What to know about a step that may have left what it rewrites as it was, or that may have
  * read it so; null when nothing. */
 export function matrixFault(h: HistEntry, state: AppState, values: MatrixValues | null): string | null {
-  if (!(rewrites(h) || reads(h))) return null;
-  const target = targetOf(h);
-  const of = review(state, values);
-  if (of.isOpen(h)) return `This ${target === MATRIX ? 'may have done nothing' : `did nothing to ${inQuotes(target)}`}. ${recordedBy(target)} ${advice(target, of, h)}${onPurpose(target)}`;
-  if (!of.isStale(h)) return null;
-  const missing = of.missing.get(h)!;
-  return missing.length
-    ? `${lacking(target, missing, 'read')} ${advice(target, of, h)}${onPurpose(target)}`
-    : `${named(of.ranAgainAfter(h))} ran again after this, so this may be of the values from before. ${advice(target, of, h)}`;
+  return faultOf(h, state, values);
 }
 
 /** The same for a figure that shows those values. */
 export function matrixPlotFault(plot: PlotEntry, state: AppState, values: MatrixValues | null): string | null {
-  const ofMarkers = keyOf(plot).startsWith('sc.pl.rank_genes_groups_');
-  if (!['drawn', 'invalidated'].includes(plot.status) || !(ofMarkers || plot.references.some((ref) => ref.startsWith('X:')))) return null;
-  const target = targetOf(plot);
-  // As they stood when it was drawn.
-  const drawnAt = plot.started_at ? Date.parse(plot.started_at) : Infinity;
-  const then = review({ ...state, compute_history: state.compute_history.filter((h) => !h.finished_at || Date.parse(h.finished_at) <= drawnAt) }, values);
-  const markers = ofMarkers ? then.history.filter((h) => keyOf(h) === MARKERS).pop() : undefined;
-  const missing = then.openAt(target).length || !markers ? then.openAt(target) : then.missing.get(markers)!;
-  if (!missing.length) return null;
-  const of = review(state, values);
-  const redrawn = () => {
-    const undo = of.changedSince(target, then.history.length);
-    if (undo && !of.redo(target)?.undo) return `${withTarget(undo)} has changed the values since, so open the data from before ${runOf(undo, of)}, and draw this again there.`;
-    const steps = advice(target, of);
-    // Where it was drawn, a later step had not yet changed the values.
-    const next = of.rewritesOf(target).find((step) => of.history.indexOf(step) >= then.history.length && !then.rewritesOf(target).some((first) => keyOf(first) === keyOf(step)));
-    const draw = `draw this again${next ? `, before ${withTarget(next)}` : ''}.`;
-    return steps ? `${steps} Then ${draw}` : `D${draw.slice(1)}`;
-  };
-  return `${lacking(target, missing, 'show')} ${redrawn()}${onPurpose(target)}`;
+  return faultOf(plot, state, values);
 }
