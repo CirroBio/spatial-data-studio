@@ -35,7 +35,7 @@ beforeEach(() => {
 
 const PROJECT = 'project-1';
 
-// Named after processes in a real Cirro, where the IDs differ between tenants.
+// Named as pipelines are in Cirro, where the IDs differ between tenants.
 function process(id: string, name: string, more: Partial<Process> = {}): Process {
   return {
     id, name, description: `${name}.`, dataType: '', executor: Executor.Nextflow, childProcessIds: [], parentProcessIds: [],
@@ -46,8 +46,8 @@ function process(id: string, name: string, more: Partial<Process> = {}): Process
 
 const PROCESSES = [
   process('process-convert-vsi-1-0', 'Convert Image to OME-TIFF'),
-  process('process-hutch-spaceranger-count-1-0', 'Analyze Visium Spatial Transcriptomics'),
-  process('process-hutch-spaceranger-mkref-1-0', 'Build SpaceRanger Reference'),
+  process('process-example-spaceranger-count-1-0', 'Analyze Visium Spatial Transcriptomics'),
+  process('process-example-spaceranger-mkref-1-0', 'Build SpaceRanger Reference'),
   process('xeniumranger-resegment-1-0', 'Resegment Cells (Xenium Ranger)'),
   process('proseg-resegment-1-0', 'Resegment Cells (Proseg)'),
   process('process-cirro-spatial-data-studio-1-0', 'Analyze Spatial Data (Spatial Data Studio)'),
@@ -77,7 +77,7 @@ describe('CirroCollection, adding data', () => {
     const names = async (stage: 'images' | 'runs' | 'spatial') => (await collection().pipelines(null, stage)).map((p) => p.id);
     expect(await names('images')).toEqual(['process-convert-vsi-1-0']);
     // A reference builder matches by name but makes no data.
-    expect(await names('runs')).toEqual(['process-hutch-spaceranger-count-1-0', 'xeniumranger-resegment-1-0']);
+    expect(await names('runs')).toEqual(['process-example-spaceranger-count-1-0', 'xeniumranger-resegment-1-0']);
     // The archived pipeline and the one linked to another project are left out.
     expect(await names('spatial')).toEqual([
       'process-cirro-spatial-data-studio-1-0', 'proseg-resegment-1-0', 'our-stardist', 'process-nf-core-sopa-1-0-1',

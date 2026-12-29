@@ -13,9 +13,8 @@ them. This page covers what is different about your own data.
 
 ## Log in
 
-**Log In (Cirro)** at the top right asks which Cirro you use. It suggests the
-ones it knows as you type their name, and takes the address you use for any other (such
-as cirro.example.org). It remembers your choice for next time. You sign in on Cirro's
+**Log In (Cirro)** at the top right asks which Cirro you use. Type the address you use
+for it, such as acme.cirro.bio, or only its first part, `acme`. It remembers your choice for next time. You sign in on Cirro's
 own page, which shows what the app may do, and the app never sees your password.
 Logging in works once your organization's Cirro has registered the app.
 

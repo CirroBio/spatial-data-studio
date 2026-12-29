@@ -1,7 +1,8 @@
 // Runtime tenant registry: tenants.json lists the Cirro tenants the log-in box suggests.
 // Edited on the host, never built in. The app asks each tenant for its client ID by
 // callback URL, unless the entry gives one (a registration without discovery, such as a
-// development one), so the user may also type the address of a Cirro the list doesn't name.
+// development one), so the user may also type the address of a Cirro the list doesn't name:
+// all of it, or only the first part of one under cirro.bio.
 import { appKey } from './app/appInfo';
 import { hasSignedInUser, isSignInReturn, signInReturnTenant } from './signInState';
 
@@ -67,20 +68,23 @@ export const hostOf = (t: Tenant) => new URL(t.url).host;
 // What the user typed, as a host when it is an address.
 const bare = (text: string) => text.trim().toLowerCase().replace(/^https:\/\//, '').replace(/\/$/, '');
 
-// A Cirro the list doesn't name, typed as its address; its id is its host.
+// A Cirro the list doesn't name, typed as its address. Its id is its host, or for one
+// directly under cirro.bio the first part, which alone names it too.
 function typedTenant(text: string): Tenant | null {
-  const host = bare(text);
-  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host)) return null;
-  return { id: host, name: host, url: `https://${host}` };
+  const typed = bare(text);
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(typed) || typed === PUBLIC_TENANT) return null;
+  const host = typed.includes('.') ? typed : `${typed}.cirro.bio`;
+  const [, first] = /^([^.]+)\.cirro\.bio$/.exec(host) ?? [];
+  return { id: first && first !== PUBLIC_TENANT ? first : host, name: host, url: `https://${host}` };
 }
 
-// A tenant by its id: a listed one, or one the user typed (whose id is its address).
+// A tenant by its id: a listed one, or one the user typed.
 const byId = (id: string | null, tenants: Tenant[]) => (id ? tenants.find((t) => t.id === id) ?? typedTenant(id) ?? undefined : undefined);
 
 const names = (t: Tenant) => [t.id, t.name, hostOf(t)].map((s) => s.toLowerCase());
 
 /** The tenant the log-in box names: a listed one by name, id or address, or another
- * Cirro's address. */
+ * Cirro by its address. */
 export function tenantNamed(text: string, tenants: Tenant[]): Tenant | null {
   const q = bare(text);
   return tenants.find((t) => names(t).includes(q)) ?? typedTenant(q);
@@ -118,10 +122,10 @@ export function startOf(tenants: Tenant[]): Start {
   const fromUrl = params.get('tenant');
   if (fromUrl === PUBLIC_TENANT) return { tenant: PUBLIC_TENANT };
   if (fromUrl) {
-    // A typed tenant only by the user's own choice, so a link can't send them to a
-    // look-alike host.
-    const t = tenants.find((x) => x.id === fromUrl) ?? (fromUrl === readSaved() ? typedTenant(fromUrl) : null);
-    if (t) {
+    // One the list doesn't name has to be directly under cirro.bio, where every address is
+    // Cirro's own, or be the user's own choice, so a link can't send them to a look-alike host.
+    const t = byId(fromUrl, tenants);
+    if (t && (tenants.includes(t) || t.url === `https://${t.id}.cirro.bio` || t.id === readSaved())) {
       localStorage.setItem(TENANT_KEY, t.id);
       return { tenant: t };
     }

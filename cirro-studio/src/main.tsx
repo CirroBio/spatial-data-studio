@@ -63,7 +63,7 @@ async function startTenant(tenant: Tenant) {
   root.render(<main className="centered-page"><p className="muted">Connecting to {tenant.name}…</p></main>);
   const res = await fetch(`${tenant.url}/api/info/system`).catch(() => null);
   if (!res?.ok) {
-    render(<FatalError title={`Can't reach ${tenant.name}`} message="Cirro didn't answer. Check your connection and try again." action={tenantActions} />);
+    render(<FatalError title={`Can't reach ${tenant.name}`} message="Cirro didn't answer. Check the address and your connection, then try again." action={tenantActions} />);
     return;
   }
   const system = (await res.json()) as SystemInfoResponse;

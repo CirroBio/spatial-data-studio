@@ -29,7 +29,7 @@ function Frame({ children }: { children: ReactNode }) {
 }
 
 // The user names their Cirro: the box suggests listed tenants once SUGGEST_AFTER
-// characters are typed, and takes any Cirro's address.
+// characters are typed, and takes any Cirro's address, or the first part of one under cirro.bio.
 function SignIn({ tenants, unknownFromUrl }: { tenants: Tenant[]; unknownFromUrl?: string }) {
   const [text, setText] = useState(() => lastTenant(tenants)?.name ?? '');
   // The suggestion list opens on typing and closes on a pick, Escape or leaving the box.
@@ -91,7 +91,7 @@ function SignIn({ tenants, unknownFromUrl }: { tenants: Tenant[]; unknownFromUrl
             }}
             onKeyDown={onKey}
             onBlur={() => setOpen(false)}
-            placeholder="Its name or address"
+            placeholder="Its address, such as acme.cirro.bio"
             autoComplete="off"
             spellCheck={false}
             autoFocus
@@ -120,7 +120,7 @@ function SignIn({ tenants, unknownFromUrl }: { tenants: Tenant[]; unknownFromUrl
           </ul>
         )}
       </div>
-      {typed && !choice && !suggestions.length && <p className="muted">Pick a suggestion, or type the address you use for Cirro, such as cirro.example.org.</p>}
+      {typed && !choice && !suggestions.length && <p className="muted">Type the address you use for Cirro, such as acme.cirro.bio, or only its first part, acme.</p>}
       <p className="muted">You'll sign in on Cirro's own page, which shows what this app may do.</p>
       <button type="submit" className="button button-primary" disabled={!choice}>{choice ? `Log in to ${choice.name}` : 'Log in'}</button>
       <button type="button" className="link-button" onClick={showHome}>← Back to the public projects</button>

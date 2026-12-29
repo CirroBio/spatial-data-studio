@@ -11,18 +11,6 @@
       "name": "Cirro Development",
       "url": "https://dev.cirro.bio",
       "addedAt": "2026-10-21"
-    },
-    {
-      "id": "fredhutch",
-      "name": "Fred Hutch Cancer Center",
-      "url": "https://fredhutch.cirro.bio",
-      "addedAt": "2026-10-21"
-    },
-    {
-      "id": "salk",
-      "name": "Salk Institute",
-      "url": "https://salk.cirro.bio",
-      "addedAt": "2026-10-21"
     }
   ]
 }

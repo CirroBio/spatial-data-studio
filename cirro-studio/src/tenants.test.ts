@@ -54,9 +54,11 @@ describe('startOf', () => {
     expect(startOf(tenants)).toEqual({ tenant: tenants[1] });
   });
 
-  it('falls back to the saved tenant when this tab\'s tenant is no longer listed', () => {
+  it('finishes a sign-in to a tenant that is no longer listed, or goes to the saved one when it is not known', () => {
     sessionStorage.setItem('spatial-data-studio.sign-in-tenant', 'gone');
     location.search = '?code=x&state=y';
+    expect(startOf(tenants)).toEqual({ tenant: { id: 'gone', name: 'gone.cirro.bio', url: 'https://gone.cirro.bio' } });
+    sessionStorage.removeItem('spatial-data-studio.sign-in-tenant');
     expect(startOf(tenants)).toEqual({ tenant: tenants[1] });
   });
 
@@ -121,22 +123,41 @@ describe('loadTenants', () => {
 
 describe('the log-in box', () => {
   const listed: Tenant[] = [
-    { id: 'fredhutch', name: 'Fred Hutch Cancer Center', url: 'https://fredhutch.cirro.bio' },
-    { id: 'salk', name: 'Salk Institute', url: 'https://salk.cirro.bio' },
+    { id: 'example', name: 'Example Research Center', url: 'https://example.cirro.bio' },
+    { id: 'acme', name: 'Acme Institute', url: 'https://acme.cirro.bio' },
   ];
 
   it('suggests listed tenants by name, id or address only from the third character', () => {
-    expect(suggestTenants('sa', listed)).toEqual([]);
-    expect(suggestTenants('sal', listed)).toEqual([listed[1]]);
-    expect(suggestTenants('HUTCH', listed)).toEqual([listed[0]]);
+    expect(suggestTenants('ac', listed)).toEqual([]);
+    expect(suggestTenants('acm', listed)).toEqual([listed[1]]);
+    expect(suggestTenants('RESEARCH', listed)).toEqual([listed[0]]);
     expect(suggestTenants('cirro.bio', listed)).toEqual(listed);
   });
 
   it('names a listed tenant exactly, or any other Cirro by its address', () => {
-    expect(tenantNamed('Salk Institute', listed)).toBe(listed[1]);
-    expect(tenantNamed('https://fredhutch.cirro.bio/', listed)).toBe(listed[0]);
+    expect(tenantNamed('Acme Institute', listed)).toBe(listed[1]);
+    expect(tenantNamed('https://example.cirro.bio/', listed)).toBe(listed[0]);
     expect(tenantNamed('Cirro.Example.org', listed)).toEqual({ id: 'cirro.example.org', name: 'cirro.example.org', url: 'https://cirro.example.org' });
-    expect(tenantNamed('Salk Inst', listed)).toBeNull();
+    expect(tenantNamed('Acme Inst', listed)).toBeNull();
+  });
+
+  // As for a tenant that used to be listed under this id.
+  it('takes the first part of an address under cirro.bio for all of it, typed, linked or remembered', () => {
+    const acme = { id: 'acme', name: 'acme.cirro.bio', url: 'https://acme.cirro.bio' };
+    for (const text of ['acme', ' ACME ', 'acme.cirro.bio', 'https://acme.cirro.bio/']) expect(tenantNamed(text, [])).toEqual(acme);
+    for (const tenantParam of ['acme', 'acme.cirro.bio']) {
+      localStorage.clear();
+      location.search = `?tenant=${tenantParam}`;
+      expect(startOf([])).toEqual({ tenant: acme });
+    }
+    location.search = '';
+    signedIn(acme);
+    expect(startOf([])).toEqual({ tenant: acme });
+    localStorage.setItem('spatial-data-studio.last-tenant', 'acme');
+    expect(lastTenant([])).toEqual(acme);
+    // The app keeps this id for the public projects.
+    expect(tenantNamed('public', [])).toBeNull();
+    expect(tenantNamed('public.cirro.bio', [])?.id).toBe('public.cirro.bio');
   });
 
   it('remembers the choice for next time, a typed address included', () => {
@@ -150,7 +171,7 @@ describe('the log-in box', () => {
   it('keeps what a link asked to open when a log-in is tried again', () => {
     let opened = '';
     Object.assign(location, { assign: (url: string) => { opened = new URL(url).search; } });
-    const link = '?tenant=salk&project=p1&section=home';
+    const link = '?tenant=acme&project=p1&section=home';
     location.search = link;
     chooseTenant(listed[1], askedToOpen());
     expect(opened).toBe(link);
@@ -159,14 +180,16 @@ describe('the log-in box', () => {
     chooseTenant(listed[1], askedToOpen());
     expect(opened).toBe(link);
     chooseTenant(listed[0]);
-    expect(opened).toBe('?tenant=fredhutch');
+    expect(opened).toBe('?tenant=example');
   });
 
   it('opens a typed tenant from the URL only when it is the user\'s own choice', () => {
     location.search = '?tenant=cirro.example.org';
     localStorage.setItem('spatial-data-studio.tenant', 'cirro.example.org');
     expect(startOf(listed)).toEqual({ tenant: { id: 'cirro.example.org', name: 'cirro.example.org', url: 'https://cirro.example.org' } });
-    location.search = '?tenant=evil.example.com';
-    expect(startOf(listed)).toEqual({ signIn: true, unknownFromUrl: 'evil.example.com' });
+    for (const other of ['evil.example.com', 'acme.cirro.bio.example.com', 'acme-cirro.bio', 'other.apps.cirro.bio', 'acme.cirro.bio@example.com']) {
+      location.search = `?${new URLSearchParams({ tenant: other })}`;
+      expect(startOf(listed)).toEqual({ signIn: true, unknownFromUrl: other });
+    }
   });
 });
