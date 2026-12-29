@@ -7,6 +7,7 @@ import { checkpointUrlFromLocation } from '../data/checkpointIndex';
 import { deleteHistoryEntry, getRecipe, importRecipe, runAllPending } from '../api';
 import { downloadBlob, reportError } from '@cirrobio/spatial-viewer';
 import { useEditGate } from '../hooks/usePresence';
+import { useSavedFaults } from '../hooks/useSavedFaults';
 import StatusBadge, { type Status } from './StatusBadge';
 import FunctionPicker from './FunctionPicker';
 import RecipeGallery from './RecipeGallery';
@@ -89,6 +90,7 @@ interface HistoryItem {
 // optional finished timestamp, and a hover-reveal delete button.
 function HistoryList({
   items,
+  mayBeWrong,
   selectedId,
   onSelect,
   onDelete,
@@ -96,6 +98,8 @@ function HistoryList({
   canEdit,
 }: {
   items: HistoryItem[];
+  // The ids of those whose details say what to check.
+  mayBeWrong: Set<string>;
   selectedId: string | null;
   onSelect: (id: string) => void;
   onDelete: (e: React.MouseEvent, id: string) => void;
@@ -119,6 +123,7 @@ function HistoryList({
               <span className="text-xs font-mono truncate">{item.namespace}.{item.function}</span>
               <StatusBadge status={item.status} size="xs" />
             </div>
+            {mayBeWrong.has(item.id) && <div className="text-[11px] text-warn">May be wrong: see what to check</div>}
             {item.finished_at && (
               <div className="text-[10px] text-muted/60">
                 {new Date(item.finished_at).toLocaleTimeString()}
@@ -162,6 +167,7 @@ export default function Sidebar() {
     leftMenuOpen: s.leftMenuOpen,
   })));
   const { canEdit, reason } = useEditGate();
+  const { ofStep, ofPlot } = useSavedFaults();
   const editReason = (reason ?? '').toLowerCase();
   // Read from the URL, not the data source: the source opens asynchronously, and the
   // tab strip would flash in before a `kind === 'checkpoint'` check could remove it.
@@ -241,6 +247,7 @@ export default function Sidebar() {
   const computeHistoryList = (
     <HistoryList
       items={computeItems}
+      mayBeWrong={new Set(computeItems.filter(ofStep).map((h) => h.id))}
       selectedId={selectedComputeId}
       onSelect={(id) => setSelectedComputeId(selectedComputeId === id ? null : id)}
       onDelete={handleDelete}
@@ -294,6 +301,7 @@ export default function Sidebar() {
         <Tabs.Content value="plots" className="flex-1 overflow-y-auto">
           <HistoryList
             items={plotItems}
+            mayBeWrong={new Set(plotItems.filter(ofPlot).map((p) => p.id))}
             selectedId={selectedPlotId}
             onSelect={(id) => setSelectedPlotId(selectedPlotId === id ? null : id)}
             onDelete={handleDelete}

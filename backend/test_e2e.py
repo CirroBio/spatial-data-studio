@@ -3139,6 +3139,16 @@ def run_x_writeback_flow(client):
         f"/data/X:{gene} does not serve the transformed matrix"
     print("[ok] normalize_total + log1p reached the live X and /data/X:<gene>")
 
+    # A release up to 1.9.0 left the counts there, which the assistant is told.
+    def warned():
+        history = mcp_call(client, "get_session", {"session_id": sid})[0]["compute_history"]
+        return [rec["function"] for rec in history if "without changing the data" in rec.get("warning", "")]
+    assert warned() == [], warned()
+    sess.active_table().X = X.ceil()
+    assert warned() == ["normalize_total", "log1p"], warned()
+    sess.active_table().X = X
+    print("[ok] the assistant is warned of a normalization that left the counts as they were")
+
     out = os.path.join(str(config.DATA_DIR), "x_writeback_session.zarr.zip")
     sv = client.post(f"/api/sessions/{sid}/save", json={"path": out}).json()
     assert wait_job(client, sid, sv["job_id"])["status"] == "completed"

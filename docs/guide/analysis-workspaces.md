@@ -249,6 +249,13 @@ When a release corrects a method, a result or figure that an earlier release mad
 what is wrong with it where you open it, in the **Compute** and **Plots** panels and the
 full-size figure. Files exported from it earlier can't say so: make them again.
 
+The same goes for normalization. Versions 1.9.0 and earlier listed `normalize_total`,
+`log1p`, `scale` and `regress_out` as completed but left the data as it was, so the steps
+after them ran on raw values. Open a checkpoint from one of those versions and the
+**Compute** tab marks the steps, and those that read the data after them, "May be wrong". The
+details say what to run again. Raw counts that were put back on purpose look the same, and
+then nothing is wrong.
+
 ## Save checkpoints and snapshots
 
 Save a checkpoint you can reopen later — naming the session, picking the folder the file

@@ -3,16 +3,15 @@
 // view in the app and in a shared checkpoint — the difference is only that a checkpoint
 // can't redraw a plot whose figure it doesn't carry.
 import { useAppStore } from '../store/sessionStore';
-import { useConditionLevels } from '../hooks/useConditionLevels';
 import { useFigure } from '../hooks/useFigure';
+import { useSavedFaults } from '../hooks/useSavedFaults';
 import { displayFormat } from '../lib/figures';
-import { plotFault } from '../lib/savedResults';
 import StatusBadge from './StatusBadge';
 import type { PlotEntry } from '../types';
 
 export default function PlotGallery() {
   const { sessionState, setExpandedPlotId, setSelectedPlotId, setSidebarTab } = useAppStore();
-  const levels = useConditionLevels();
+  const { ofPlot } = useSavedFaults();
   const plots = sessionState?.app_state.plots ?? [];
 
   if (!sessionState || !plots.length) {
@@ -42,7 +41,7 @@ export default function PlotGallery() {
             key={plot.id}
             plot={plot}
             format={displayFormat(sessionState.figures, plot.id, true)}
-            fault={plotFault(plot, sessionState.app_state, levels)}
+            fault={ofPlot(plot)}
             onOpen={open}
           />
         ))}
@@ -82,7 +81,7 @@ function PlotCard({ plot, format, fault, onOpen }: {
         <span className="text-xs font-mono text-text truncate">{plot.function}</span>
         <StatusBadge status={plot.status} size="xs" />
       </span>
-      {fault && <span className="px-2 pb-1.5 text-[11px] text-warn">Drawn by an earlier version: open it to see what to check.</span>}
+      {fault && <span className="px-2 pb-1.5 text-[11px] text-warn">May be wrong: open it to see what to check.</span>}
     </button>
   );
 }

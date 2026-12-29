@@ -163,9 +163,25 @@ def _log_tail(sess, job_id: str) -> str | None:
     return log[-LOG_TAIL_CHARS:]
 
 
+# What frontend/src/lib/savedResults.ts goes by, which says why.
+_NORMALIZES_MATRIX = {"sc.pp.normalize_total", "sc.pp.log1p"}
+
+
+def _without_effect(rec: dict, adata) -> bool:
+    from ..registry.custom._vendor.pb_compute import looks_like_raw_counts
+    return (f"{rec['namespace']}.{rec['function']}" in _NORMALIZES_MATRIX and rec["status"] == "completed"
+            and not rec["params"].get("layer") and not rec["params"].get("obsm")
+            and adata is not None and adata.X is not None and looks_like_raw_counts(adata.X))
+
+
 def _with_warning(rec: dict, history: list, adata) -> dict:
     """`rec`, with what the app tells a person who opens it: that what it computed, or what
     its plot shows, was made by a release whose method was wrong for it."""
+    if _without_effect(rec, adata):
+        return {**rec, "warning": "X still holds whole numbers, as raw counts are. Releases up to 1.9.0 recorded "
+                                  "this step as completed without changing the data, so every later step that read X "
+                                  "may have read raw counts. Tell the user, and unless the counts were put back on "
+                                  "purpose, run the normalization again, then every step after it."}
     fn = REGISTRY.get(f"{rec['namespace']}.{rec['function']}")
     if fn is None or not fn.revision or adata is None:
         return rec

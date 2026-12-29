@@ -55,7 +55,8 @@ log). It overwrites `X` in place. For panel data, total counts partly reflect re
 cell size/type, so normalization is debated — the standard pipeline still applies it.
 DE methods that need raw counts (pseudobulk DESeq2) must run on a saved counts layer
 or a fresh session — check before normalizing twice (a second `log1p` is a real and
-common corruption; the history shows whether it already ran).
+common corruption; the history shows whether it already ran, with a `warning` on a step
+that an old release recorded as completed but that left the counts as they were).
 
 ## Clusters vs cell types
 
