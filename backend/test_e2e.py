@@ -3158,8 +3158,8 @@ def run_x_writeback_flow(client):
     print("[ok] the transformed X survived a save and reload")
 
 
-REDO_STEPS = {"n": "sc.pp.normalize_total", "l": "sc.pp.log1p", "s": "sc.pp.scale",
-              "h": "sc.pp.highly_variable_genes", "p": "sc.pp.pca", "m": "sc.tl.rank_genes_groups"}
+REDO_STEPS = {"n": "sc.pp.normalize_total", "l": "sc.pp.log1p", "s": "sc.pp.scale", "h": "sc.pp.highly_variable_genes",
+              "p": "sc.pp.pca", "k": "sc.pp.neighbors", "c": "custom.leiden", "m": "sc.tl.rank_genes_groups"}
 
 
 def redo_history(text):
@@ -3172,65 +3172,77 @@ def redo_history(text):
     for i, letter in enumerate(text.removeprefix("?")):
         key = REDO_STEPS[letter.lower()]
         namespace, _, name = key.rpartition(".")
-        said = letter.lower() in "nls" and not (text.startswith("?") and letter.islower())
+        said = letter in "nlsNLS" and not (text.startswith("?") and letter.islower())
         history.append({
-            "id": str(i), "namespace": namespace, "function": name, "params": {}, "status": "completed",
-            "structural_diff": {}, "library_versions":
-                {key: appstate.MATRIX_UNCHANGED if letter.islower() else appstate.REWRITING_REVISION} if said else {}})
+            "id": str(i), "namespace": namespace, "function": name, "params": {}, "status": "completed", "structural_diff": {},
+            "finished_at": f"2026-12-30T10:0{i}:00+00:00",
+            "library_versions": {key: appstate.MATRIX_UNCHANGED if letter.islower() else appstate.REWRITING_REVISION} if said else {}})
     return history
 
 
-def redo_review(text):
-    """Which steps of it are marked, and the steps to repeat: None to start anew."""
-    from app.sessions import appstate, redo
-
-    letters = {key: letter for letter, key in REDO_STEPS.items()}
-    marked, plan, _ = redo.review({"compute_history": redo_history(text)}, redo.MATRIX)
-    plan = None if plan is None else "".join(letters[appstate.step_key(rec)] for rec in plan)
-    return "".join(sorted(marked)), plan if marked else ""
-
-
 def run_redo_rules_check():
-    """The assistant is told of the same steps as a person, and to repeat the same ones, for
-    every history of up to five steps: the digest is that of the frontend's rules, whose test
-    has what they come to."""
+    """The assistant is told the same as a person, for every history of up to four steps and
+    every order of steps that each run once: the digest is that of the frontend's rules, whose
+    test has what they come to."""
     import hashlib
-    from app.sessions import redo
+    import itertools
+    from app.sessions import appstate, redo
 
     def histories(length, text="", new=False):
         if text:
             yield text
-        for letter in "nlshpm" if length else "":
-            if letter in "hpm":
+        for letter in REDO_STEPS if length else "":
+            if letter not in "nls":
                 yield from histories(length - 1, text + letter, new)
             else:
                 if not new:
                     yield from histories(length - 1, text + letter)
                 yield from histories(length - 1, text + letter.upper(), True)
 
+    def orders(text=""):
+        if len(text) > 4:
+            yield text
+        for letter in REDO_STEPS:
+            if letter not in text:
+                yield from orders(text + letter)
+
     with open(os.path.join(_REPO_ROOT, "frontend", "src", "lib", "savedResults.cases.json")) as f:
         cases = json.load(f)
     for case in cases["readers"]:
         reads = redo.READS.get(case["step"], lambda params: False)(case["params"])
         assert bool(reads) == case["reads"], case
-    lines = []
-    for text in [*histories(5), *(f"?{text}" for text in histories(4))]:
-        marks, plan = redo_review(text)
-        lines.append(f"{text} {marks} {'anew' if plan is None else plan}\n")
-    found = {"count": len(lines), "sha256": hashlib.sha256("".join(lines).encode()).hexdigest()}
+    for case in cases["settings"]:
+        usual = redo_history("nlhpkc")
+        namespace, _, name = case["step"].rpartition(".")
+        step = {**usual[-1], "id": "it", "namespace": namespace, "function": name, "params": case["params"],
+                "library_versions": {case["step"]: appstate.MATRIX_UNCHANGED}}
+        at = next((i for i, rec in enumerate(usual) if (rec["namespace"], rec["function"]) == (namespace, name)), len(usual))
+        usual[at:at + 1] = [step]
+        assert ("start a new analysis" not in redo.step_fault(usual[0], usual)) == case["plain"], case
+    count, said = 0, hashlib.sha256()
+    for text in itertools.chain(histories(4), (f"?{text}" for text in histories(4)), orders()):
+        history = redo_history(text)
+        faults = [redo.step_fault(rec, history) for rec in history]
+        if len(history) < 4:
+            faults += [redo.figure_fault({"namespace": "pl", "function": "spatial_scatter", "params": {}, "status": "drawn", "references": ["X:EPCAM"],
+                                          "started_at": f"2026-12-30T10:0{i}:30+00:00"}, history) for i in range(len(history))]
+        said.update(f"{text} {'|'.join(fault or '' for fault in faults)}\n".encode())
+        count += 1
+    found = {"count": count, "sha256": said.hexdigest()}
     assert found == cases["histories"], f"the app and the assistant say different things: {found}"
-    print(f"[ok] the assistant marks and repeats the same steps as the app ({len(lines)} histories)")
+    print(f"[ok] the assistant says the same of a history as the app ({count} histories)")
 
 
 def run_redo_results_check():
     """Repeating the steps it says to, over what the old ones left behind, gives every result
-    that a fresh analysis does, where a result was computed twice too."""
+    that a fresh analysis does, clusters and maps too."""
     import anndata
     import numpy as np
     import pandas as pd
     import scanpy as sc
     from scipy import sparse
-    from app.sessions import appstate
+    from app.registry.custom._leiden import leiden_labels
+    from app.sessions import redo
 
     rng = np.random.default_rng(0)
     kind = rng.integers(0, 3, 300)
@@ -3238,10 +3250,13 @@ def run_redo_results_check():
     counts = sparse.csr_matrix(rng.poisson(rates * rng.uniform(0.5, 2.0, (300, 1))).astype("float32"))
     raw = anndata.AnnData(counts, obs=pd.DataFrame({"kind": pd.Categorical(kind.astype(str))}, index=[f"c{i}" for i in range(300)]),
                           var=pd.DataFrame(index=[f"g{i}" for i in range(80)]))
-    params = {"h": {"n_top_genes": 30}, "p": {"n_comps": 10}, "m": {"groupby": "kind"}}
+    params = {"h": {"n_top_genes": 30}, "p": {"n_comps": 10}, "k": {"n_neighbors": 10}, "m": {"groupby": "leiden"}}
 
     def run(adata, text):
         for letter in text:
+            if letter == "c":
+                adata.obs["leiden"] = leiden_labels(adata.obsp["connectivities"], resolution=1.0, random_state=0, n_iterations=2)
+                continue
             X = adata.X.copy()
             _, namespace, name = REDO_STEPS[letter.lower()].split(".")
             getattr(getattr(sc, namespace), name)(adata, **params.get(letter, {}))
@@ -3265,21 +3280,20 @@ def run_redo_results_check():
 
     def results(adata):
         return {"X": adata.X, **{facet: {k: np.asarray(getattr(adata, facet)[k]) for k in getattr(adata, facet)}
-                                 for facet in ("obs", "var", "obsm", "varm")}, "uns": dict(adata.uns)}
+                                 for facet in ("obs", "var", "obsm", "varm")}, "obsp": dict(adata.obsp), "uns": dict(adata.uns)}
 
-    # The history, and a fresh analysis of it: each step that changes the values where it first
-    # ran, each result where it last ran, and PCA after the variable genes.
-    histories = {"nlhpm": "NLhpm", "nlhpms": "NLhpmS", "nlpsp": "NLSp", "nplp": "NLp", "nlhpmsm": "NLhpSm",
-                 "nlmnlsmp": "NLSmp", "nlphm": "NLhpm", "nnlhpnlpm": "NLhpm"}
-    for text, anew in histories.items():
-        _, plan = redo_review(text)
+    for text in ("nlhpkcm", "nlpkcms", "nlhspkc"):
         redone = raw.copy()
         run(redone, text)
-        run(redone, "".join(letter.upper() if letter in "nls" else letter for letter in plan))
+        steps = ", ".join(REDO_STEPS[letter] for letter in text)
+        assert f"with nothing in between: {steps}." in redo.step_fault(redo_history(text)[0], redo_history(text)), text
+        old = redone.obs["leiden"].copy()
+        run(redone, "".join(letter.upper() if letter in "nls" else letter for letter in text))
         fresh = raw.copy()
-        run(fresh, anew)
+        run(fresh, "".join(letter.upper() if letter in "nls" else letter for letter in text))
         same(results(redone), results(fresh), text)
-    print(f"[ok] repeating the steps it says to gives a fresh analysis's results ({len(histories)} histories)")
+        assert list(old) != list(redone.obs["leiden"]), "the raw values give the same clusters, which tells nothing"
+    print("[ok] repeating the steps of a plain analysis gives a fresh one's results, clusters too")
 
 
 def run_unchanged_matrix_flow(client):
@@ -3304,14 +3318,15 @@ def run_unchanged_matrix_flow(client):
     def warned(sid):
         history = mcp_call(client, "get_session", {"session_id": sid})[0]["compute_history"]
         return [(rec["function"], rec["params"].get("layer")) for rec in history
-                if "recorded as completed" in rec.get("warning", "")]
+                if "such steps as completed without changing" in rec.get("warning", "")]
 
     def told(sid):
-        """What the warning of each step says to do, by what the step ran."""
+        """What the warnings of the steps on X say to do."""
         history = mcp_call(client, "get_session", {"session_id": sid})[0]["compute_history"]
-        return {rec["function"]: re.sub(r" \([^)]*\)", "", re.search(r"Tell the user, and (.*), unless", rec["warning"])[1])
+        return {rec["warning"].split("without changing the data. ")[1].removesuffix(" If the raw values were put back on purpose, nothing is wrong.")
                 for rec in history if rec.get("warning") and not rec["params"].get("layer")}
 
+    anew = {"To be sure of a right result, start a new analysis from the original data (New session, in the menu)."}
     sid = new_session(client)
     sess = MANAGER.get(sid)
     adata = sess.active_table()
@@ -3335,28 +3350,40 @@ def run_unchanged_matrix_flow(client):
     # Scaled without having been normalized, it is as wrong as they are.
     old.append(("scale", None))
     assert warned(sid) == old, warned(sid)
-    assert all("start a new analysis from the original data" in what for what in told(sid).values()), told(sid)
+    assert told(sid) == anew, told(sid)
     sid = saved(sid, "unchanged_matrix_then_scaled")
     assert (MANAGER.get(sid).active_table().X.min() < 0) and warned(sid) == old, warned(sid)
+    # Neither running them again now, nor the one on the layer, puts it right.
     run(sid, "log1p", layer="counts")
-    # Normalizing the scaled values doesn't put them right.
     run(sid, "normalize_total")
-    assert warned(sid) == [*old[:2], old[3], ("normalize_total", None)], warned(sid)
+    assert warned(sid) == [*old, ("log1p", "counts"), ("normalize_total", None)], warned(sid)
+    assert told(sid) == anew, told(sid)
     assert client.delete(f"/api/sessions/{sid}").status_code == 200
 
-    sid = new_session(client, os.path.join(str(config.DATA_DIR), "unchanged_matrix.zarr.zip"))
-    run(sid, "pca", n_comps=5)
-    assert set(told(sid).values()) == {"run these again, in this order: sc.pp.normalize_total, sc.pp.log1p, sc.pp.pca"}, told(sid)
-    run(sid, "normalize_total")
-    # Too early: it still lacks the log, and says so until it has run after that.
-    run(sid, "pca", n_comps=5)
-    assert warned(sid) == [*old[1:3], ("pca", None), ("pca", None)], warned(sid)
-    run(sid, "log1p")
-    assert set(told(sid).values()) == {"run these again, in this order: sc.pp.pca"}, told(sid)
-    run(sid, "pca", n_comps=5)
-    assert warned(sid) == old[2:3], warned(sid)
+    # The steps of a plain analysis can be repeated: it says so until the last has run, though
+    # neighbors and clusters have no warning of their own.
+    def left(*steps):
+        return {f"Run these again, with the same settings, in this order and with nothing in between: {', '.join(steps)}."}
+
+    plain = os.path.join(str(config.DATA_DIR), "unchanged_matrix.zarr.zip")
+    sid = new_session(client, plain)
+    rest = [("sc.pp", "pca", {"n_comps": 5}), ("sc.pp", "neighbors", {}), ("custom", "leiden", {})]
+    names = ["sc.pp.normalize_total", "sc.pp.log1p", *(f"{namespace}.{fn}" for namespace, fn, _ in rest)]
+    # The one on the layer isn't part of a plain analysis.
+    assert told(sid) == anew, told(sid)
+    MANAGER.get(sid).app_state["compute_history"][:] = [
+        rec for rec in MANAGER.get(sid).app_state["compute_history"] if not rec["params"].get("layer")]
+    assert told(sid) == left(*names[:2]), told(sid)
+    for namespace, fn, params in rest:
+        run(sid, fn, namespace, **params)
+    for i, (namespace, fn, params) in enumerate([("sc.pp", "normalize_total", {}), ("sc.pp", "log1p", {}), *rest[:2]]):
+        assert told(sid) == left(*names[i:]), told(sid)
+        run(sid, fn, namespace, **params)
+    assert told(sid) == {"Run custom.leiden again, with the same settings and before anything else."}, told(sid)
+    run(sid, "leiden", "custom")
+    assert warned(sid) == [], warned(sid)
     assert client.delete(f"/api/sessions/{sid}").status_code == 200
-    print("[ok] steps that left the matrix or a layer as it was, and results without them, stay marked until they run again")
+    print("[ok] steps that left the matrix or a layer as it was, and results without them, are marked until their list has run again")
 
 
 def run_figure_persistence(client, sid, plot_id):

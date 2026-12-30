@@ -36,5 +36,31 @@
     {"step": "custom.celltypist_annotate", "params": {}, "reads": false},
     {"step": "custom.leiden", "params": {}, "reads": false}
   ],
-  "histories": { "count": 36234, "sha256": "2a3781db54ba17368a0b91115846d0df00c491077133fe1d451b484fdea33d64" }
+  "settings": [
+    {"step": "sc.pp.highly_variable_genes", "params": {"n_top_genes": 2000, "flavor": "seurat", "subset": false}, "plain": true},
+    {"step": "sc.pp.highly_variable_genes", "params": {"subset": true}, "plain": false},
+    {"step": "sc.pp.highly_variable_genes", "params": {"flavor": "seurat_v3"}, "plain": false},
+    {"step": "sc.pp.pca", "params": {"n_comps": 30, "mask_var": "highly_variable"}, "plain": true},
+    {"step": "sc.pp.pca", "params": {"mask_var": "mine"}, "plain": false},
+    {"step": "sc.pp.pca", "params": {"key_added": "mine"}, "plain": false},
+    {"step": "sc.pp.pca", "params": {"layer": "counts"}, "plain": false},
+    {"step": "sc.pp.neighbors", "params": {"n_neighbors": 10, "use_rep": "X_pca", "key_added": ""}, "plain": true},
+    {"step": "sc.pp.neighbors", "params": {"use_rep": "X"}, "plain": false},
+    {"step": "sc.pp.neighbors", "params": {"key_added": "mine"}, "plain": false},
+    {"step": "custom.leiden", "params": {"resolution": 0.5, "neighbors_key": "", "key_added": "mine"}, "plain": true},
+    {"step": "custom.leiden", "params": {"neighbors_key": "mine"}, "plain": false},
+    {"step": "sc.tl.umap", "params": {"init_pos": "random"}, "plain": true},
+    {"step": "sc.tl.umap", "params": {"init_pos": "paga"}, "plain": false},
+    {"step": "sc.tl.tsne", "params": {"perplexity": 20}, "plain": true},
+    {"step": "sc.tl.tsne", "params": {"use_rep": "X_other"}, "plain": false},
+    {"step": "sc.pp.scale", "params": {"max_value": 10}, "plain": true},
+    {"step": "sc.pp.scale", "params": {"obsm": "X_pca"}, "plain": false},
+    {"step": "sc.pp.regress_out", "params": {"keys": ["total_counts"]}, "plain": true},
+    {"step": "sc.tl.rank_genes_groups", "params": {"groupby": "leiden", "use_raw": false}, "plain": true},
+    {"step": "sc.tl.rank_genes_groups", "params": {"layer": "log"}, "plain": false},
+    {"step": "sc.tl.score_genes", "params": {}, "plain": false},
+    {"step": "sc.tl.diffmap", "params": {}, "plain": false},
+    {"step": "sc.pp.filter_genes", "params": {"min_cells": 3}, "plain": false}
+  ],
+  "histories": { "count": 130422, "sha256": "236b8e05f0448572e106b4f48b0c6233c98856cdf52cce07ffc9720d093b8f40" }
 }

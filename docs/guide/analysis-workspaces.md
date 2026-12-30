@@ -254,17 +254,18 @@ The same goes for steps that a release listed as completed though they did nothi
 1.9.0 and earlier, and left a layer or an embedding as it was, when told to work on one, in
 versions 1.23.0 and earlier. The steps after them then read the wrong values. The **Compute**
 tab marks such a step, and those that read the same values after it, "May be wrong", and the
-details list what to run again, in order: each step that changes the data where it first ran,
-and each result where it last ran. A PCA that ran before `highly_variable_genes` comes after it,
-since PCA uses the most recently chosen variable genes. Follow the list from its start; as you
-go, it shortens to what is left. Each mark stays until that step has been repeated. Steps that only
-use the results of marked ones, such as neighbors and clusters, are in the list but carry no mark,
-so don't leave them out. The history itself lists the newest step first.
+details say what to do:
 
-Some data can't be put right by running steps again, such as values that were scaled without
-having been normalized, or a result found before a step that has since changed the data. The
-details then say to start a new analysis from the original data. If you still have the file as
-it was before that step, you can open that instead and follow its list.
+- **Run the listed steps again**, with the same settings, in the order given and with nothing in
+  between. The details give a list only for a plain analysis: each step from the first that did
+  nothing ran once, on the data itself, and after what it needs, as in normalize, log, variable
+  genes, PCA, neighbors, clusters, marker genes. **Re-run** on a step keeps its settings. The list
+  shortens as you go, and the marks stay until its last step has run. Neighbors, clusters and maps
+  carry no mark of their own, so go by the list. If you run anything else on the way, or change a
+  setting, the details say to start a new analysis instead.
+- **Start a new analysis from the original data**, with **New session** in the menu, for any other
+  history: one in which a step ran twice or in another order, that worked on a layer or an
+  embedding, or that has other kinds of steps after the first that did nothing.
 
 For a layer or an embedding, the step's own record tells. For the data itself only the
 values can, when you open the file: whole numbers, as raw counts are, or nothing below zero

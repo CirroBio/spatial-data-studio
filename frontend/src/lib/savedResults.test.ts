@@ -115,7 +115,10 @@ const normalize = step('sc.pp.normalize_total');
 const log = step('sc.pp.log1p');
 const scale = step('sc.pp.scale');
 const pca = step('sc.pp.pca');
+const neighbors = step('sc.pp.neighbors');
+const clusters = step('custom.leiden', {}, { structural_diff: { obs: ['leiden'] } });
 const markers = step('sc.tl.rank_genes_groups', { groupby: 'leiden' });
+const ANEW = /start a new analysis from the original data \(New session, in the menu\)\./;
 
 describe('a step that may have left the expression matrix as it was', () => {
   const COUNTS = { whole: true, lowest: 0 };
@@ -124,7 +127,7 @@ describe('a step that may have left the expression matrix as it was', () => {
   it('says so while the values are whole numbers, and what to run again', () => {
     const [, ...both] = said([read, normalize, log], COUNTS);
     for (const text of both) {
-      expect(text).toMatch(/may have done nothing\. Versions 1\.9\.0 and earlier.*Run these again, in this order: sc\.pp\.normalize_total, sc\.pp\.log1p\. If the raw values/);
+      expect(text).toMatch(/may have done nothing\. Versions 1\.9\.0 and earlier.*Run these again, with the same settings, in this order and with nothing in between: sc\.pp\.normalize_total, sc\.pp\.log1p\. If the raw values/);
     }
     expect(said([read, normalize, log], LOGGED)).toEqual([null, null, null]);
     expect(said([read, normalize, log])).toEqual([null, null, null]);
@@ -158,82 +161,69 @@ describe('a step that may have left the expression matrix as it was', () => {
 
   it('knows a scaling that did nothing to normalized values by the lack of any below zero', () => {
     const [, , ofLog, ofScale, ofPca] = said([read, normalize, log, scale, pca], LOGGED);
-    expect(ofScale).toMatch(/may have done nothing.*Run these again, in this order: sc\.pp\.scale, sc\.pp\.pca\./);
-    expect(ofPca).toMatch(/sc\.pp\.scale ran before it.*in this order: sc\.pp\.scale, sc\.pp\.pca\./);
+    expect(ofScale).toMatch(/may have done nothing.*nothing in between: sc\.pp\.scale, sc\.pp\.pca\./);
+    expect(ofPca).toMatch(/sc\.pp\.scale ran before it.*nothing in between: sc\.pp\.scale, sc\.pp\.pca\./);
     expect(ofLog).toBeNull();
     expect(said([read, scale], { whole: false, lowest: -2 })[1]).toBeNull();
     expect(said([read, step('sc.pp.scale', { zero_center: false })], LOGGED)[1]).toBeNull();
   });
 
-  it('keeps saying so after a step that changes the matrix, which running them again no longer puts right', () => {
-    const old = [read, marked(normalize), marked(log), pca, markers];
-    const after = said([...old, now(scale)]);
-    expect(said(old).map(Boolean)).toEqual([false, true, true, true, true]);
-    expect(after.map(Boolean)).toEqual([false, true, true, true, true, true]);
-    for (const text of after.slice(1)) {
-      expect(text).toMatch(/Running steps again here can't put this right: start a new analysis from the original data\./);
+  const plain = [read, marked(normalize), marked(log), pca, neighbors, clusters, markers];
+  const again = [normalize, log, pca, neighbors, clusters, markers].map((h) => now(h));
+
+  it('stays until every step of the list has run again, those without a mark of their own too', () => {
+    const NAMES = again.map(keyOf);
+    for (let done = 0; done < again.length; done++) {
+      const texts = said([...plain, ...again.slice(0, done)]);
+      expect(texts.map(Boolean)).toEqual([false, true, true, true, false, false, true, ...Array(done).fill(false)]);
+      const left = NAMES.slice(done).join(', ');
+      for (const text of texts.filter(Boolean)) expect(text).toContain(done < 5 ? `with nothing in between: ${left}.` : `Run ${left} again, with the same settings and before anything else.`);
     }
-    // Normalized values can't come of scaled ones.
-    expect(said([...old, now(scale), now(normalize), now(log), now(pca)]).map(Boolean)).toEqual([false, ...Array(8).fill(true)]);
-    expect(said([...old, now(scale), step('io.xenium', {}, { id: 'again' }), now(normalize), now(pca)]).slice(-2)).toEqual([null, null]);
+    expect(said([...plain, ...again, now(scale), now(pca)])).toEqual(Array(15).fill(null));
   });
 
-  it('is silent of the steps run as it says, and of those they replace', () => {
-    const old = [read, marked(normalize), marked(log), marked(scale), pca, markers];
-    const redone = [now(normalize), now(log), now(scale), now(pca), now(markers)];
-    expect(said([...old, ...redone])).toEqual(Array(11).fill(null));
-    const half = said([...old, redone[0]]);
-    expect(half.map(Boolean)).toEqual([false, false, true, true, true, true, false]);
-    expect(half[2]).toMatch(/in this order: sc\.pp\.log1p, sc\.pp\.scale, sc\.pp\.pca, sc\.tl\.rank_genes_groups\./);
-    // The log without the total counts put right first.
-    expect(said([...old, redone[1]])[6]).toMatch(/sc\.pp\.normalize_total.* ran before it.*start a new analysis/);
-    // Until each has run again, the old ones are still of the raw values, and new ones of unscaled.
-    expect(said([...old, ...redone.slice(0, 4)])[5]).toMatch(/may have read raw values.*Run sc\.tl\.rank_genes_groups again\./);
-    expect(said([...old, redone[0], redone[1], redone[3]])[8]).toMatch(/sc\.pp\.scale ran before it.*in this order: sc\.pp\.scale, sc\.pp\.pca, sc\.tl\.rank_genes_groups\./);
-    // A result from before it scaled is of values that scaling again has changed.
-    const early = [read, marked(normalize), marked(log), markers, marked(scale)];
-    expect(said([...early, redone[0], redone[1]])[3]).toMatch(/in this order: sc\.tl\.rank_genes_groups, sc\.pp\.scale\./);
-    expect(said([...early, ...redone.slice(0, 3)])[3]).toMatch(/start a new analysis/);
-    expect(said([...early, ...redone.slice(0, 3), redone[4]])).toEqual(Array(9).fill(null));
+  it('says to start anew once something else ran on the way, for good', () => {
+    const others = [step('sc.tl.umap', {}, { id: 'map' }), now(scale), now({ ...log, params: { base: 2 } }), now({ ...normalize, params: { target_sum: 1e4 } })];
+    for (const other of others) {
+      for (const texts of [said([...plain, again[0], other]), said([...plain, again[0], other, ...again])]) {
+        expect(texts.filter(Boolean).length).toBeGreaterThan(3);
+        for (const text of texts.filter(Boolean)) expect(text).toMatch(ANEW);
+      }
+    }
+    expect(said([...plain, again[0], others[0], step('io.xenium', {}, { id: 'again' }), ...again]).slice(-6)).toEqual(Array(6).fill(null));
   });
 
-  it('repeats a result where it last ran, and what is made from it with it', () => {
-    const cluster = step('custom.leiden', {}, { structural_diff: { obs: ['leiden'] } });
-    const second = { ...pca, id: 'pca again' };
-    const texts = said([read, marked(normalize), marked(log), pca, marked(scale), second, step('sc.pp.neighbors'), cluster, markers]);
-    expect(texts[1]).toMatch(/in this order: sc\.pp\.normalize_total, sc\.pp\.log1p, sc\.pp\.scale, sc\.pp\.pca, sc\.pp\.neighbors, custom\.leiden, sc\.tl\.rank_genes_groups\./);
-    expect(texts.map(Boolean)).toEqual([false, true, true, true, true, true, false, false, true]);
+  it('takes the same settings in another order for the same', () => {
+    const chosen = (params: Record<string, unknown>) => ({ ...pca, params });
+    expect(said([marked(normalize), chosen({ n_comps: 9, svd_solver: 'arpack' }), again[0], now(chosen({ svd_solver: 'arpack', n_comps: 9 }))])).toEqual([null, null, null, null]);
   });
 
-  it('puts PCA after the variable genes, unless the values change between the two', () => {
+  it('says to start anew for steps that are not those of a plain analysis', () => {
+    const first = [marked(normalize), marked(log)];
     const genes = step('sc.pp.highly_variable_genes');
-    expect(said([marked(normalize), marked(log), pca, genes])[0]).toMatch(/in this order: sc\.pp\.normalize_total, sc\.pp\.log1p, sc\.pp\.highly_variable_genes, sc\.pp\.pca\. PCA uses the most recently chosen variable genes, so it comes after them\./);
-    expect(said([marked(normalize), pca, marked(log), genes])[0]).toMatch(/start a new analysis/);
-    // Normalized, but by the genes chosen from the raw values.
-    expect(said([marked(normalize), genes, now(normalize), pca])[3]).toMatch(/used variable genes that may have been chosen from raw values.*in this order: sc\.pp\.highly_variable_genes, sc\.pp\.pca\./);
+    const others = [
+      [pca, { ...pca, id: 'twice' }], [pca, genes], [neighbors], [pca, clusters], [pca, neighbors, step('sc.tl.umap', { init_pos: 'paga' })],
+      [step('sc.pp.filter_genes')], [step('sc.pp.pca', { layer: 'counts' })], [step('sc.pp.pca', { key_added: 'mine' })],
+      [pca, step('sc.pp.neighbors', { use_rep: 'X_other' })], [step('sc.pp.highly_variable_genes', { flavor: 'seurat_v3' })],
+      [step('sc.pp.highly_variable_genes', { subset: true })], [step('sc.tl.rank_genes_groups', { groupby: 'leiden' }), pca, neighbors, clusters],
+      [step('sc.pp.regress_out', { keys: ['mine'] }), pca, neighbors, { ...clusters, structural_diff: { obs: ['mine'] } }],
+    ];
+    for (const steps of others) expect(said([...first, ...steps])[0], steps.map(keyOf).join()).toMatch(ANEW);
+    expect(said([pca, ...first])[1]).toMatch(ANEW);
+    expect(said([marked(log), marked(normalize)])[0]).toMatch(ANEW);
+    expect(said([...first, pca, neighbors, step('sc.tl.umap', { min_dist: 0.3 }), step('sc.tl.tsne')])[0]).toMatch(/sc\.pp\.pca, sc\.pp\.neighbors, sc\.tl\.umap, sc\.tl\.tsne\./);
+    // What ran before them is no matter, nor are variable genes chosen from the counts.
+    expect(said([step('sc.pp.filter_genes'), step('sc.pp.highly_variable_genes', { flavor: 'seurat_v3' }), ...first, pca])[2]).toMatch(/nothing in between: sc\.pp\.normalize_total, sc\.pp\.log1p, sc\.pp\.pca\./);
   });
 
-  it('keeps a result that another run left in place', () => {
-    const score = (score_name: string) => step('sc.tl.score_genes', { score_name }, { structural_diff: { obs: [score_name] } });
-    const texts = said([read, marked(normalize), score('a'), score('b'), now(normalize), now(score('a'))]);
-    expect(texts[2]).toBeNull();
-    expect(texts[3]).toMatch(/may have read raw values/);
-  });
-
-  it('asks for the steps of the old values when a file that was put right says nothing of it', () => {
-    const again = (h: HistEntry) => ({ ...h, id: `${h.id} again` });
-    const texts = said([read, normalize, log, pca, markers, again(normalize), again(log), again(pca)], LOGGED);
-    expect(texts[4]).toMatch(/may have read raw values.*Run sc\.tl\.rank_genes_groups again\./);
-    expect(texts.filter(Boolean)).toHaveLength(1);
-    // Those that such a file lists in full, in the order they first ran, are of the right values.
-    const old = [normalize, log, markers, step('sc.pp.regress_out'), scale];
-    expect(said([read, ...old, ...old.map(again)], { whole: false, lowest: -2 })).toEqual(Array(11).fill(null));
-  });
-
-  it('takes a normalization repeated before the log for no harm', () => {
-    const old = [read, marked(normalize), marked(log), pca];
-    expect(said([...old, now(normalize), now(normalize), now(log), now(pca)])).toEqual(Array(8).fill(null));
-    expect(said([...old, now(normalize), now(normalize)])[2]).toMatch(/in this order: sc\.pp\.log1p, sc\.pp\.pca\./);
+  it('marks what was not repeated in a file that was put right with no word of it', () => {
+    const repeated = (h: HistEntry) => ({ ...h, id: `${h.id} again` });
+    const old = [read, normalize, log, pca, markers];
+    expect(said([...old, ...old.slice(1).map(repeated)], LOGGED)).toEqual(Array(9).fill(null));
+    expect(said([...old, ...[normalize, log, pca].map(repeated)], LOGGED)[4]).toMatch(/may have read raw values.*Run sc\.tl\.rank_genes_groups again/);
+    // In another way than by repeating the same steps.
+    expect(said([...old, ...[normalize, log, markers, pca].map(repeated)], LOGGED)).toEqual(Array(9).fill(null));
+    expect(said([...old, ...[normalize, log, markers].map(repeated)], LOGGED).map(Boolean)).toEqual([false, false, false, true, false, false, false, false]);
   });
 
   it('says so of a figure that shows the matrix, by when it was drawn', () => {
@@ -245,25 +235,18 @@ describe('a step that may have left the expression matrix as it was', () => {
     const dots = { namespace: 'sc.pl', function: 'rank_genes_groups_dotplot' };
     const ofFigure = (plot: PlotEntry, ...steps: HistEntry[]) => matrixPlotFault(plot, { ...history(...steps), plots: [plot] }, null);
     for (const kind of [gene, dots]) {
-      const name = kind === gene ? 'pl.spatial_scatter' : 'sc.pl.rank_genes_groups_dotplot';
       const early = figure(3, kind);
-      expect(ofFigure(early, ...old)).toMatch(new RegExp(`may show raw values.*in this order: sc.pp.normalize_total, sc.pp.log1p, sc.tl.rank_genes_groups, ${name}\\.`));
-      expect(ofFigure(figure(3, { ...kind, status: 'invalidated' }), ...old, at(now(scale), 4))).toMatch(/may show raw values.*start a new analysis/);
-      expect(ofFigure(early, ...old, ...redone)).toMatch(new RegExp(`in this order: sc.tl.rank_genes_groups, ${name}\\.`));
-      expect(ofFigure(early, ...old, ...redone, at(now(markers), 6))).toMatch(new RegExp(`Run ${name} again\\.`));
-      // Where the data was scaled after the figure was drawn, it is drawn again before that.
-      const scaled = [...old, at(marked(scale), 4)];
-      const again = [at(now(normalize), 5), at(now(log), 6), at(now(markers), 7)];
-      expect(ofFigure(early, ...scaled)).toMatch(new RegExp(`${name}, sc.pp.scale\\.`));
-      expect(ofFigure(early, ...scaled, ...again, at(now(scale), 8))).toMatch(/A later step has changed the values since, so drawing this again shows the values as they are now\./);
+      expect(ofFigure(early, ...old)).toMatch(/may show raw values.*nothing in between: sc\.pp\.normalize_total, sc\.pp\.log1p, sc\.tl\.rank_genes_groups\. Then draw this again\./);
+      expect(ofFigure(early, ...old, ...redone)).toMatch(/Run sc\.tl\.rank_genes_groups again, .* Then draw this again\./);
+      expect(ofFigure(figure(6, kind), ...old, ...redone)).toMatch(/Then draw this again\./);
+      expect(ofFigure(early, ...old, ...redone, at(now(markers), 6))).toMatch(/changing the data\. Draw this again\./);
+      expect(ofFigure(figure(7, kind), ...old, ...redone, at(now(markers), 6))).toBeNull();
       expect(ofFigure(early, at(read, 0), at(now(markers), 2))).toBeNull();
-      // Its steps say to draw it too.
-      expect(matrixFault(old[1], { ...history(...old), plots: [early] }, null)).toMatch(new RegExp(`${name}\\.`));
+      // Drawn again, it would show values scaled since.
+      expect(ofFigure(figure(3, { ...kind, status: 'invalidated' }), ...old, at(now(scale), 4))).toMatch(ANEW);
+      expect(ofFigure(early, ...old, at(marked(scale), 4))).toMatch(ANEW);
+      expect(ofFigure(early, ...old, ...redone, at(now(markers), 6), at(now(scale), 7))).toMatch(ANEW);
     }
-    expect(ofFigure(figure(6, gene), ...old, ...redone)).toBeNull();
-    // Redrawn, but from the markers of the raw values.
-    expect(ofFigure(figure(6, dots), ...old, ...redone)).toMatch(/shows marker genes that may have been found from raw values/);
-    expect(ofFigure(figure(7, dots), ...old, ...redone, at(now(markers), 6))).toBeNull();
     expect(ofFigure(figure(3, { references: ['obs:leiden'] }), ...old)).toBeNull();
   });
 });
@@ -274,7 +257,7 @@ describe('a step that left a layer or an embedding as it was', () => {
 
   it('says so by what the step recorded, and of the steps that read it', () => {
     const [ofLog, ofPca, ofMatrix] = said([logged, ofLayer(pca), pca]);
-    expect(ofLog).toMatch(/did nothing to “counts”\. Versions 1\.23\.0 and earlier.*Run these again, in this order: sc\.pp\.log1p, sc\.pp\.pca\. Then repeat the steps that used their results\.$/);
+    expect(ofLog).toMatch(/did nothing to “counts”\. Versions 1\.23\.0 and earlier.*start a new analysis from the original data \(New session, in the menu\)\.$/);
     expect(ofPca).toMatch(/read “counts” without sc\.pp\.log1p, which ran before it but did nothing/);
     expect(ofMatrix).toBeNull();
     expect(said([step('sc.pp.scale', { obsm: 'X_pca' }, { structural_diff: {} })])[0]).toMatch(/did nothing to “X_pca”/);
@@ -283,31 +266,30 @@ describe('a step that left a layer or an embedding as it was', () => {
   it('is silent for one that changed it, or that this version ran', () => {
     const changed = { ...logged, structural_diff: { layers: ['counts'], uns: ['log1p'] } };
     for (const h of [changed, now(logged)]) expect(said([h, ofLayer(pca)])).toEqual([null, null]);
-    expect(said([logged, ofLayer(pca), now(logged), now(ofLayer(pca))])).toEqual([null, null, null, null]);
   });
 });
 
-// Every history of up to so many steps, by the rules alone. backend/test_e2e.py goes through
-// the same ones, and computes a few of them.
-const LONGEST = 5;
+// Every history of up to four steps, and every order of steps that each run once, by the rules
+// alone. backend/test_e2e.py goes through the same ones, and computes a few of them.
+const LONGEST = 4;
 
-describe('every short history', { timeout: 60_000 }, () => {
+describe('every history', { timeout: 60_000 }, () => {
   const STEPS: Record<string, string> = {
-    n: 'sc.pp.normalize_total', l: 'sc.pp.log1p', s: 'sc.pp.scale', h: 'sc.pp.highly_variable_genes', p: 'sc.pp.pca', m: 'sc.tl.rank_genes_groups',
+    n: 'sc.pp.normalize_total', l: 'sc.pp.log1p', s: 'sc.pp.scale', h: 'sc.pp.highly_variable_genes', p: 'sc.pp.pca', k: 'sc.pp.neighbors', c: 'custom.leiden', m: 'sc.tl.rank_genes_groups',
   };
   const LETTERS = new Map(Object.entries(STEPS).map(([letter, key]) => [key, letter]));
   const isRewrite = (letter: string) => 'nls'.includes(letter.toLowerCase());
   /** In small letters, the steps an old version ran, whose n, l and s did nothing; with `?`
    * before them, nothing says so. In capitals, those that this one ran. */
   const spelled = (text: string): HistEntry[] => [...text.replace('?', '')].map((letter, i) => {
-    const h = step(STEPS[letter.toLowerCase()], {}, { id: `${i}` });
-    return !isRewrite(letter) || (text.startsWith('?') && letter === letter.toLowerCase()) ? h
-      : { ...h, library_versions: { ...OLD, [keyOf(h)]: letter === letter.toLowerCase() ? '0' : '1' } };
+    const h = step(STEPS[letter.toLowerCase()], {}, { id: `${i}`, finished_at: `2026-12-30T10:0${i}:00+00:00` });
+    return !isRewrite(letter) || (text.startsWith('?') && letter === letter.toLowerCase()) ? h : { ...h, library_versions: { ...OLD, [keyOf(h)]: letter === letter.toLowerCase() ? '0' : '1' } };
   });
+  const asNew = (text: string) => text.replace(/[nls]/g, (letter) => letter.toUpperCase());
   function* histories(length: number, from = '', isNew = false): Generator<string> {
     if (from) yield from;
     if (!length) return;
-    for (const letter of 'nlshpm') {
+    for (const letter of Object.keys(STEPS)) {
       if (!isRewrite(letter)) yield* histories(length - 1, from + letter, isNew);
       else {
         if (!isNew) yield* histories(length - 1, from + letter);
@@ -315,101 +297,102 @@ describe('every short history', { timeout: 60_000 }, () => {
       }
     }
   }
-  /** Which steps are marked, and what every mark says to repeat: null to start anew. */
-  const known = new Map<string, { marks: number[]; plan: string | null }>();
-  const reviewed = (text: string) => {
-    if (!known.has(text)) known.set(text, review(text));
-    return known.get(text)!;
-  };
-  const review = (text: string): { marks: number[]; plan: string | null } => {
+  function* orders(from = ''): Generator<string> {
+    if (from.length > LONGEST) yield from;
+    for (const letter of Object.keys(STEPS)) if (!from.includes(letter)) yield* orders(from + letter);
+  }
+
+  /** What every mark says to repeat: null to start anew, undefined where there is none. */
+  const reviewed = (text: string): string | null | undefined => {
     const entries = spelled(text);
     const state = history(...entries);
-    const texts = entries.map((h) => matrixFault(h, state, null));
-    const marks = entries.flatMap((_, i) => (texts[i] ? [i] : []));
-    const plans = new Set(marks.map((i) => {
-      if (texts[i]!.includes('start a new analysis')) return null;
-      const keys = /(?:in this order: (.+?)|Run (\S+) again)\.(?: PCA| If)/.exec(texts[i]!)!;
+    const plans = new Set(entries.map((h) => matrixFault(h, state, null)).filter((said) => said !== null).map((said) => {
+      if (ANEW.test(said)) return null;
+      const keys = /with nothing in between: (.+?)\. If|Run (\S+\.\S+) again, with the same settings/.exec(said)!;
       return (keys[1] ?? keys[2]).split(', ').map((key) => LETTERS.get(key)).join('');
     }));
     if (plans.size > 1) throw new Error(`${text}: its marks say different things`);
-    return { marks, plan: marks.length ? [...plans][0] : '' };
+    return [...plans][0];
   };
-  const asNew = (plan: string) => [...plan].map((letter) => (isRewrite(letter) ? letter.toUpperCase() : letter)).join('');
 
-  /** What each result was last computed from: the steps that had changed the values by then
-   * and, for PCA, what the variable genes it used were chosen from. */
+  /** What each result was last computed from, down to the steps that had changed the values. */
   const computed = (text: string) => {
     let values = '';
     const from: Record<string, string> = {};
     for (const letter of text) {
       if (/[NLS]/.test(letter)) values += letter;
-      else if ('hpm'.includes(letter)) from[letter] = letter === 'p' ? `${values} by ${from.h ?? 'all'}` : values;
+      else if (letter === 'h') from.h = values;
+      else if (letter === 'm') from.m = `${values} of ${from.c}`;
+      else if (letter === 'c') from.c = `clusters of ${from.k}`;
+      else if (letter === 'p' || (letter === 'k' && !from.p)) from.p = `${values} by ${from.h}`;
+      if (letter === 'k') from.k = `neighbors in ${from.p}`;
     }
-    return from;
+    return { values, ...from };
   };
-  /** The same for an analysis in which all steps work: each that changes the values where it
-   * first ran, and each result where it last did, PCA after the variable genes. Null where that
-   * would have PCA read other values than it did. */
-  const fresh = (text: string): Record<string, string> | null => {
-    const early = /^[hpm]*/.exec(text)![0];
-    const steps = [...text].filter((letter, i) => (isRewrite(letter) ? text.indexOf(letter) : text.lastIndexOf(letter)) === i && i >= early.length).join('');
-    // What was computed before the first of them is right as it is.
-    const between = /p(.*)h/.exec(steps)?.[1];
-    if (between !== undefined && /[nls]/.test(between)) return null;
-    return computed(early + asNew(steps.replace(/p(.*)h/, '$1hp')));
-  };
-  /** Repeats what is left, a step at a time, each time going by what is then said. */
-  const follow = (text: string, plan: string) => {
-    for (let done = 1; done <= plan.length; done++) {
-      const { marks, plan: left } = reviewed(text + asNew(plan.slice(0, done)));
-      if (left !== plan.slice(done) || (done === plan.length && marks.length)) throw new Error(`${text}: ${left} is left after ${done} of ${plan}`);
-    }
-  };
+  // Each before the other, where both ran, and the one that the other can't do without.
+  const BEFORE = ['nl', 'ns', 'ls', 'nh', 'lh', 'np', 'lp', 'hp', 'nk', 'lk', 'hk', 'nc', 'lc', 'hc', 'pc', 'nm', 'lm', 'hm', 'cm'];
+  const NEEDS = ['pk', 'kc'];
+  const isPlain = (text: string) => new Set(text).size === text.length
+    && BEFORE.every(([a, b]) => !text.includes(a) || !text.includes(b) || text.indexOf(a) < text.indexOf(b))
+    && NEEDS.every(([a, b]) => !text.includes(b) || (text.includes(a) && text.indexOf(a) < text.indexOf(b)));
 
-  it('ends without a mark, with each result of the values a fresh analysis gives it', () => {
-    for (const text of histories(LONGEST)) {
-      const { marks, plan } = reviewed(text);
-      if (plan) follow(text, plan);
-      if (!/[nls]/.test(text)) expect(marks, text).toEqual([]);
-      else if (!/[NLS]/.test(text)) {
-        const expected = fresh(text);
-        expect(marks.length, text).toBeGreaterThan(0);
-        expect(plan === null, text).toBe(expected === null);
-        if (expected) expect(computed(text + asNew(plan!)), text).toEqual(expected);
+  it('gives the list for a plain one, whose results are then those of a fresh analysis', () => {
+    let lists = 0;
+    for (const text of [...histories(LONGEST), ...orders()]) {
+      if (/[NLS]/.test(text)) continue;
+      const first = text.search(/[nls]/);
+      expect(reviewed(text), text).toBe(first < 0 ? undefined : isPlain(text) ? text.slice(first) : null);
+      if (first < 0 || !isPlain(text)) continue;
+      lists += 1;
+      const list = asNew(text.slice(first));
+      expect(computed(text + list), text).toEqual(computed(asNew(text)));
+      for (let done = 1; done <= list.length; done++) {
+        const soFar = text + list.slice(0, done);
+        expect(reviewed(soFar), soFar).toBe(text.slice(first + done) || undefined);
+        // Anything else on the way, and nothing is said of what comes after the last.
+        for (const letter of 'NLShpkcm') {
+          if (letter !== list[done]) expect(reviewed(soFar + letter), soFar + letter).toBe(done < list.length ? null : undefined);
+        }
       }
     }
+    expect(lists).toBeGreaterThan(100);
   });
 
-  it('marks each result that lacks a step it had before it', () => {
-    for (const text of histories(LONGEST)) {
-      if (!/[nls].*[NLS]/.test(text)) continue;
-      const { marks } = reviewed(text);
-      const now = computed(text);
-      const old = /^[nlshpm]*/.exec(text)![0];
-      for (const letter of 'hpm') {
-        if (!old.includes(letter) || marks.includes(text.lastIndexOf(letter))) continue;
-        const all = text.toLowerCase();
-        // Where the first normalization comes after it, from the raw values, it needn't have been scaled.
-        const moot = ['n', 'l'].some((each) => all.indexOf(each) > all.indexOf('s'));
-        const needed = [...old.slice(0, old.lastIndexOf(letter))].filter((each) => 'nl'.includes(each) || (each === 's' && !moot));
-        for (const each of needed) expect(now[letter].split(' ')[0], `${letter} of ${text}`).toContain(each.toUpperCase());
-      }
-    }
-  });
-
-  it('says nothing of a file that no version is known to have left as it was', () => {
+  it('keeps saying to start anew, whatever runs after that', () => {
     for (const text of histories(LONGEST - 1)) {
-      const repeated = [...text].some((letter, i) => isRewrite(letter) && text.slice(0, i).toLowerCase().includes(letter.toLowerCase()));
-      if (!repeated) expect(reviewed(`?${text}`).marks, text).toEqual([]);
+      if (reviewed(text) === null) for (const letter of 'NLShpkcm') expect(reviewed(text + letter), text + letter).toBeNull();
     }
   });
 
-  it('comes to the same as the backend', () => {
-    const lines = [...histories(LONGEST), ...[...histories(LONGEST - 1)].map((text) => `?${text}`)].map((text) => {
-      const { marks, plan } = reviewed(text);
-      return `${text} ${marks.join('')} ${plan ?? 'anew'}\n`;
-    });
-    expect({ count: lines.length, sha256: createHash('sha256').update(lines.join('')).digest('hex') }).toEqual(CASES.histories);
+  it('says nothing of a file in which no step ran twice, when nothing says that one did nothing', () => {
+    for (const text of histories(LONGEST)) {
+      if (new Set(text.toLowerCase()).size === text.length) expect(reviewed(`?${text}`), text).toBeUndefined();
+    }
+  });
+
+  it('says the same as the backend, of each step and of a figure drawn after each', () => {
+    const said = createHash('sha256');
+    let count = 0;
+    for (const text of [...histories(LONGEST), ...[...histories(LONGEST)].map((text) => `?${text}`), ...orders()]) {
+      const entries = spelled(text);
+      const state = history(...entries);
+      const texts = entries.map((h) => matrixFault(h, state, null));
+      if (entries.length < LONGEST) {
+        texts.push(...entries.map((_, i) => matrixPlotFault(drawn({ started_at: `2026-12-30T10:0${i}:30+00:00`, references: ['X:EPCAM'] }), state, null)));
+      }
+      said.update(`${text} ${texts.map((each) => each ?? '').join('|')}\n`);
+      count += 1;
+    }
+    expect({ count, sha256: said.digest('hex') }).toEqual(CASES.histories);
+  });
+
+  it('takes the same settings as the backend for those of a plain analysis', () => {
+    for (const { step: key, params, plain } of CASES.settings) {
+      const usual = [marked(normalize), marked(log), ...['sc.pp.highly_variable_genes', 'sc.pp.pca', 'sc.pp.neighbors', 'custom.leiden'].map((each) => step(each))];
+      const at = usual.findIndex((h) => keyOf(h) === key);
+      usual.splice(at < 0 ? usual.length : at, 1, marked(step(key, params)));
+      expect(!ANEW.test(said(usual)[0]!), `${key} ${JSON.stringify(params)}`).toBe(plain);
+    }
   });
 
   it('reads the matrix in the same steps as the backend', () => {

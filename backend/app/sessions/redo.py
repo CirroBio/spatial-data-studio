@@ -1,16 +1,18 @@
-"""What to repeat after steps that were recorded as completed but left the values as they were.
+"""What to say of steps that were recorded as completed but left the values as they were, and of
+what was made after them.
 
-`review` in frontend/src/lib/savedResults.ts has the same rules, for the notices a person sees
-(also in the viewer, which has no backend); frontend/src/lib/savedResults.cases.json holds the
-two to each other."""
+frontend/src/lib/savedResults.ts has the same rule and words, for the notices a person sees (also
+in the viewer, which has no backend); frontend/src/lib/savedResults.cases.json holds the two to
+each other."""
 import datetime
-import math
 from typing import NamedTuple
 
 from . import appstate
-from .appstate import CENTERING_STEPS, REWRITING_STEPS, rewritten, step_key
+from .appstate import REWRITING_STEPS, rewritten, step_key
 
-MARKERS, PCA, VARIABLE_GENES = "sc.tl.rank_genes_groups", "sc.pp.pca", "sc.pp.highly_variable_genes"
+NORMALIZE, LOG, SCALE, REGRESS_OUT = "sc.pp.normalize_total", "sc.pp.log1p", "sc.pp.scale", "sc.pp.regress_out"
+VARIABLE_GENES, PCA, NEIGHBORS = "sc.pp.highly_variable_genes", "sc.pp.pca", "sc.pp.neighbors"
+CLUSTERS, MARKERS = "custom.leiden", "sc.tl.rank_genes_groups"
 MATRIX = ("X", None)
 
 
@@ -27,7 +29,7 @@ def _on_rep(params: dict) -> bool:
 READS = {
     VARIABLE_GENES: lambda p: not str(p.get("flavor")).startswith("seurat_v3"),
     PCA: lambda p: True,
-    "sc.pp.neighbors": _on_rep,
+    NEIGHBORS: _on_rep,
     "sc.tl.tsne": _on_rep,
     MARKERS: _not_raw,
     "sc.tl.filter_rank_genes_groups": _not_raw,
@@ -41,151 +43,173 @@ READS = {
     "custom.celltypist_annotate": lambda p: p.get("normalize") is False,
 }
 
+# The steps of a plain analysis: those that can't come later than each, and the one whose result
+# it takes, without which it would take an older one or make its own.
+PLAIN = {
+    NORMALIZE: ([], None),
+    LOG: ([NORMALIZE], None),
+    SCALE: ([NORMALIZE, LOG], None),
+    REGRESS_OUT: ([NORMALIZE, LOG], None),
+    VARIABLE_GENES: ([NORMALIZE, LOG], None),
+    PCA: ([NORMALIZE, LOG, VARIABLE_GENES], None),
+    NEIGHBORS: ([NORMALIZE, LOG, VARIABLE_GENES], PCA),
+    CLUSTERS: ([NORMALIZE, LOG, VARIABLE_GENES, PCA], NEIGHBORS),
+    "sc.tl.umap": ([NORMALIZE, LOG, VARIABLE_GENES, PCA], NEIGHBORS),
+    "sc.tl.tsne": ([NORMALIZE, LOG, VARIABLE_GENES], PCA),
+    MARKERS: ([NORMALIZE, LOG, VARIABLE_GENES, CLUSTERS], None),
+}
+# What a setting that points a step at other values, or its result elsewhere, may be in one.
+PLAIN_SETTINGS = {"use_rep": ["X_pca"], "neighbors_key": ["neighbors"], "init_pos": ["spectral", "random"],
+                  "subset": [False], "inplace": [True], "mask_var": ["highly_variable"]}
+
+
+def _reads(rec: dict) -> bool:
+    return step_key(rec) in READS and bool(READS[step_key(rec)](rec["params"]))
+
+
+def _is_plain(history: list, first: int) -> bool:
+    """Whether the steps from `first` on give what a fresh analysis does when they run again as
+    they did: each is one of a plain analysis, and ran once and after what it needs."""
+    keys = [step_key(rec) for rec in history]
+    for i, (rec, key) in enumerate(zip(history, keys)):
+        if key not in PLAIN:
+            if i < first:
+                continue
+            return False
+        params = rec["params"]
+        not_later, needs = PLAIN[key]
+        if key == VARIABLE_GENES and not _reads(rec):  # of the counts
+            if i >= first:
+                return False
+            not_later = []
+        settings = [each for value in params.values() for each in (value if isinstance(value, list) else [value])]
+        if (rewritten(rec) != MATRIX or keys.count(key) > 1
+                or any(params.get(name) not in (None, "", *usual) for name, usual in PLAIN_SETTINGS.items())
+                or (key in (PCA, NEIGHBORS) and params.get("key_added"))
+                or (needs and needs not in keys[:i])
+                or any(later in not_later for later in keys[i:])
+                or any(column in settings for later in history[i + 1:] for column in later["structural_diff"].get("obs", []))):
+            return False
+    return True
+
 
 class Review(NamedTuple):
-    """`marked`: the ids of the entries that are wrong, each with the steps it ran without.
-    `plan`: what to repeat, in order; None when repeating steps can't put it right. `gone`: the
-    ids of the figures whose values a later step has changed since."""
-    marked: dict
-    plan: list | None
-    gone: set
+    history: list
+    idle: set       # the ids of the steps that did nothing
+    first: int      # the place of the first of them
+    start: int      # where the steps that have changed the values since begin,
+    end: int        # and where those of them that repeat the ones of the list end
+    done: bool
+    left: list | None  # the steps still to repeat; None to start anew
+    guessed: bool   # whether nothing says so of the first runs, only that they ran again
+
+    def replaced(self, key: str, until: int | None = None) -> bool:
+        """Whether a step has run again by `until`, in a file that was put right in another way
+        than by repeating the list, with no word of what its first runs did."""
+        return self.guessed and self.left is None and any(step_key(rec) == key for rec in self.history[self.start:until])
 
 
-def _is_step(rec: dict) -> bool:
-    return rec["status"] == "completed"
-
-
-def _draws_markers(rec: dict) -> bool:
-    return step_key(rec).startswith("sc.pl.rank_genes_groups_")
-
-
-def _shows_values(plot: dict) -> bool:
-    return plot["status"] in ("drawn", "invalidated") and (
-        _draws_markers(plot) or any(ref.startswith("X:") for ref in plot.get("references", [])))
-
-
-def _replaces(later: dict, rec: dict) -> bool:
-    """Whether `later` wrote everything `rec` did, so nothing of `rec` is left."""
-    if not (_is_step(later) and _is_step(rec) and step_key(later) == step_key(rec) and rewritten(later) == rewritten(rec)):
-        return False
-    wrote = later.get("structural_diff") or {}
-    return later["params"] == rec["params"] or all(
-        name in wrote.get(facet, []) for facet, names in (rec.get("structural_diff") or {}).items() for name in names)
-
-
-def _with_figures(history: list, plots: list) -> list:
-    """The steps, and among them the figures by when they were drawn."""
-    entries = list(history)
-    for plot in plots:
-        at = len(entries)
-        if plot.get("started_at"):
-            drawn = datetime.datetime.fromisoformat(plot["started_at"])
-            at = next((i for i, rec in enumerate(entries) if _is_step(rec) and rec.get("finished_at")
-                       and datetime.datetime.fromisoformat(rec["finished_at"]) > drawn), at)
-        entries.insert(at, plot)
-    return entries
-
-
-def _idle(rewriting: list, target: tuple) -> set:
-    """The ids of the steps that did nothing, of those that rewrite `target`."""
+def review(compute_history: list, target: tuple) -> Review | None:
+    """What came of the steps that left `target` as it was; None when none did."""
+    ran = [rec for rec in compute_history if rec["status"] == "completed"]
+    imports = [i for i, rec in enumerate(ran) if appstate.brings_matrix(rec)]
+    history = [rec for rec in ran[imports[-1] + 1 if imports else 0:] if rec["namespace"] not in ("io", "read")]
+    rewriting = [rec for rec in history if step_key(rec) in REWRITING_STEPS and rewritten(rec) == target]
     idle = {rec["id"] for rec in rewriting if appstate.left_unchanged(rec)}
     # A version from 1.10.0 on may have run them again, with nothing to say of the first runs.
     keys = [step_key(rec) for rec in rewriting]
     again = next((i for i, rec in enumerate(rewriting) if rec["id"] not in idle and keys[i] in keys[:i]), 0)
-    if target == MATRIX and all(rec["id"] in idle or (keys[i] not in rec["library_versions"] and keys[i] in keys[again:])
-                                for i, rec in enumerate(rewriting[:again])):
+    guessed = target == MATRIX and any(rec["id"] not in idle for rec in rewriting[:again]) and all(
+        rec["id"] in idle or (keys[i] not in rec["library_versions"] and keys[i] in keys[again:])
+        for i, rec in enumerate(rewriting[:again]))
+    if guessed:
         idle |= {rec["id"] for rec in rewriting[:again]}
-    return idle
-
-
-def review(app_state: dict, target: tuple) -> Review:
-    """Follow the history to what is left to repeat: each step that changes `target` where it
-    first ran, and each result where it last ran."""
-    history = [rec for rec in app_state.get("compute_history", []) if rec["status"] == "completed"]
-    imports = [i for i, rec in enumerate(history) if appstate.brings_matrix(rec)]
-    history = [rec for rec in history[imports[-1] + 1 if imports else 0:] if rec["namespace"] not in ("io", "read")]
-
-    def changes(rec):
-        return _is_step(rec) and step_key(rec) in REWRITING_STEPS and rewritten(rec) == target
-
-    def reads(rec):
-        return rewritten(rec) == target and (
-            not _is_step(rec) or (step_key(rec) in READS and READS[step_key(rec)](rec["params"])))
-
-    idle = _idle([rec for rec in history if changes(rec)], target)
     if not idle:
-        return Review({}, [], set())
-    history = _with_figures(history, [p for p in app_state.get("plots", []) if rewritten(p) == target and _shows_values(p)])
-    by_id = {rec["id"]: rec for rec in history}
+        return None
 
-    # The steps that did nothing, by name, and the entries made without them: each with its place.
-    waiting, wrong, marked = {}, {}, {}
-    gone, effective = set(), []
-    spoiled = begun = False
+    # Up to the first that has changed the values since, what is to be repeated; from there on,
+    # the repeating of it.
+    changed = {rec["id"] for rec in rewriting} - idle
+    first = next(i for i, rec in enumerate(history) if rec["id"] in idle)
+    start = next((i for i, rec in enumerate(history) if i > first and rec["id"] in changed), len(history))
+    since = history[start:]
+    steps = history[first:start] if target == MATRIX and _is_plain(history[:start], first) else None
+    repeated = 0
+    for step, rec in zip(steps or [], since):
+        if rec["id"] in idle or step_key(rec) != step_key(step) or rec["params"] != step["params"]:
+            break
+        repeated += 1
+    done = steps is not None and repeated == len(steps)
+    left = steps[repeated:] if steps is not None and (done or repeated == len(since)) else None
+    return Review(history, idle, first, start, start + repeated, done, left, guessed)
 
-    def follows(rec):
-        """PCA takes the genes last chosen, and a figure of markers those last found, so
-        neither is right before those are."""
-        needed = VARIABLE_GENES if step_key(rec) == PCA else MARKERS if _draws_markers(rec) else None
-        return next((w for w in reversed(wrong) if step_key(by_id[w]) == needed and reads(by_id[w])), None)
 
-    def place_of(rec_id):
-        other = follows(by_id[rec_id])
-        return wrong[other] + 0.5 if other and wrong[other] > wrong[rec_id] else wrong[rec_id]
+def _listed(steps: list) -> str:
+    *names, last = dict.fromkeys(step_key(rec) for rec in steps)
+    return f"{', '.join(names)} and {last}" if names else last
 
-    def waiting_before(place):
-        return [key for key, at in waiting.items() if at < place]
 
-    def replaced(rec_id):
-        ids = list(wrong)
-        return any(_replaces(by_id[later], by_id[rec_id]) for later in ids[ids.index(rec_id) + 1:])
+def _advice(left: list | None) -> str:
+    if not left:
+        return "To be sure of a right result, start a new analysis from the original data (New session, in the menu)."
+    steps = ", ".join(step_key(rec) for rec in left)
+    if len(left) == 1:
+        return f"Run {steps} again, with the same settings and before anything else."
+    return f"Run these again, with the same settings, in this order and with nothing in between: {steps}."
 
-    for at, rec in enumerate(history):
-        key, rec_id = step_key(rec), rec["id"]
-        if changes(rec):
-            if rec_id in idle:
-                if key not in effective:
-                    waiting.setdefault(key, at)
-                continue
-            place = waiting.get(key, math.inf)
-            if key == "sc.pp.normalize_total" and effective[-1:] == [key]:
-                continue
-            # Normalizing starts over from the raw values, so an earlier centering is moot.
-            if key not in CENTERING_STEPS and key not in effective:
-                for step in CENTERING_STEPS.intersection(waiting_before(place)):
-                    del waiting[step]
-            spoiled = spoiled or bool(waiting_before(place))
-            if spoiled:
-                wrong[rec_id], marked[rec_id] = at, list(waiting)
-                continue
-            begun = begun or key in waiting
-            waiting.pop(key, None)
-            gone |= {w for w in wrong if reads(by_id[w]) and place_of(w) < place}
-            effective.append(key)
-            continue
 
-        is_read = reads(rec)
-        # What is made from other results is repeated with them, though nothing tells that it's wrong.
-        if not is_read and (target != MATRIX or rewritten(rec) != MATRIX or not (waiting or wrong)):
-            continue
-        earlier = [w for w in wrong if _replaces(rec, by_id[w])]
-        place = wrong[earlier[-1]] if earlier and earlier[-1] not in gone else math.inf
-        missing = waiting_before(place)
-        if not spoiled and not missing and not follows(rec) and (
-                is_read or all(w in earlier or place_of(w) > place for w in wrong)):
-            for w in earlier:
-                del wrong[w]
-                marked.pop(w, None)
-                gone.discard(w)
-            continue
-        # Once some have been repeated, one that ran too early keeps its place.
-        wrong[rec_id] = place if begun and place < math.inf else at
-        if is_read:
-            marked[rec_id] = list(waiting) if spoiled else missing
+def _text(target: tuple, what: str, advice: str) -> str:
+    if target != MATRIX:
+        return (f"{what} Versions 1.23.0 and earlier could record such steps as completed without changing the layer "
+                f"or embedding. {advice}")
+    return (f"{what} Versions 1.9.0 and earlier recorded such steps as completed without changing the data. {advice} "
+            "If the raw values were put back on purpose, nothing is wrong.")
 
-    marked |= {rec_id: [] for rec_id in idle if step_key(by_id[rec_id]) in waiting}
-    left = [w for w in wrong if w not in gone and not replaced(w)]
-    stuck = (spoiled or any(_is_step(by_id[w]) and not replaced(w) for w in gone)
-             or any(len(waiting_before(place_of(w))) > len(waiting_before(wrong[w])) for w in left if step_key(by_id[w]) == PCA))
-    places = [(at, history[at]) for at in waiting.values()] + [(place_of(w), by_id[w]) for w in left]
-    return Review(marked, None if stuck else [rec for _, rec in sorted(places, key=lambda each: each[0])], gone)
+
+def _without(target: tuple, steps: list, verb: str) -> str:
+    if target != MATRIX:
+        return f"This may {verb} “{target[1]}” without {_listed(steps)}, which ran before it but did nothing."
+    return f"This may {verb} raw values: {_listed(steps)} ran before it, but may have done nothing."
+
+
+def step_fault(rec: dict, compute_history: list) -> str | None:
+    """What to know about a step that may have left what it rewrites as it was, or that may have
+    read it so; None when nothing."""
+    target = rewritten(rec)
+    found = review(compute_history, target) if step_key(rec) in REWRITING_STEPS or _reads(rec) else None
+    at = next((i for i, step in enumerate(found.history) if step["id"] == rec["id"]), -1) if found else -1
+    if at < 0 or found.done or at < found.first or found.start <= at < found.end or found.replaced(step_key(rec)):
+        return None
+    if rec["id"] in found.idle:
+        what = "This may have done nothing." if target == MATRIX else f"This did nothing to “{target[1]}”."
+    else:
+        what = _without(target, [step for step in found.history[:at] if step["id"] in found.idle], "have read")
+    return _text(target, what, _advice(found.left))
+
+
+def figure_fault(plot: dict, compute_history: list) -> str | None:
+    """The same for a figure that shows those values."""
+    if plot["status"] not in ("drawn", "invalidated") or not (
+            step_key(plot).startswith("sc.pl.rank_genes_groups_") or any(ref.startswith("X:") for ref in plot.get("references", []))):
+        return None
+    target = rewritten(plot)
+    found = review(compute_history, target)
+    if found is None:
+        return None
+    # As the steps stood when it was drawn.
+    at = len(found.history)
+    if plot.get("started_at"):
+        drawn = datetime.datetime.fromisoformat(plot["started_at"])
+        at = next((i for i, rec in enumerate(found.history) if rec.get("finished_at")
+                   and datetime.datetime.fromisoformat(rec["finished_at"]) > drawn), at)
+    if at <= found.first or (found.done and at >= found.end) or all(
+            found.replaced(step_key(rec), at) for rec in found.history if rec["id"] in found.idle):
+        return None
+    # Drawn again, it would show what a later step has made of the values.
+    changed = any(step_key(rec) in REWRITING_STEPS and rewritten(rec) == target
+                  for i, rec in enumerate(found.history) if i >= at and not found.start <= i < found.end)
+    if changed or (not found.done and not found.left):
+        advice = _advice(None)
+    else:
+        advice = "Draw this again." if found.done else f"{_advice(found.left)} Then draw this again."
+    return _text(target, _without(target, [rec for rec in found.history[:at] if rec["id"] in found.idle], "show"), advice)

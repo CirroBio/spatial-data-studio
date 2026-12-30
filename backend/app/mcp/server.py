@@ -35,7 +35,7 @@ from ..config import config, data_roots
 from ..persistence.working_files import LostWorkingFiles
 from ..registry.introspect import REGISTRY
 from ..registry.reader_paths import reader_namespace
-from ..sessions import appstate, redo, save_request
+from ..sessions import redo, save_request
 from ..sessions.session import (TERMINAL_JOB_STATUSES, SessionLockedError,
                                 SessionNotFoundError, SessionReadOnlyError)
 from ..transport import tables
@@ -163,39 +163,12 @@ def _log_tail(sess, job_id: str) -> str | None:
     return log[-LOG_TAIL_CHARS:]
 
 
-def _unchanged_warning(rec: dict, app_state: dict) -> str | None:
-    """What the app says of a step that may have left what it rewrites as it was, or of a
-    result or figure made without that step."""
-    target = appstate.rewritten(rec)
-    found = redo.review(app_state, target)
-    if rec["id"] not in found.marked:
-        return None
-    facet, name = target
-    where, may = (f"{facet}[{name!r}]", "") if name else ("X", "may have ")
-    without = found.marked[rec["id"]]
-    if rec["status"] == "completed" and appstate.step_key(rec) in appstate.REWRITING_STEPS and not without:
-        what = f"This step {may or 'has '}left {where} as it was, though it is recorded as completed"
-    elif without:
-        what = f"This {may or 'has '}used {where} without {', '.join(without)}, recorded as completed before it"
-    else:
-        what = "This may have used variable genes or markers that were computed from raw values"
-    if rec["id"] in found.gone and rec["status"] != "completed":
-        again = "a later step has changed the values since, so drawing it again shows the values as they are now"
-    elif found.plan is None:
-        again = "running steps again here can't put this right: start a new analysis from the original data"
-    else:
-        steps = ", ".join(f"{appstate.step_key(step)} ({step['id']})" for step in found.plan)
-        again = f"run these again, in this order: {steps}{', then the steps that used their results' if name else ''}"
-    return (f"{what}: releases up to {'1.23.0' if name else '1.9.0'} did that. Tell the user, and {again}, "
-            "unless the raw values were put back on purpose.")
-
-
-def _with_warning(rec: dict, app_state: dict, adata) -> dict:
+def _with_warning(rec: dict, history: list, adata) -> dict:
     """`rec`, with what the app tells a person who opens it: that what it computed, or what
     its plot shows, was made by a release whose method was wrong for it."""
-    unchanged = _unchanged_warning(rec, app_state)
+    unchanged = (redo.step_fault if rec["status"] == "completed" else redo.figure_fault)(rec, history)
     if unchanged:
-        return {**rec, "warning": unchanged}
+        return {**rec, "warning": f"Tell the user: {unchanged}"}
     fn = REGISTRY.get(f"{rec['namespace']}.{rec['function']}")
     if fn is None or not fn.revision or adata is None:
         return rec
@@ -209,7 +182,7 @@ def _with_warning(rec: dict, app_state: dict, adata) -> dict:
             default = next(p.schema["default"] for p in plotted.params if p.name == "key_added")
             return made["params"].get("key_added") or default
 
-        runs = [h for h in app_state["compute_history"] if f"{h['namespace']}.{h['function']}" == plotted.key
+        runs = [h for h in history if f"{h['namespace']}.{h['function']}" == plotted.key
                 and h["status"] == "completed" and result_key(h) == result_key(rec)]
         # An earlier release's figure can be of any of them; a redrawn one is of the last.
         if fn.key in rec["library_versions"]:
@@ -227,12 +200,11 @@ def _record(sess, job_id: str) -> dict | None:
     rec = sess.find_record(job_id)
     if rec is None:
         return None
-    return _with_warning({k: v for k, v in rec.items() if k != "_log"}, _app_state(sess), _table(sess))
+    return _with_warning({k: v for k, v in rec.items() if k != "_log"}, _history(sess), _table(sess))
 
 
-def _app_state(sess) -> dict:
-    """The records as they stand: a job may add one while they are read."""
-    return {kind: list(sess.app_state.get(kind, [])) for kind in ("compute_history", "plots")}
+def _history(sess) -> list:
+    return list(sess.app_state.get("compute_history", []))
 
 
 def _table(sess):
@@ -240,7 +212,8 @@ def _table(sess):
 
 
 def _entries(sess, app_state: dict, kind: str) -> list:
-    return [_with_warning(rec, app_state, _table(sess)) for rec in app_state.get(kind, [])]
+    history = app_state.get("compute_history", [])
+    return [_with_warning(rec, history, _table(sess)) for rec in app_state.get(kind, [])]
 
 
 def _job_report(sess, job_id: str, status: str) -> dict:
@@ -646,7 +619,7 @@ async def view_plot(plot_id: str, session_id: str | None = None,
                          % rec.get("status"))
     caption = {"plot_id": plot_id, "function": f"{rec['namespace']}.{rec['function']}",
                "params": rec.get("params", {}), "status": rec.get("status")}
-    warning = _with_warning(rec, _app_state(sess), _table(sess)).get("warning")
+    warning = _with_warning(rec, _history(sess), _table(sess)).get("warning")
     if warning:
         caption["warning"] = warning
     return [Image(data=png, format="png"), _meta_block(caption)]
