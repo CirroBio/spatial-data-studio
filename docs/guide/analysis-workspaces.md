@@ -273,7 +273,7 @@ values can, when you open the file: whole numbers, as raw counts are, or nothing
 after a `scale` or `regress_out`. So raw counts that were put back on purpose are marked too,
 and then nothing is wrong. And a normalization of values that already weren't whole numbers,
 or one followed in a later version by a step that changed the data, is not marked: if version
-1.9.0 or earlier made the file, run it again to be sure.
+1.9.0 or earlier made the file, start a new analysis from the original data to be sure.
 
 ## Save checkpoints and snapshots
 
