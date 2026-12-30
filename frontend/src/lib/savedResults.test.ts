@@ -234,12 +234,13 @@ describe('a step that may have left the expression matrix as it was', () => {
     const gene = { namespace: 'pl', function: 'spatial_scatter', references: ['X:EPCAM'] };
     const dots = { namespace: 'sc.pl', function: 'rank_genes_groups_dotplot' };
     const ofFigure = (plot: PlotEntry, ...steps: HistEntry[]) => matrixPlotFault(plot, { ...history(...steps), plots: [plot] }, null);
-    for (const kind of [gene, dots]) {
+    for (const [kind, first, then] of [[gene, 'Draw', 'draw'], [dots, 'Run sc\\.tl\\.dendrogram for the same groups and draw', 'run sc\\.tl\\.dendrogram for the same groups and draw'],
+      [{ ...dots, params: { dendrogram: false } }, 'Draw', 'draw']] as const) {
       const early = figure(3, kind);
-      expect(ofFigure(early, ...old)).toMatch(/may show raw values.*nothing in between: sc\.pp\.normalize_total, sc\.pp\.log1p, sc\.tl\.rank_genes_groups\. Then draw this again\./);
-      expect(ofFigure(early, ...old, ...redone)).toMatch(/Run sc\.tl\.rank_genes_groups again, .* Then draw this again\./);
-      expect(ofFigure(figure(6, kind), ...old, ...redone)).toMatch(/Then draw this again\./);
-      expect(ofFigure(early, ...old, ...redone, at(now(markers), 6))).toMatch(/changing the data\. Draw this again\./);
+      expect(ofFigure(early, ...old)).toMatch(new RegExp(`may show raw values.*nothing in between: sc\\.pp\\.normalize_total, sc\\.pp\\.log1p, sc\\.tl\\.rank_genes_groups\\. Then ${then} this again\\.`));
+      expect(ofFigure(early, ...old, ...redone)).toMatch(new RegExp(`Run sc\\.tl\\.rank_genes_groups again, .* Then ${then} this again\\.`));
+      expect(ofFigure(figure(6, kind), ...old, ...redone)).toMatch(new RegExp(`Then ${then} this again\\.`));
+      expect(ofFigure(early, ...old, ...redone, at(now(markers), 6))).toMatch(new RegExp(`changing the data\\. ${first} this again\\.`));
       expect(ofFigure(figure(7, kind), ...old, ...redone, at(now(markers), 6))).toBeNull();
       expect(ofFigure(early, at(read, 0), at(now(markers), 2))).toBeNull();
       // Drawn again, it would show values scaled since.
@@ -378,7 +379,9 @@ describe('every history', { timeout: 60_000 }, () => {
       const state = history(...entries);
       const texts = entries.map((h) => matrixFault(h, state, null));
       if (entries.length < LONGEST) {
-        texts.push(...entries.map((_, i) => matrixPlotFault(drawn({ started_at: `2026-12-30T10:0${i}:30+00:00`, references: ['X:EPCAM'] }), state, null)));
+        for (const figure of [{ references: ['X:EPCAM'] }, { namespace: 'sc.pl', function: 'rank_genes_groups_dotplot' }]) {
+          texts.push(...entries.map((_, i) => matrixPlotFault(drawn({ started_at: `2026-12-30T10:0${i}:30+00:00`, ...figure }), state, null)));
+        }
       }
       said.update(`${text} ${texts.map((each) => each ?? '').join('|')}\n`);
       count += 1;

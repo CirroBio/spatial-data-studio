@@ -262,7 +262,8 @@ details say what to do:
   genes, PCA, neighbors, clusters, marker genes. **Re-run** on a step keeps its settings. The list
   shortens as you go, and the marks stay until its last step has run. Neighbors, clusters and maps
   carry no mark of their own, so go by the list. If you run anything else on the way, or change a
-  setting, the details say to start a new analysis instead.
+  setting, the details say to start a new analysis instead. Draw the figures again last. One of
+  marker genes needs `sc.tl.dendrogram` first, since it keeps the order of the old groups.
 - **Start a new analysis from the original data**, with **New session** in the menu, for any other
   history: one in which a step ran twice or in another order, that worked on a layer or an
   embedding, or that has other kinds of steps after the first that did nothing.

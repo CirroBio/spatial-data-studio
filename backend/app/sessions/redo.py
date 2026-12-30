@@ -189,8 +189,9 @@ def step_fault(rec: dict, compute_history: list) -> str | None:
 
 def figure_fault(plot: dict, compute_history: list) -> str | None:
     """The same for a figure that shows those values."""
+    draws_markers = step_key(plot).startswith("sc.pl.rank_genes_groups_")
     if plot["status"] not in ("drawn", "invalidated") or not (
-            step_key(plot).startswith("sc.pl.rank_genes_groups_") or any(ref.startswith("X:") for ref in plot.get("references", []))):
+            draws_markers or any(ref.startswith("X:") for ref in plot.get("references", []))):
         return None
     target = rewritten(plot)
     found = review(compute_history, target)
@@ -211,5 +212,8 @@ def figure_fault(plot: dict, compute_history: list) -> str | None:
     if changed or (not found.done and not found.left):
         advice = _advice(None)
     else:
-        advice = "Draw this again." if found.done else f"{_advice(found.left)} Then draw this again."
+        # The first drawing left the tree it orders the groups by, which fits those of then.
+        tree = draws_markers and plot["params"].get("dendrogram") is not False
+        draw = f"{'run sc.tl.dendrogram for the same groups and ' if tree else ''}draw this again."
+        advice = f"{draw[0].upper()}{draw[1:]}" if found.done else f"{_advice(found.left)} Then {draw}"
     return _text(target, _without(target, [rec for rec in found.history[:at] if rec["id"] in found.idle], "show"), advice)

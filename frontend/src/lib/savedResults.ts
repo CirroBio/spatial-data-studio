@@ -129,6 +129,8 @@ const PLAIN_SETTINGS: Record<string, unknown[]> = {
   use_rep: ['X_pca'], neighbors_key: ['neighbors'], init_pos: ['spectral', 'random'], subset: [false], inplace: [true], mask_var: ['highly_variable'],
 };
 
+const drawsMarkers = (e: Entry) => keyOf(e).startsWith('sc.pl.rank_genes_groups_');
+
 const MATRIX = 'X';
 // What an entry reads or rewrites: the matrix, or the `<facet>:<name>` of a layer or an embedding.
 const targetOf = ({ params }: Entry) => (params.layer ? `layers:${params.layer}` : params.obsm ? `obsm:${params.obsm}` : MATRIX);
@@ -251,7 +253,7 @@ export function matrixFault(h: HistEntry, state: AppState, values: MatrixValues 
 
 /** The same for a figure that shows those values. */
 export function matrixPlotFault(plot: PlotEntry, state: AppState, values: MatrixValues | null): string | null {
-  if (!['drawn', 'invalidated'].includes(plot.status) || !(keyOf(plot).startsWith('sc.pl.rank_genes_groups_') || plot.references.some((ref) => ref.startsWith('X:')))) return null;
+  if (!['drawn', 'invalidated'].includes(plot.status) || !(drawsMarkers(plot) || plot.references.some((ref) => ref.startsWith('X:')))) return null;
   const target = targetOf(plot);
   const found = review(state, values, target);
   if (!found) return null;
@@ -263,6 +265,8 @@ export function matrixPlotFault(plot: PlotEntry, state: AppState, values: Matrix
   if (at <= found.from || (found.done && at >= end) || [...idle].every((h) => found.replaced(h, at))) return null;
   // Drawn again, it would show what a later step has made of the values.
   const changed = history.some((h, i) => i >= at && (i < start || i >= end) && rewrites(h) && targetOf(h) === target);
-  const redraw = found.done ? 'Draw this again.' : `${advice(found.left)} Then draw this again.`;
+  // The first drawing left the tree it orders the groups by, which fits those of then.
+  const draw = drawsMarkers(plot) && plot.params.dendrogram !== false ? 'run sc.tl.dendrogram for the same groups and draw this again.' : 'draw this again.';
+  const redraw = found.done ? draw[0].toUpperCase() + draw.slice(1) : `${advice(found.left)} Then ${draw}`;
   return `${without(target, history.slice(0, at).filter((step) => idle.has(step)), 'show')} ${recordedBy(target)} ${changed || !found.left ? advice(null) : redraw}${onPurpose(target)}`;
 }

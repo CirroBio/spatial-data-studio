@@ -3224,8 +3224,10 @@ def run_redo_rules_check():
         history = redo_history(text)
         faults = [redo.step_fault(rec, history) for rec in history]
         if len(history) < 4:
-            faults += [redo.figure_fault({"namespace": "pl", "function": "spatial_scatter", "params": {}, "status": "drawn", "references": ["X:EPCAM"],
-                                          "started_at": f"2026-12-30T10:0{i}:30+00:00"}, history) for i in range(len(history))]
+            faults += [redo.figure_fault({"namespace": namespace, "function": name, "params": {}, "status": "drawn", "references": refs,
+                                          "started_at": f"2026-12-30T10:0{i}:30+00:00"}, history)
+                       for namespace, name, refs in (("pl", "spatial_scatter", ["X:EPCAM"]), ("sc.pl", "rank_genes_groups_dotplot", []))
+                       for i in range(len(history))]
         said.update(f"{text} {'|'.join(fault or '' for fault in faults)}\n".encode())
         count += 1
     found = {"count": count, "sha256": said.hexdigest()}
