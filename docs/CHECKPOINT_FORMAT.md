@@ -169,7 +169,7 @@ an append-only audit log, never rewritten in place except for `status`.
 | `function` | string | yes | dotted function name within the namespace |
 | `params` | object | yes | the exact kwargs the function was called with |
 | `status` | enum | yes | `pending` \| `queued` \| `running` \| `completed` \| `failed` |
-| `library_versions` | object (string→string) | yes | library name → version, stamped once at creation (e.g. `{"squidpy":"1.8.2"}`), and for a function whose results a fix has changed, its key → the revision that ran, stamped at each run (e.g. `{"custom.pseudobulk_deseq2":"2"}`; absent before the fix) |
+| `library_versions` | object (string→string) | yes | library name → version, stamped once at creation (e.g. `{"squidpy":"1.8.2"}`), and for a function whose results a fix has changed, its key → the revision that ran, stamped at each run (e.g. `{"custom.pseudobulk_deseq2":"2"}`; absent before the fix). `sc.pp.normalize_total`, `log1p`, `scale` and `regress_out` have `"1"` this way; `"0"` on one is not a run but a note, made when an older file was opened, that the step may have left `X` as it was (releases up to 1.9.0 did), which the values can't tell once a later step has changed `X` |
 | `structural_diff` | object | yes | `{facet: [changed names]}` — see below; `{}` until the step completes |
 | `started_at` | string (ISO-8601) | no | present once `status` first becomes `running` |
 | `finished_at` | string (ISO-8601) | no | present once `status` becomes `completed`; **absent on `failed`** |

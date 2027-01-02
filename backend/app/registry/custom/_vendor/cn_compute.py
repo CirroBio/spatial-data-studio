@@ -286,11 +286,16 @@ def cluster_neighborhoods(
         have if every copy linked to every copy of its neighbor), and every cell
         takes its vector's label. Without ties this is the cell-level graph.
 
+        Few cell types leave few distinct vectors (two types, W + 1 of them), and
+        `n_neighbors` of those would link nearly every one to every other, so no
+        vector is linked to more than a fifth of them.
+
     Parameters
     ----------
     composition   (n_cells, n_types) window compositions.
     resolution    Leiden resolution; higher yields more, smaller neighborhoods.
-    n_neighbors   neighborhood size of the kNN graph built over compositions.
+    n_neighbors   neighborhood size of the kNN graph built over compositions; at
+                  most a fifth of the distinct ones.
     random_state  seed for reproducible cluster assignments.
     n_iterations  Leiden refinement iterations over the graph.
 
@@ -316,7 +321,7 @@ def cluster_neighborhoods(
 
     graph = kneighbors_graph(                               # graph = binary kNN graph over distinct compositions
         unique,
-        n_neighbors=min(n_neighbors, m - 1),               # cap for inputs smaller than the graph size
+        n_neighbors=min(n_neighbors, max(2, -(-m // 5)), m - 1),  # at most a fifth (rounded up) of them
         mode="connectivity",                               # unweighted: many vectors tie on distance
         include_self=False,
     )

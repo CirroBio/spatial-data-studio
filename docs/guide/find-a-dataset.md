@@ -196,10 +196,12 @@ kept in the page's address, so a reload, Back or a shared link shows the same li
 ## Link to a dataset in a project
 
 To send someone to one dataset of a project, name the project and the dataset in the
-link. For a Cirro project, name your Cirro too (`sinclair` here):
+link. For a Cirro project, name your Cirro too, by the first part of its address
+(`acme` for acme.cirro.bio). Someone whose browser hasn't opened that Cirro before
+sees its address and presses **Log in** first:
 
 ```
-https://spatial-studio.apps.cirro.bio/?tenant=sinclair&project=<project id>&section=item&dataset=<dataset id>
+https://spatial-studio.apps.cirro.bio/?tenant=acme&project=<project id>&section=item&dataset=<dataset id>
 ```
 
 When the dataset holds one item, the link opens it. When it holds several, the link opens
@@ -213,7 +215,7 @@ when a project has it saved there. Start from the app's own link in the gallery,
 the dataset and its project after it:
 
 ```
-https://gallery.apps.cirro.bio/#/launch/sinclair/<app's project id>/<app's dataset id>?project=<project id>&section=item&dataset=<dataset id>
+https://gallery.apps.cirro.bio/#/launch/acme/<app's project id>/<app's dataset id>?project=<project id>&section=item&dataset=<dataset id>
 ```
 
 The gallery asks before the app reads a project other than the one it is saved in.

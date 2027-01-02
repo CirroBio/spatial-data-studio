@@ -29,7 +29,7 @@ function Frame({ children }: { children: ReactNode }) {
 }
 
 // The user names their Cirro: the box suggests listed tenants once SUGGEST_AFTER
-// characters are typed, and takes any Cirro's address.
+// characters are typed, and takes any Cirro's address or its first part.
 function SignIn({ tenants, unknownFromUrl }: { tenants: Tenant[]; unknownFromUrl?: string }) {
   const [text, setText] = useState(() => lastTenant(tenants)?.name ?? '');
   // The suggestion list opens on typing and closes on a pick, Escape or leaving the box.
@@ -70,7 +70,7 @@ function SignIn({ tenants, unknownFromUrl }: { tenants: Tenant[]; unknownFromUrl
       <h2>Log In (Cirro)</h2>
       {unknownFromUrl && (
         <p role="alert" className="notice notice-warning">
-          The link named <code>{unknownFromUrl}</code>, which this site doesn't connect to.
+          The link named <code>{unknownFromUrl}</code>, which isn't a Cirro address this site opens from a link. If your organization uses it, type it here.
         </p>
       )}
       <div className="popover start-tenant">
@@ -91,7 +91,7 @@ function SignIn({ tenants, unknownFromUrl }: { tenants: Tenant[]; unknownFromUrl
             }}
             onKeyDown={onKey}
             onBlur={() => setOpen(false)}
-            placeholder="Its name or address"
+            placeholder="The first part of its address, such as acme"
             autoComplete="off"
             spellCheck={false}
             autoFocus
@@ -120,7 +120,7 @@ function SignIn({ tenants, unknownFromUrl }: { tenants: Tenant[]; unknownFromUrl
           </ul>
         )}
       </div>
-      {typed && !choice && !suggestions.length && <p className="muted">Pick a suggestion, or type the address you use for Cirro, such as cirro.example.org.</p>}
+      {typed && !choice && !suggestions.length && <p className="muted">Type the first part of the address you use for Cirro, such as acme for acme.cirro.bio.</p>}
       <p className="muted">You'll sign in on Cirro's own page, which shows what this app may do.</p>
       <button type="submit" className="button button-primary" disabled={!choice}>{choice ? `Log in to ${choice.name}` : 'Log in'}</button>
       <button type="button" className="link-button" onClick={showHome}>← Back to the public projects</button>
@@ -136,12 +136,12 @@ export function SignInStart({ tenants, unknownFromUrl }: { tenants: Tenant[]; un
   );
 }
 
-export function SignInPage({ tenantName, onSignIn }: { tenantName: string; onSignIn: () => void }) {
+export function SignInPage({ tenantName, reason, onSignIn }: { tenantName: string; reason: string; onSignIn: () => void }) {
   return (
     <Frame>
       <div className="card start-card">
         <h2>Log in to {tenantName}</h2>
-        <p className="muted">Your session has ended, or this tab hasn't signed in yet.</p>
+        <p className="muted">{reason}</p>
         <div className="button-row">
           <button type="button" className="button button-primary" onClick={onSignIn}>Log in</button>
           <button type="button" className="button" onClick={showHome}>Public projects</button>

@@ -178,7 +178,8 @@ export default function NewSessionDialog({ onClose, onCreated }: Props) {
         message: loadProgress.hash_check.message,
       });
     }
-    const session = pendingSession;
+    // Its row as it stands: the load may have given it the name saved in the file.
+    const session = useAppStore.getState().sessions.find((s) => s.id === pendingSession.id) ?? pendingSession;
     clearLoadState();
     onCreated(session);
   }, [loadProgress, loadId, pendingSession, mode]);

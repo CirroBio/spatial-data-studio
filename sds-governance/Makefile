@@ -21,8 +21,8 @@ static:
 # output and the PASS banner below read as "everything enforced" — R5's fixture-dependent
 # half and R6/R7 skip by design (see config.SYNTH_FIXTURE), and that has to be legible.
 tests:
-	@echo "── invariants + contracts (R3, R5-R10, R13) ──"
-	@cd $(CHECKS) && $(PYTHON) -m pytest -q -rs -p no:cacheprovider test_invariants.py test_contracts.py
+	@echo "── invariants + contracts (R3, R5-R10, R13, R15) ──"
+	@cd $(CHECKS) && $(PYTHON) -m pytest -q -rs -p no:cacheprovider test_invariants.py test_contracts.py test_scan_licenses.py
 
 licenses:
 	@echo "── licenses + SBOM (R15) ──"

@@ -3075,8 +3075,40 @@ def run_gene_plot_invalidation_flow(client):
     assert st["data_versions"].get("X:"), "scale reported no X: change to invalidate against"
     status = next(p["status"] for p in st["app_state"]["plots"] if p["id"] == plot["id"])
     assert status == "invalidated", f"gene plot left {status} after X: changed"
+
+    # A figure of genes read from a layer goes by the layer.
+    from app.deps import MANAGER
+    sess = MANAGER.get(sid)
+    of_layer = {"id": "of-layer", "status": "drawn", "references": ["X:Sox17"], "params": {"layer": "counts"}}
+    sess.app_state["plots"].append(of_layer)
+    assert sess._invalidate_plots(["layers:other"]) == [] and of_layer["status"] == "drawn"
+    assert sess._invalidate_plots(["layers:counts"]) == ["of-layer"] and of_layer["status"] == "invalidated"
     assert client.delete(f"/api/sessions/{sid}").status_code == 200
     print("[ok] a changed X: invalidated a plot drawn from a gene")
+
+
+def run_layer_writeback_check():
+    """A step told to rewrite a layer, or an embedding, does so in place, where no array
+    changes identity: it must still count as changed, or the result stays in the child."""
+    import anndata
+    import numpy as np
+    import scanpy as sc
+    from scipy import sparse
+    from app.registry.base import diff, keyset
+
+    counts = np.random.default_rng(0).poisson(2, (40, 12)).astype("float32")
+    adata = anndata.AnnData(sparse.csr_matrix(counts), layers={"counts": sparse.csr_matrix(counts), "dense": counts.copy()},
+                            obsm={"embedding": counts.copy()})
+    for target in ({"layer": "counts"}, {"layer": "dense"}, {"obsm": "embedding"}):
+        before = keyset(adata, None)
+        sc.pp.log1p(adata, **target)
+        [(facet, name)] = target.items()
+        facet = "layers" if facet == "layer" else facet
+        changed, fields = diff(before, keyset(adata, None))
+        assert changed.get(facet) == [name], f"log1p of {target} went unnoticed: {changed}"
+        assert f"{facet}:{name}" in fields, fields
+        assert "X" not in changed, changed
+    print("[ok] a layer or an embedding rewritten in place counts as changed")
 
 
 def run_x_writeback_flow(client):
@@ -3124,6 +3156,236 @@ def run_x_writeback_flow(client):
     for s in (rid, sid):
         assert client.delete(f"/api/sessions/{s}").status_code == 200
     print("[ok] the transformed X survived a save and reload")
+
+
+REDO_STEPS = {"n": "sc.pp.normalize_total", "l": "sc.pp.log1p", "s": "sc.pp.scale", "h": "sc.pp.highly_variable_genes",
+              "p": "sc.pp.pca", "k": "sc.pp.neighbors", "c": "custom.leiden", "m": "sc.tl.rank_genes_groups"}
+
+
+def redo_history(text):
+    """The records of the steps `text` names, as frontend/src/lib/savedResults.test.ts spells
+    them: in small letters what an old release ran, whose n, l and s did nothing (with `?`
+    before them, nothing says so), and in capitals what this one ran."""
+    from app.sessions import appstate
+
+    history = []
+    for i, letter in enumerate(text.removeprefix("?")):
+        key = REDO_STEPS[letter.lower()]
+        namespace, _, name = key.rpartition(".")
+        said = letter in "nlsNLS" and not (text.startswith("?") and letter.islower())
+        history.append({
+            "id": str(i), "namespace": namespace, "function": name, "params": {}, "status": "completed", "structural_diff": {},
+            "finished_at": f"2026-12-30T10:0{i}:00+00:00",
+            "library_versions": {key: appstate.MATRIX_UNCHANGED if letter.islower() else appstate.REWRITING_REVISION} if said else {}})
+    return history
+
+
+def run_redo_rules_check():
+    """The assistant is told the same as a person, for every history of up to four steps and
+    every order of steps that each run once: the digest is that of the frontend's rules, whose
+    test has what they come to."""
+    import hashlib
+    import itertools
+    from app.sessions import appstate, redo
+
+    def histories(length, text="", new=False):
+        if text:
+            yield text
+        for letter in REDO_STEPS if length else "":
+            if letter not in "nls":
+                yield from histories(length - 1, text + letter, new)
+            else:
+                if not new:
+                    yield from histories(length - 1, text + letter)
+                yield from histories(length - 1, text + letter.upper(), True)
+
+    def orders(text=""):
+        if len(text) > 4:
+            yield text
+        for letter in REDO_STEPS:
+            if letter not in text:
+                yield from orders(text + letter)
+
+    with open(os.path.join(_REPO_ROOT, "frontend", "src", "lib", "savedResults.cases.json")) as f:
+        cases = json.load(f)
+    for case in cases["readers"]:
+        reads = redo.READS.get(case["step"], lambda params: False)(case["params"])
+        assert bool(reads) == case["reads"], case
+    for case in cases["settings"]:
+        usual = redo_history("nlhpkc")
+        namespace, _, name = case["step"].rpartition(".")
+        step = {**usual[-1], "id": "it", "namespace": namespace, "function": name, "params": case["params"],
+                "library_versions": {case["step"]: appstate.MATRIX_UNCHANGED}}
+        at = next((i for i, rec in enumerate(usual) if (rec["namespace"], rec["function"]) == (namespace, name)), len(usual))
+        usual[at:at + 1] = [step]
+        assert ("start a new analysis" not in redo.step_fault(usual[0], usual)) == case["plain"], case
+    count, said = 0, hashlib.sha256()
+    for text in itertools.chain(histories(4), (f"?{text}" for text in histories(4)), orders()):
+        history = redo_history(text)
+        faults = [redo.step_fault(rec, history) for rec in history]
+        if len(history) < 4:
+            faults += [redo.figure_fault({"namespace": namespace, "function": name, "params": {}, "status": "drawn", "references": refs,
+                                          "started_at": f"2026-12-30T10:0{i}:30+00:00"}, history)
+                       for namespace, name, refs in (("pl", "spatial_scatter", ["X:EPCAM"]), ("sc.pl", "rank_genes_groups_dotplot", []))
+                       for i in range(len(history))]
+        said.update(f"{text} {'|'.join(fault or '' for fault in faults)}\n".encode())
+        count += 1
+    found = {"count": count, "sha256": said.hexdigest()}
+    assert found == cases["histories"], f"the app and the assistant say different things: {found}"
+    print(f"[ok] the assistant says the same of a history as the app ({count} histories)")
+
+
+def run_redo_results_check():
+    """Repeating the steps it says to, over what the old ones left behind, gives every result
+    that a fresh analysis does, clusters and maps too."""
+    import anndata
+    import numpy as np
+    import pandas as pd
+    import scanpy as sc
+    from scipy import sparse
+    from app.registry.custom._leiden import leiden_labels
+    from app.sessions import redo
+
+    rng = np.random.default_rng(0)
+    kind = rng.integers(0, 3, 300)
+    rates = rng.gamma(1.0, 1.0, 80) * np.where(np.arange(80) % 3 == kind[:, None], 3.0, 1.0)
+    counts = sparse.csr_matrix(rng.poisson(rates * rng.uniform(0.5, 2.0, (300, 1))).astype("float32"))
+    raw = anndata.AnnData(counts, obs=pd.DataFrame({"kind": pd.Categorical(kind.astype(str))}, index=[f"c{i}" for i in range(300)]),
+                          var=pd.DataFrame(index=[f"g{i}" for i in range(80)]))
+    params = {"h": {"n_top_genes": 30}, "p": {"n_comps": 10}, "k": {"n_neighbors": 10}, "m": {"groupby": "leiden"}}
+
+    def run(adata, text):
+        for letter in text:
+            if letter == "c":
+                adata.obs["leiden"] = leiden_labels(adata.obsp["connectivities"], resolution=1.0, random_state=0, n_iterations=2)
+                continue
+            X = adata.X.copy()
+            _, namespace, name = REDO_STEPS[letter.lower()].split(".")
+            getattr(getattr(sc, namespace), name)(adata, **params.get(letter, {}))
+            if letter in "nls":  # as an old release did
+                adata.X = X
+
+    def same(a, b, where):
+        if isinstance(a, dict):
+            assert a.keys() == b.keys(), f"{where}: {a.keys()} != {b.keys()}"
+            for k in a:
+                same(a[k], b[k], f"{where}/{k}")
+        elif isinstance(a, np.ndarray) and a.dtype.names:
+            for k in a.dtype.names:
+                same(a[k], b[k], f"{where}/{k}")
+        elif sparse.issparse(a) or sparse.issparse(b):
+            same(*(m.toarray() if sparse.issparse(m) else m for m in (a, b)), where)
+        elif isinstance(a, np.ndarray) and a.dtype.kind == "f":
+            assert np.allclose(a, b, rtol=1e-4, atol=1e-4, equal_nan=True), f"{where} differs"
+        else:
+            assert np.array_equal(a, b), f"{where}: {a} != {b}"
+
+    def results(adata):
+        return {"X": adata.X, **{facet: {k: np.asarray(getattr(adata, facet)[k]) for k in getattr(adata, facet)}
+                                 for facet in ("obs", "var", "obsm", "varm")}, "obsp": dict(adata.obsp), "uns": dict(adata.uns)}
+
+    for text in ("nlhpkcm", "nlpkcms", "nlhspkc"):
+        redone = raw.copy()
+        run(redone, text)
+        steps = ", ".join(REDO_STEPS[letter] for letter in text)
+        assert f"with nothing in between: {steps}." in redo.step_fault(redo_history(text)[0], redo_history(text)), text
+        old = redone.obs["leiden"].copy()
+        run(redone, "".join(letter.upper() if letter in "nls" else letter for letter in text))
+        fresh = raw.copy()
+        run(fresh, "".join(letter.upper() if letter in "nls" else letter for letter in text))
+        same(results(redone), results(fresh), text)
+        assert list(old) != list(redone.obs["leiden"]), "the raw values give the same clusters, which tells nothing"
+    print("[ok] repeating the steps of a plain analysis gives a fresh one's results, clusters too")
+
+
+def run_unchanged_matrix_flow(client):
+    """A checkpoint from a release that recorded a normalization without doing it (1.9.0 and
+    earlier for X, 1.23.0 and earlier for a layer) says which steps those are, to the assistant
+    as to the app. Only the values can tell for X, so it has to be noted when the file is
+    opened: after one step that changes X, or a save of that, they no longer can."""
+    from app.deps import MANAGER
+
+    def run(sid, fn, namespace="sc.pp", **params):
+        job = client.post(f"/api/sessions/{sid}/jobs", json={
+            "namespace": namespace, "function": fn, "params": params}).json()
+        assert wait_job(client, sid, job["job_id"])["status"] == "completed", fn
+
+    def saved(sid, name):
+        path = os.path.join(str(config.DATA_DIR), f"{name}.zarr.zip")
+        job = client.post(f"/api/sessions/{sid}/save", json={"path": path}).json()
+        assert wait_job(client, sid, job["job_id"])["status"] == "completed"
+        assert client.delete(f"/api/sessions/{sid}").status_code == 200
+        return new_session(client, path)
+
+    def warned(sid):
+        history = mcp_call(client, "get_session", {"session_id": sid})[0]["compute_history"]
+        return [(rec["function"], rec["params"].get("layer")) for rec in history
+                if "such steps as completed without changing" in rec.get("warning", "")]
+
+    def told(sid):
+        """What the warnings of the steps on X say to do."""
+        history = mcp_call(client, "get_session", {"session_id": sid})[0]["compute_history"]
+        return {rec["warning"].split("without changing the data. ")[1].removesuffix(" If the raw values were put back on purpose, nothing is wrong.")
+                for rec in history if rec.get("warning") and not rec["params"].get("layer")}
+
+    anew = {"To be sure of a right result, start a new analysis from the original data (New session, in the menu)."}
+    sid = new_session(client)
+    sess = MANAGER.get(sid)
+    adata = sess.active_table()
+    adata.X = adata.X.ceil()  # the fixture's own values are normalized
+    adata.layers["counts"] = counts = adata.X.copy()
+    run(sid, "normalize_total")
+    run(sid, "log1p")
+    run(sid, "log1p", layer="counts")
+    assert warned(sid) == [], warned(sid)
+
+    # As such a release left it.
+    adata = sess.active_table()
+    adata.X, adata.layers["counts"] = counts.copy(), counts.copy()
+    for rec in sess.app_state["compute_history"]:
+        rec["library_versions"].pop(f"{rec['namespace']}.{rec['function']}", None)
+        rec["structural_diff"].pop("layers", None)
+    old = [("normalize_total", None), ("log1p", None), ("log1p", "counts")]
+    sid = saved(sid, "unchanged_matrix")
+    assert warned(sid) == old, warned(sid)
+    run(sid, "scale")
+    # Scaled without having been normalized, it is as wrong as they are.
+    old.append(("scale", None))
+    assert warned(sid) == old, warned(sid)
+    assert told(sid) == anew, told(sid)
+    sid = saved(sid, "unchanged_matrix_then_scaled")
+    assert (MANAGER.get(sid).active_table().X.min() < 0) and warned(sid) == old, warned(sid)
+    # Neither running them again now, nor the one on the layer, puts it right.
+    run(sid, "log1p", layer="counts")
+    run(sid, "normalize_total")
+    assert warned(sid) == [*old, ("log1p", "counts"), ("normalize_total", None)], warned(sid)
+    assert told(sid) == anew, told(sid)
+    assert client.delete(f"/api/sessions/{sid}").status_code == 200
+
+    # The steps of a plain analysis can be repeated: it says so until the last has run, though
+    # neighbors and clusters have no warning of their own.
+    def left(*steps):
+        return {f"Run these again, with the same settings, in this order and with nothing in between: {', '.join(steps)}."}
+
+    plain = os.path.join(str(config.DATA_DIR), "unchanged_matrix.zarr.zip")
+    sid = new_session(client, plain)
+    rest = [("sc.pp", "pca", {"n_comps": 5}), ("sc.pp", "neighbors", {}), ("custom", "leiden", {})]
+    names = ["sc.pp.normalize_total", "sc.pp.log1p", *(f"{namespace}.{fn}" for namespace, fn, _ in rest)]
+    # The one on the layer isn't part of a plain analysis.
+    assert told(sid) == anew, told(sid)
+    MANAGER.get(sid).app_state["compute_history"][:] = [
+        rec for rec in MANAGER.get(sid).app_state["compute_history"] if not rec["params"].get("layer")]
+    assert told(sid) == left(*names[:2]), told(sid)
+    for namespace, fn, params in rest:
+        run(sid, fn, namespace, **params)
+    for i, (namespace, fn, params) in enumerate([("sc.pp", "normalize_total", {}), ("sc.pp", "log1p", {}), *rest[:2]]):
+        assert told(sid) == left(*names[i:]), told(sid)
+        run(sid, fn, namespace, **params)
+    assert told(sid) == {"Run custom.leiden again, with the same settings and before anything else."}, told(sid)
+    run(sid, "leiden", "custom")
+    assert warned(sid) == [], warned(sid)
+    assert client.delete(f"/api/sessions/{sid}").status_code == 200
+    print("[ok] steps that left the matrix or a layer as it was, and results without them, are marked until their list has run again")
 
 
 def run_figure_persistence(client, sid, plot_id):
@@ -3417,6 +3679,34 @@ def run_cn_tie_groups_check():
     assert n_cn[0.001] < n_cn[0.1] < n_cn[1.0], f"CN count does not follow resolution: {n_cn}"
     print(f"[ok] CNs on a tied Visium-like grid follow resolution ({n_cn}) with no lone tie group "
           f"(cell-level 15-NN graph has {n_components} components)")
+
+
+def run_cn_few_cell_types_check():
+    """Two cell types have only `n_neighs` + 1 distinct window compositions (21 at the
+    default 20), so 15 neighbors each links nearly all of them and Leiden finds one
+    neighborhood even in tissue whose two halves are each of a single type."""
+    import numpy as np
+    from app.registry.custom._vendor import cn_compute
+
+    rng = np.random.default_rng(0)
+    coords = rng.uniform(0, 1000, size=(3000, 2))
+
+    def neighborhoods(types):
+        comp, _ = cn_compute.neighborhood_composition(
+            cn_compute.build_spatial_neighbors(coords, n_neighs=20), types)
+        return cn_compute.cluster_neighborhoods(comp)
+
+    half = (coords[:, 0] > 500).astype(int)
+    labels = neighborhoods(half)
+    assert labels.max() == 1, f"two halves of one cell type each gave {labels.max() + 1} neighborhood(s)"
+    agree = np.mean(labels == half)
+    assert max(agree, 1 - agree) > 0.95, "the two neighborhoods are not the two halves"
+    # A mixed band between them is a neighborhood of its own.
+    share = np.select([coords[:, 0] < 333, coords[:, 0] < 666], [0.05, 0.5], 0.95)
+    banded = neighborhoods((rng.random(3000) < share).astype(int))
+    assert banded.max() == 2, f"two pure bands and a mixed one gave {banded.max() + 1} neighborhood(s)"
+    assert neighborhoods(rng.integers(0, 2, 3000)).max() == 0, "well-mixed tissue was split"
+    print("[ok] CNs of two cell types: two halves give 2, a mixed band between gives 3, mixed tissue 1")
 
 
 def run_cirro_auth_flow(client):
@@ -4135,6 +4425,52 @@ def run_reshard_disk_full_check():
         shard = os.stat(os.path.join(path + ".resharded", "c", "0", "0")).st_ino
         assert written_to == [shard] * 3, (written_to, shard)
     print("[ok] a chunk only partly written fails the reshard")
+
+
+def run_unusable_work_dir_flow(client):
+    """A dataset that can't be opened because the server's working folder is full or can't
+    be written to says so, and what to do, however it is opened."""
+    import errno
+    import zipfile
+    from unittest import mock
+    from app import rasters
+
+    def refusal(path):
+        kinds = ({"kind": "load", "path": path},
+                 {"kind": "read", "namespace": "io", "function": "read_zarr", "params": {"store": path}})
+        said = []
+        for source in kinds[not path.endswith(".zip"):]:
+            r = client.post("/api/sessions", json={"source": source})
+            assert r.status_code == 200, r.text
+            sid = r.json()["id"]
+            st = poll(client, sid, lambda s: s["summary"]["status"] in ("ready", "errored"))
+            client.delete(f"/api/sessions/{sid}")
+            assert st["summary"]["status"] == "errored", st["summary"]
+            said.append(st["summary"]["error"])
+        return said
+
+    full = OSError(errno.ENOSPC, "No space left on device")
+    with tempfile.TemporaryDirectory(dir=str(config.DATA_DIR)) as d, tempfile.TemporaryDirectory() as unwritable:
+        archive = os.path.join(d, "small.zarr.zip")
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("small.zarr/zarr.json", "{}")
+        with mock.patch.object(zipfile.ZipFile, "extractall", side_effect=full):
+            said = refusal(archive)
+        with mock.patch.object(rasters.compute_pool, "run", side_effect=full):
+            said += refusal(DATA)
+        assert all("working folder" in s and "is full. Close sessions" in s for s in said), said
+        os.chmod(unwritable, 0o500)
+        with mock.patch.object(config, "WORK_DIR", pathlib.Path(unwritable)):
+            said = refusal(archive)
+        with mock.patch.object(tempfile, "mkdtemp", side_effect=OSError(errno.EROFS, "Read-only file system")):
+            said += refusal(archive)
+        assert all("can't write to its working folder" in s for s in said), said
+        # The dataset's own files are another matter.
+        with mock.patch.object(zipfile.ZipFile, "extractall",
+                               side_effect=PermissionError(errno.EACCES, "Permission denied", archive)):
+            said = refusal(archive)
+        assert all("Permission denied" in s for s in said), said
+    print("[ok] a full or read-only working folder says what to do")
 
 
 def run_unsafe_archive_entry_check():
@@ -5690,6 +6026,7 @@ def main():
         run_reshard_check()
         run_reshard_disk_full_check()
         run_unsafe_archive_entry_check()
+        run_unusable_work_dir_flow(client)
         run_killed_worker_flow(client)
         run_stop_waits_for_save_flow(client)
         run_worker_killed_sending_check()
@@ -5709,6 +6046,10 @@ def main():
         run_invalidation_flow(client)
         run_gene_plot_invalidation_flow(client)
         run_x_writeback_flow(client)
+        run_redo_rules_check()
+        run_redo_results_check()
+        run_unchanged_matrix_flow(client)
+        run_layer_writeback_check()
         run_encoding_persistence_flow(client)
         run_encoding_defaults_parity()
         run_viridis_lut_parity()
@@ -5716,6 +6057,7 @@ def main():
         run_isolated_categories_dimming()
         run_log_id_containment_check()
         run_cn_tie_groups_check()
+        run_cn_few_cell_types_check()
         run_inspector_flow(client)
         run_session_lock_flow(client)
         run_cirro_auth_flow(client)

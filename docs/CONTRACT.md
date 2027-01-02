@@ -270,7 +270,9 @@ PlotEntry = {id, namespace:"pl", function, params, status:"pending|queued|runnin
 results a fix has changed (`Function.revision`); a finished entry without it was run before
 the fix, and the frontend says what is wrong with it (`frontend/src/lib/savedResults.ts`). The
 assistant's tools give such an entry, and a plot of such a result, a `warning`, on the same
-rule (`Function.earlier_fault`).
+rule (`Function.earlier_fault`). The steps that rewrite `X`, a layer or an embedding have a
+revision too, or `"0"` for one that may have left `X` as it was
+(`appstate.note_unchanged_matrix`).
 
 ### DisplaySpec  (app-defined, §9) — a `spatial_canvas | embedding_canvas` union
 ```jsonc

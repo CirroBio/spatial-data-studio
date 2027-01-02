@@ -63,7 +63,7 @@ async function startTenant(tenant: Tenant) {
   root.render(<main className="centered-page"><p className="muted">Connecting to {tenant.name}…</p></main>);
   const res = await fetch(`${tenant.url}/api/info/system`).catch(() => null);
   if (!res?.ok) {
-    render(<FatalError title={`Can't reach ${tenant.name}`} message="Cirro didn't answer. Check your connection and try again." action={tenantActions} />);
+    render(<FatalError title={`Can't reach ${tenant.name}`} message="Cirro didn't answer. Check the address and your connection, then try again." action={tenantActions} />);
     return;
   }
   const system = (await res.json()) as SystemInfoResponse;
@@ -104,7 +104,7 @@ async function startTenant(tenant: Tenant) {
   if (!user) {
     const redirect = () => startSignIn(signIn, tenant.id).catch(didntFinish);
     if (signInNow) await redirect();
-    else render(<SignInPage tenantName={tenantName} onSignIn={redirect} />);
+    else render(<SignInPage tenantName={tenantName} reason="Your session has ended, or this tab hasn't signed in yet." onSignIn={redirect} />);
     return;
   }
   const tokenGetter = async () => {
@@ -204,6 +204,7 @@ if (GALLERY_BUILD) {
     .then((tenants) => {
       const start = startOf(tenants);
       if ('signIn' in start) render(<SignInStart tenants={tenants} unknownFromUrl={start.unknownFromUrl} />);
+      else if ('linked' in start) render(<SignInPage tenantName={start.linked.name} reason="The link you followed opens this Cirro. Log in if it's the one you use." onSignIn={() => chooseTenant(start.linked, askedToOpen())} />);
       else if (start.tenant === PUBLIC_TENANT) render(<App session={null} />);
       else return startTenant(start.tenant);
     })

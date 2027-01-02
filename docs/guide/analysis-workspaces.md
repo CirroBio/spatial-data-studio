@@ -249,6 +249,32 @@ When a release corrects a method, a result or figure that an earlier release mad
 what is wrong with it where you open it, in the **Compute** and **Plots** panels and the
 full-size figure. Files exported from it earlier can't say so: make them again.
 
+The same goes for steps that a release listed as completed though they did nothing.
+`normalize_total`, `log1p`, `scale` and `regress_out` left the data as it was in versions
+1.9.0 and earlier, and left a layer or an embedding as it was, when told to work on one, in
+versions 1.23.0 and earlier. The steps after them then read the wrong values. The **Compute**
+tab marks such a step, and those that read the same values after it, "May be wrong", and the
+details say what to do:
+
+- **Run the listed steps again**, with the same settings, in the order given and with nothing in
+  between. The details give a list only for a plain analysis: each step from the first that did
+  nothing ran once, on the data itself, and after what it needs, as in normalize, log, variable
+  genes, PCA, neighbors, clusters, marker genes. **Re-run** on a step keeps its settings. The list
+  shortens as you go, and the marks stay until its last step has run. Neighbors, clusters and maps
+  carry no mark of their own, so go by the list. If you run anything else on the way, or change a
+  setting, the details say to start a new analysis instead. Draw the figures again last. One of
+  marker genes needs `sc.tl.dendrogram` first, since it keeps the order of the old groups.
+- **Start a new analysis from the original data**, with **New session** in the menu, for any other
+  history: one in which a step ran twice or in another order, that worked on a layer or an
+  embedding, or that has other kinds of steps after the first that did nothing.
+
+For a layer or an embedding, the step's own record tells. For the data itself only the
+values can, when you open the file: whole numbers, as raw counts are, or nothing below zero
+after a `scale` or `regress_out`. So raw counts that were put back on purpose are marked too,
+and then nothing is wrong. And a normalization of values that already weren't whole numbers,
+or one followed in a later version by a step that changed the data, is not marked: if version
+1.9.0 or earlier made the file, start a new analysis from the original data to be sure.
+
 ## Save checkpoints and snapshots
 
 Save a checkpoint you can reopen later — naming the session, picking the folder the file

@@ -35,7 +35,7 @@ from ..config import config, data_roots
 from ..persistence.working_files import LostWorkingFiles
 from ..registry.introspect import REGISTRY
 from ..registry.reader_paths import reader_namespace
-from ..sessions import save_request
+from ..sessions import redo, save_request
 from ..sessions.session import (TERMINAL_JOB_STATUSES, SessionLockedError,
                                 SessionNotFoundError, SessionReadOnlyError)
 from ..transport import tables
@@ -166,6 +166,9 @@ def _log_tail(sess, job_id: str) -> str | None:
 def _with_warning(rec: dict, history: list, adata) -> dict:
     """`rec`, with what the app tells a person who opens it: that what it computed, or what
     its plot shows, was made by a release whose method was wrong for it."""
+    unchanged = (redo.step_fault if rec["status"] == "completed" else redo.figure_fault)(rec, history)
+    if unchanged:
+        return {**rec, "warning": f"Tell the user: {unchanged}"}
     fn = REGISTRY.get(f"{rec['namespace']}.{rec['function']}")
     if fn is None or not fn.revision or adata is None:
         return rec

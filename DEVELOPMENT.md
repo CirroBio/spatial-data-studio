@@ -241,6 +241,7 @@ Component-level notes: [`backend/README.md`](backend/README.md),
 | Change the shape-annotation row format (columns, `params`, style fallbacks) | `backend/app/sessions/shape_annotations.py` (`_row`, the writer) + `transport/annotations.py` (`list_shape_annotations`, the live read) + `packages/viewer/src/data/parquetAnnotations.ts` (the serverless read, and its `parquetAnnotations.test.ts`) — the two readers must decode a row identically | [DESIGN.md](DESIGN.md) §14.2 |
 | Change the shape of `app_state`, the `viewer/` sidecar, `X_csc`, or `index.json` | `backend/app/schemas/checkpoint/*.schema.json` (the JSON Schema is validated against on every write) + [docs/CHECKPOINT_FORMAT.md](docs/CHECKPOINT_FORMAT.md) in the same commit — `sds-governance/checks/check_checkpoint_schema_docs.py` fails the build otherwise | [docs/CHECKPOINT_FORMAT.md](docs/CHECKPOINT_FORMAT.md) |
 | Add a render-path call the canvas makes | `packages/viewer/src/data/types.ts` (the `DataSource` interface), then **both** `frontend/src/data/apiSource.ts` and `packages/viewer/src/data/checkpointSource.ts` | [DESIGN.md](DESIGN.md) §14.2 |
+| Say that a result an earlier version made is wrong | the function's `revision` (`backend/app/registry/base.py`) + `frontend/src/lib/savedResults.ts` (what was wrong, and with which runs) + `hooks/useSavedFaults.ts` (reads what tells, in the viewer) + `note_unchanged_matrix` in `backend/app/sessions/appstate.py` (notes on opening an older file which normalizations may have done nothing, `test_e2e.run_unchanged_matrix_flow`) + `backend/app/mcp/server.py` (`_with_warning`, for the assistant). Whether those can be repeated (only the steps of a plain analysis, `PLAIN`) and what the notice says is worked out twice, in `savedResults.ts` and in `backend/app/sessions/redo.py`: change both, and the digest of what they say in `savedResults.cases.json` that holds them to each other | [the guide](docs/guide/analysis-workspaces.md#analyses-available) |
 | Change what the serverless viewer shows (collapsed-by-default sidebar with the analysis history only, the Plots view, PNG export) | `frontend/src/components/Sidebar.tsx` (the serverless branch), `store/sessionStore.ts` (`leftMenuOpen` default), `components/PlotGallery.tsx`, `packages/viewer/src/lib/canvasCapture.ts` | [DESIGN.md](DESIGN.md) §14.2 |
 | Change the `index.json` deployment manifest or the checkpoint switcher | `frontend/src/data/checkpointIndex.ts` (format + navigation), `components/CheckpointIndexPage.tsx` (landing), `components/CheckpointPicker.tsx` (header), `backend/app/cirro.py` (`_write_viewer_index`) | [DESIGN.md](DESIGN.md) §14.3, [docs/CHECKPOINT_FORMAT.md](docs/CHECKPOINT_FORMAT.md) §8 |
 | Change the embed protocol (viewer in an iframe under a Cirro dashboard) | `frontend/src/data/embedBridge.ts` (viewer side) + [docs/EMBED_PROTOCOL.md](docs/EMBED_PROTOCOL.md) in the same commit — the dashboard side in `@cirrobio/dashboard` must move together | [docs/EMBED_PROTOCOL.md](docs/EMBED_PROTOCOL.md) |
@@ -956,7 +957,8 @@ is the first suspect.
   invalidation/redraw (and a gene plot invalidated by a compute that rewrites `X`,
   `run_gene_plot_invalidation_flow`), `normalize_total` + `log1p` rewriting a sparse
   `X` in place and the result reaching the live session, `/data/X:<gene>` and a reloaded
-  save (`run_x_writeback_flow`), an `X`-only compute saved incrementally rewriting the
+  save (`run_x_writeback_flow`), the same step rewriting a layer or an embedding
+  (`run_layer_writeback_check`), an `X`-only compute saved incrementally rewriting the
   table and its CSC mirror (`run_incremental_save_flow`), the data-inspector endpoints,
   cross-session isolation, saving a session that ran `filter_rank_genes_groups` (whose
   `uns` record arrays carry NaN gene names) on both the full and the incremental route, the
@@ -999,7 +1001,8 @@ is the first suspect.
   (`run_save_reuses_rasters_flow`), resharding matching zarr's own writer
   (`run_reshard_check`) and failing on a chunk a full disk took only part of
   (`run_reshard_disk_full_check`), unsafe archive entry names refused
-  (`run_unsafe_archive_entry_check`), a killed compute worker failing only its own
+  (`run_unsafe_archive_entry_check`), a full or read-only working folder saying what to do
+  (`run_unusable_work_dir_flow`), a killed compute worker failing only its own
   job, and an import that loses its worker ending errored (`run_killed_worker_flow`), idle
   workers giving their memory back before a job, import or load is refused
   (`run_idle_workers_released_flow`), a worker reused at full threads and replaced once too

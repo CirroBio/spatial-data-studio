@@ -1,6 +1,7 @@
 """Where a server keeps its working files: a folder of its own, and the clearing of those
 left by servers that have ended."""
 import contextlib
+import errno
 import fcntl
 import logging
 import os
@@ -16,6 +17,31 @@ _log = logging.getLogger(__name__)
 # In every folder a server makes here, and locked while it runs. A folder without one is
 # somebody else's, whatever its name.
 _MARKER = ".spatial-data-studio-work"
+
+
+class WorkingFolderError(OSError):
+    """The working folder has no room or can't be written to, and what to do about it."""
+
+
+@contextlib.contextmanager
+def writing_work_dir():
+    """Say what to do when the body, which writes only to the working folder, finds it full
+    or can't write there."""
+    try:
+        yield
+    except OSError as e:
+        if e.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise WorkingFolderError(
+                "The server's working folder, which holds the datasets that are open, is full. Close sessions "
+                "you don't need and try again. If that isn't enough, restart the server with a larger working "
+                "folder (SDS_WORK_DIR), or with more memory if that folder is kept in memory.") from e
+        # A path elsewhere is the dataset's own, which the body reads.
+        if e.errno == errno.EROFS or (e.errno in (errno.EACCES, errno.EPERM)
+                                      and str(e.filename or "").startswith(str(config.WORK_DIR))):
+            raise WorkingFolderError(
+                "The server can't write to its working folder, which holds the datasets that are open. "
+                "Restart the server with a working folder it can write to (SDS_WORK_DIR).") from e
+        raise
 
 
 @contextlib.contextmanager

@@ -39,7 +39,8 @@ resolution
 n_neighbors
     Neighborhood size of the kNN graph Leiden runs on, built over the distinct
     window composition vectors. Cells with identical windows, common on Visium,
-    share one node of the graph and so always one neighborhood.
+    share one node of the graph and so always one neighborhood. With few distinct
+    vectors, as with two or three cell types, at most a fifth of them are used.
 n_iterations
     Number of Leiden refinement iterations over that graph.
 random_state
@@ -93,6 +94,7 @@ _DOC = custom_doc("cellular-neighborhoods")
 class CellularNeighborhoods(Function):
     source = "custom"
     key = "custom.cellular_neighborhoods"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"
@@ -169,6 +171,7 @@ class CellularNeighborhoods(Function):
 class CellularNeighborhoodsPlot(Function):
     source = "custom"
     key = "custom.cellular_neighborhoods_plot"
+    revision = "2"
     citation = _CITATION
     documentation = _DOC
     namespace = "custom"

@@ -85,6 +85,13 @@ sets how finely the compositions are split, so the number of niches follows from
 the data instead of being fixed up front. The plot step shows the neighborhood
 map, an enrichment heatmap, and composition bars.
 
+Only distinct windows are compared, each with the `n_neighbors` most like it. Tissue
+of few cell types has few distinct windows (at most 21, for two types and the default
+window of 20 cells), so each is compared with at most a fifth of them. Versions 1.14.0 to
+1.23.0 did not limit this. Where there are about 70 distinct windows or fewer, with the
+default `n_neighbors`, they could put parts of the tissue that differ in one neighborhood:
+all of it for two cell types, and some of it for three or four. Run such a result again.
+
 Windows are built where the viewer draws the cells. On a section imaged as many
 fields of view (CosMx), each cell's position within its own field is not where it
 sits on the slide, so the windows use the stitched slide coordinates instead and

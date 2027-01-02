@@ -4,11 +4,10 @@ import { getJobLog, redrawPlot } from '../api';
 import { DetailHeader, ParametersSection, SavedFault } from './DetailModal';
 import AnsiLog from './AnsiLog';
 import RerunEditor from './RerunEditor';
-import { useConditionLevels } from '../hooks/useConditionLevels';
 import { useRerunEditor } from '../hooks/useRerunEditor';
+import { useSavedFaults } from '../hooks/useSavedFaults';
 import { useFigure } from '../hooks/useFigure';
 import { displayFormat, downloadFigure, figureFormats } from '../lib/figures';
-import { plotFault } from '../lib/savedResults';
 import { reportError, useDataSource } from '@cirrobio/spatial-viewer';
 
 export default function PlotDetail() {
@@ -28,8 +27,8 @@ export default function PlotDetail() {
   const { fn, fields, editing, setEditing, submitting, rerun, runStaged, saveStaged, canEdit, editBlockedReason } =
     useRerunEditor(item, () => setSelectedPlotId(null));
   const isPending = item?.status === 'pending';
-  const levels = useConditionLevels();
-  const fault = item && sessionState ? plotFault(item, sessionState.app_state, levels) : null;
+  const { ofPlot } = useSavedFaults();
+  const fault = item && ofPlot(item);
 
   useEffect(() => {
     if (!activeSessionId || !selectedPlotId || !item) return;

@@ -98,7 +98,7 @@ src/main.tsx        boot: the gallery build starts from the gallery; otherwise a
 src/auth.ts         oidc-client-ts against the tenant's authorize page (openid scope,
                     PKCE, sessionStorage, client ID from the tenant by callback URL);
                     signInState.ts is what needs no library
-src/tenants.ts      the tenants the log-in box suggests (tenants.json), a typed Cirro
+src/tenants.ts      the tenants the log-in box suggests (tenants.json), a typed or linked Cirro
                     address, and where a page load starts
 src/app/            shell, which starts the zstd decoder's download with the item page's
                     code (App.tsx), URL routing (route.ts), the catalog store (catalog.ts:
@@ -209,9 +209,15 @@ To connect one:
 2. `deploy/tenants.json` lists the tenants the log-in box suggests, each an `id`, a
    `name` and a `url` (the tenant's web address). The box suggests the entries whose
    name, id or address match once three characters are typed, takes the address of a
-   Cirro the file doesn't list, and remembers the last choice. Logging in to one works once
-   it has registered the app. The Pages workflow checks every entry and copies the file
-   over the development one.
+   Cirro the file doesn't list, or only the first part of one under `cirro.bio`, and
+   remembers the last choice. Logging in to one works once it has registered the app. The
+   file is public, so it names only Cirro's own tenants. The Pages workflow checks every
+   entry and copies the file over the development one.
+
+   A link's `tenant` opens a listed `id`, and a Cirro this browser has chosen or is logged
+   in to. Any other directly under `cirro.bio`, by its first part or its whole address, opens
+   once the visitor presses **Log in** on a page that shows the address; nothing is asked of
+   it before. The rest are refused, since a link could name a look-alike.
 3. Before asking a tenant's admins to approve it, run the kit's scanner and review
    skill. The app kit's deploy skill describes the request itself.
 
